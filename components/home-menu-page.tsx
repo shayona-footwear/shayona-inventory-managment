@@ -81,7 +81,7 @@ const MENU_ITEMS: MenuItem[] = [
     icon: BarChart2,
     color: 'bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-400',
     border: 'border-rose-200 dark:border-rose-800',
-    permission: 'users.view',
+    permission: 'reports.sales',
   },
 ]
 

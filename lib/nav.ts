@@ -15,7 +15,7 @@ export const NAV_ITEMS: NavItem[] = [
   { href: '/payments', label: 'navPayments', icon: 'payments', permission: 'payments.view' },
   { href: '/purchases', label: 'navPurchases', icon: 'purchases', permission: 'purchases.view' },
   { href: '/master', label: 'navMaster', icon: 'master', permission: 'users.view' },
-  { href: '/reports', label: 'navReports', icon: 'reports', permission: 'users.view' },
+  { href: '/reports', label: 'navReports', icon: 'reports', permission: 'reports.sales' },
 ]
 
 /** Bottom bar slots before "More". */
@@ -89,7 +89,7 @@ export function sidebarSections(roles: readonly Role[]): SideSection[] {
     ] },
     { title: 'Setup', links: [
       ...(master ? [master] : []),
-      ...(can('users.view') ? [{ href: '/reports', label: 'Reports', icon: 'reports' as NavIcon }] : []),
+      ...(can('reports.sales') ? [{ href: '/reports', label: 'Reports', icon: 'reports' as NavIcon }] : []),
     ] },
   ]
   return sections.filter((s) => s.links.length > 0)
