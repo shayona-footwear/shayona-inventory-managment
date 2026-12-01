@@ -9,6 +9,8 @@ import type { SenderInfo } from '@/lib/bill-email'
 
 const inputCls = 'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring'
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.')
+// Thrown only when the server could not be reached or the sign-in ended (its text is hidden in production).
+const OFFLINE = 'Could not reach the server. Check the connection, refresh the page and try again.'
 
 export function BillEmailSettings() {
   const [info, setInfo] = useState<SenderInfo | null>(null)
@@ -48,8 +50,11 @@ export function BillEmailSettings() {
       <button data-primary type="button" disabled={busy || !changed}
         onClick={() => start(async () => {
           setMsg(null)
-          try { const i = await saveBillEmailSender(email, password); setInfo(i); setEmail(i.email); setPassword(''); setMsg({ ok: true, text: 'Saved. Send a test to check it works.' }) }
-          catch (e) { setMsg({ ok: false, text: errText(e) }) }
+          try {
+            const r = await saveBillEmailSender(email, password)
+            if (!r.ok) { setMsg({ ok: false, text: r.error }); return }
+            setInfo(r.info); setEmail(r.info.email); setPassword(''); setMsg({ ok: true, text: 'Saved. Send a test to check it works.' })
+          } catch { setMsg({ ok: false, text: OFFLINE }) }
         })}
         className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">
         {busy ? 'Saving…' : 'Save sender'}
@@ -59,8 +64,10 @@ export function BillEmailSettings() {
         <button type="button" disabled={busy || !ready || !testTo.trim()}
           onClick={() => start(async () => {
             setMsg(null)
-            try { const r = await sendBillEmailTest(testTo); setMsg({ ok: true, text: `Test sent to ${r.sentTo.join(', ')}. Check the inbox (and spam).` }) }
-            catch (e) { setMsg({ ok: false, text: errText(e) }) }
+            try {
+              const r = await sendBillEmailTest(testTo)
+              setMsg(r.ok ? { ok: true, text: `Test sent to ${r.sentTo.join(', ')}. Check the inbox (and spam).` } : { ok: false, text: r.error })
+            } catch { setMsg({ ok: false, text: OFFLINE }) }
           })}
           className="shrink-0 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50">
           Send test

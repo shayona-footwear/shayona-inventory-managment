@@ -54,8 +54,8 @@ export function BillMailDialog({ orderIds, onClose }: { orderIds: number[]; onCl
             setMsg(null)
             try {
               const r = await mailBills({ orderIds, to, remember: remember && oneRetailer })
-              setMsg({ ok: true, text: `Sent ${r.bills} bill${r.bills === 1 ? '' : 's'} to ${r.sentTo.join(', ')}.` })
-            } catch (err) { setMsg({ ok: false, text: errText(err) }) }
+              setMsg(r.ok ? { ok: true, text: `Sent ${r.bills} bill${r.bills === 1 ? '' : 's'} to ${r.sentTo.join(', ')}.` } : { ok: false, text: r.error })
+            } catch { setMsg({ ok: false, text: 'Could not reach the server. Check the connection, refresh the page and try again.' }) }
           })
         }}>
           <label className="block text-sm font-medium">Receiver&apos;s email

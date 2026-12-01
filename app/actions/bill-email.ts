@@ -5,9 +5,9 @@
 
 import { sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
-import { requireAnyRole, requirePermission } from '@/lib/authz'
+import { AuthError, requireAnyRole, requirePermission, type SessionUser } from '@/lib/authz'
 import { audit } from '@/lib/audit'
-import { SETTING_BILL_EMAIL_SENDER, getSenderInfo, saveSender, sendMail, senderFromSetting, type SenderInfo } from '@/lib/bill-email'
+import { BillEmailError, SETTING_BILL_EMAIL_SENDER, getSenderInfo, saveSender, sendMail, senderFromSetting, type SenderInfo } from '@/lib/bill-email'
 import { SETTING_BILL_TEMPLATE, normalizeBillTemplate, type BillTemplate } from '@/lib/bill-template'
 import { buildBillPdf } from '@/lib/bill-pdf'
 import type { MrpLine } from '@/lib/bill-html'
@@ -17,6 +17,19 @@ import { parseEmailList } from '@/lib/email-address'
 const MAX_BILLS = 20
 const BILLED = ['billed', 'dispatched', 'delivered']
 
+/**
+ * Production builds hide the text of any error a server action throws (the screen only shows
+ * "React error #441"), so these actions return problems the user can fix as { ok: false, error }.
+ */
+export type BillEmailResult<T> = ({ ok: true } & T) | { ok: false; error: string }
+
+function failure(error: unknown, fallback: string): { ok: false; error: string } {
+  if (error instanceof AuthError) throw error
+  if (error instanceof BillEmailError) return { ok: false, error: error.message }
+  console.error(fallback, error)
+  return { ok: false, error: fallback }
+}
+
 /** Master → Bill template: sender shown (no password). 1 query. */
 export async function getBillEmailSetup(): Promise<SenderInfo> {
   await requirePermission('settings.bill')
@@ -24,10 +37,14 @@ export async function getBillEmailSetup(): Promise<SenderInfo> {
 }
 
 /** Save the sender (blank password keeps the saved one). 1 transaction. */
-export async function saveBillEmailSender(email: string, password: string): Promise<SenderInfo> {
+export async function saveBillEmailSender(email: string, password: string): Promise<BillEmailResult<{ info: SenderInfo }>> {
   const u = await requirePermission('settings.bill')
-  await saveSender(db, { id: u.id, name: u.name }, email, password)
-  return getSenderInfo(db)
+  try {
+    await saveSender(db, { id: u.id, name: u.name }, email, password)
+    return { ok: true, info: await getSenderInfo(db) }
+  } catch (e) {
+    return failure(e, 'Sender not saved. Try again.')
+  }
 }
 
 async function loadSettings(): Promise<{ template: BillTemplate; sender: ReturnType<typeof senderFromSetting> | null; senderError: string | null }> {
@@ -43,18 +60,22 @@ async function loadSettings(): Promise<{ template: BillTemplate; sender: ReturnT
 }
 
 /** "Send test": a short email from the sender to `to`. 1 query + Gmail. */
-export async function sendBillEmailTest(to: string): Promise<{ sentTo: string[] }> {
+export async function sendBillEmailTest(to: string): Promise<BillEmailResult<{ sentTo: string[] }>> {
   const u = await requirePermission('settings.bill')
   const { ok, bad } = parseEmailList(to)
-  if (bad.length || ok.length === 0) throw new Error('Enter a valid email address to send the test to.')
-  const { template, sender, senderError } = await loadSettings()
-  if (!sender) throw new Error(senderError ?? 'Bill email is not set up.')
-  await sendMail(sender, {
-    to: ok, fromName: template.shopName, subject: `Test email — ${template.shopName}`,
-    text: `This is a test from the Shayona app. Bills will be sent from ${sender.email}.\n\nSent by ${u.name}.`,
-    html: `<p>This is a test from the Shayona app. Bills will be sent from <b>${escapeHtml(sender.email)}</b>.</p><p>Sent by ${escapeHtml(u.name)}.</p>`,
-  })
-  return { sentTo: ok }
+  if (bad.length || ok.length === 0) return { ok: false, error: 'Enter a valid email address to send the test to (e.g. name@gmail.com).' }
+  try {
+    const { template, sender, senderError } = await loadSettings()
+    if (!sender) throw new BillEmailError(senderError ?? 'Bill email is not set up.')
+    await sendMail(sender, {
+      to: ok, fromName: template.shopName, subject: `Test email — ${template.shopName}`,
+      text: `This is a test from the Shayona app. Bills will be sent from ${sender.email}.\n\nSent by ${u.name}.`,
+      html: `<p>This is a test from the Shayona app. Bills will be sent from <b>${escapeHtml(sender.email)}</b>.</p><p>Sent by ${escapeHtml(u.name)}.</p>`,
+    })
+    return { ok: true, sentTo: ok }
+  } catch (e) {
+    return failure(e, 'Test email not sent. Try again.')
+  }
 }
 
 export interface MailDefaults { suggestedTo: string; retailers: Array<{ name: string; email: string }>; senderEmail: string; ready: boolean; problem: string | null }
@@ -85,15 +106,23 @@ export async function getBillMailDefaults(orderIds: number[]): Promise<MailDefau
  * Send the selected bills (one PDF each) to `to`. Optionally remember the address on the retailer
  * (only when all bills are for one retailer). Queries: settings 1 + bills 1 + remember 0–1 + audit 1.
  */
-export async function mailBills(input: { orderIds: number[]; to: string; remember: boolean }): Promise<{ sentTo: string[]; bills: number }> {
+export async function mailBills(input: { orderIds: number[]; to: string; remember: boolean }): Promise<BillEmailResult<{ sentTo: string[]; bills: number }>> {
   const u = await requireAnyRole('biller', 'admin', 'accountant')
+  try {
+    return await sendBills(u, input)
+  } catch (e) {
+    return failure(e, 'Email not sent. Try again.')
+  }
+}
+
+async function sendBills(u: SessionUser, input: { orderIds: number[]; to: string; remember: boolean }): Promise<{ ok: true; sentTo: string[]; bills: number }> {
   const ids = cleanIds(input.orderIds)
-  if (ids.length === 0) throw new Error('Select the bills to send.')
-  if (ids.length > MAX_BILLS) throw new Error(`Send at most ${MAX_BILLS} bills in one email.`)
+  if (ids.length === 0) throw new BillEmailError('Select the bills to send.')
+  if (ids.length > MAX_BILLS) throw new BillEmailError(`Send at most ${MAX_BILLS} bills in one email.`)
   const { ok: to, bad } = parseEmailList(input.to)
-  if (bad.length) throw new Error(`Not an email address: ${bad.join(', ')}`)
-  if (to.length === 0) throw new Error('Enter the receiver\'s email address.')
-  if (to.length > 5) throw new Error('Send to at most 5 addresses at once.')
+  if (bad.length) throw new BillEmailError(`Not an email address: ${bad.join(', ')}`)
+  if (to.length === 0) throw new BillEmailError('Enter the receiver\'s email address.')
+  if (to.length > 5) throw new BillEmailError('Send to at most 5 addresses at once.')
 
   const [{ template, sender, senderError }, billRows] = await Promise.all([
     loadSettings(),
@@ -107,14 +136,14 @@ export async function mailBills(input: { orderIds: number[]; to: string; remembe
       WHERE o.id IN (SELECT (x)::int FROM json_array_elements_text(${JSON.stringify(ids)}::json) x)
       GROUP BY o.id ORDER BY o."billedAt" NULLS LAST, o.id`),
   ])
-  if (!sender) throw new Error(senderError ?? 'Bill email is not set up.')
+  if (!sender) throw new BillEmailError(senderError ?? 'Bill email is not set up.')
   const bills = billRows.rows
   const missing = ids.filter((id) => !bills.some((b) => b.id === id))
-  if (missing.length) throw new Error('Some bills were not found. Refresh and try again.')
+  if (missing.length) throw new BillEmailError('Some bills were not found. Refresh and try again.')
   const notBilled = bills.filter((b) => !BILLED.includes(b.status))
-  if (notBilled.length) throw new Error(`Not billed yet: ${notBilled.map((b) => b.orderNumber).join(', ')}`)
+  if (notBilled.length) throw new BillEmailError(`Not billed yet: ${notBilled.map((b) => b.orderNumber).join(', ')}`)
   const empty = bills.filter((b) => b.lines.length === 0)
-  if (empty.length) throw new Error(`No bill lines saved for ${empty.map((b) => b.orderNumber).join(', ')}`)
+  if (empty.length) throw new BillEmailError(`No bill lines saved for ${empty.map((b) => b.orderNumber).join(', ')}`)
 
   const prepared = await Promise.all(bills.map(async (b) => {
     const lines: MrpLine[] = b.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty), hsn: l.hsn }))
@@ -151,7 +180,7 @@ export async function mailBills(input: { orderIds: number[]; to: string; remembe
     actor: { id: u.id, name: u.name }, action: 'bill.emailed', entityType: 'order', entityId: bills.map((b) => b.id).join(','),
     after: { to, from: sender.email, bills: bills.map((b) => b.billNo || b.orderNumber), rememberedOn: rememberId },
   })
-  return { sentTo: to, bills: bills.length }
+  return { ok: true, sentTo: to, bills: bills.length }
 }
 
 function cleanIds(ids: number[]): number[] {

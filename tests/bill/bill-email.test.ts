@@ -47,3 +47,9 @@ test('secret box: sealed value opens again; tampered value does not', async () =
   const parts = sealed.split(':'); parts[3] = parts[3].slice(0, -2) + (parts[3].endsWith('A') ? 'BB' : 'AA')
   assert.equal(openSecret(parts.join(':')), null)
 })
+
+test('bill email: problems the user can fix are BillEmailError (their text is shown, not "React error #441")', async () => {
+  const { BillEmailError, senderFromSetting } = await import('../../lib/bill-email')
+  assert.throws(() => senderFromSetting(null), (e: unknown) => e instanceof BillEmailError && /not set up/.test((e as Error).message))
+  assert.equal(parseEmailList('hello world').ok.length, 0)
+})
