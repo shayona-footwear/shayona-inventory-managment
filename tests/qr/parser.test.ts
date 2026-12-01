@@ -118,6 +118,23 @@ test('the R-code is cross-checked against the 4-digit code and is preserved', ()
   assert.equal(mismatch.status, 'parsed', 'a mismatch is a warning, not a rejection')
 })
 
+test('a "C" plant code (SF2115G, 0726C05CA0) parses like an R-code label', () => {
+  const r = parseQr('A1SF2115G-BKWH0008-0726C05CA0-499.50-1203-UXC52-9923065311')
+  assert.equal(r.status, 'parsed')
+  assert.equal(r.formatId, 'relaxo.box.a1.short')
+  assert.equal(r.fields.articleCode?.value, 'SF2115G')
+  assert.equal(r.fields.colourCode?.value, 'BKWH')
+  assert.equal(r.fields.size?.value, '8')
+  assert.equal(r.fields.mrp?.value, 499.5)
+  assert.equal(r.fields.mfgMonth?.value, 7)
+  assert.equal(r.fields.mfgYear?.value, 2026)
+  assert.equal(r.fields.plantCode?.value, '1203')
+  assert.equal(r.fields.serial?.value, '9923065311')
+  assert.equal(r.hasUniqueId, true)
+  assert.deepEqual(r.unknown, [{ position: 'field 2 (R-code)', value: 'C05' }])
+  assert.equal(r.issues.some((i) => i.code === 'plant_mismatch'), false, 'C05 with 1203 is not a mismatch')
+})
+
 test('legacy development test labels parse as partial with no unique id', () => {
   for (const raw of LEGACY_DEV_SAMPLES) {
     const r = parseQr(raw)

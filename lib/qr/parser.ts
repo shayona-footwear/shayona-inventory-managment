@@ -211,8 +211,8 @@ function parseBoxCore(parts: string[]): BoxCore {
     issues.push(issue('colour_size_invalid', 'error', `Second field "${p1 ?? ''}" is not a 4-character colour code followed by a 4-digit size.`))
   }
 
-  // field 2: MMYY + R + plant(2) + line(3)
-  const m2 = p2?.match(/^(\d{2})(\d{2})(R\d{2})([A-Z0-9]{3})$/)
+  // field 2: MMYY + letter + plant(2) + line(3). "R" on most labels; "C" seen on SF2115G (Dec 2026, e.g. 0726C05CA0).
+  const m2 = p2?.match(/^(\d{2})(\d{2})([A-Z]\d{2})([A-Z0-9]{3})$/)
   if (m2) {
     const month = Number(m2[1])
     if (month < 1 || month > 12) issues.push(issue('mfg_month_invalid', 'error', `Month "${m2[1]}" is not 01–12.`))
@@ -220,10 +220,10 @@ function parseBoxCore(parts: string[]): BoxCore {
       fields.mfgMonth = f(month, m2[1], 'probable', 'Read as manufacturing month (MMYY). Consistent with carton dates in 5 of 7 sample groups.')
       fields.mfgYear = f(2000 + Number(m2[2]), m2[2], 'probable')
     }
-    fields.plantCode = f(m2[3], m2[3], 'hypothesis', 'R + 2 digits; always equals the last two digits of the 4-digit code later in the label. Possibly a plant or unit code.')
-    fields.lineCode = f(m2[4], m2[4], 'hypothesis', 'MA0 / MA1 / MA2 seen. Meaning unknown.')
+    fields.plantCode = f(m2[3], m2[3], 'hypothesis', 'Letter + 2 digits. For "R" codes it always equals the last two digits of the 4-digit code later in the label; "C" codes do not (C05 with 1203). Possibly a plant or unit code.')
+    fields.lineCode = f(m2[4], m2[4], 'hypothesis', 'MA0 / MA1 / MA2 / CA0 seen. Meaning unknown.')
   } else {
-    issues.push(issue('mfg_invalid', 'error', `Third field "${p2 ?? ''}" is not MMYY + R + 2 digits + 3 characters.`))
+    issues.push(issue('mfg_invalid', 'error', `Third field "${p2 ?? ''}" is not MMYY + letter + 2 digits + 3 characters.`))
   }
 
   if (p3 !== undefined) {
@@ -237,7 +237,8 @@ function parseBoxCore(parts: string[]): BoxCore {
 
 function checkPlantPair(fields: QrFields, plant4: string, issues: QrIssue[]) {
   const short = fields.plantCode?.value
-  if (short && plant4.slice(2) !== short.slice(1)) {
+  // Only "R" codes repeat the 4-digit code; other letters (e.g. C05 with 1203) do not.
+  if (short?.startsWith('R') && plant4.slice(2) !== short.slice(1)) {
     issues.push(issue('plant_mismatch', 'warning', `Code "${plant4}" does not end with ${short.slice(1)} as in every sample.`))
   }
 }
@@ -273,7 +274,7 @@ function boxFormat(id: string, version: number, description: string, layout: Arr
         }
       })
       // The R-code was overwritten by the 4-digit code above; record it explicitly.
-      const rCode = parts[2]?.match(/^\d{4}(R\d{2})/)?.[1]
+      const rCode = parts[2]?.match(/^\d{4}([A-Z]\d{2})/)?.[1]
       const unknown = rCode ? [{ position: 'field 2 (R-code)', value: rCode }] : []
       return { kind: 'box', formatId: id, formatVersion: version, status: statusFrom(issues), fields, unknown, issues, hasUniqueId: !issues.some((i) => i.severity === 'error') && Boolean(fields.serial) }
     },
