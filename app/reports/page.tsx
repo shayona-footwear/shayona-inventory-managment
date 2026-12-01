@@ -1,17 +1,21 @@
 import { requirePageUser } from '@/lib/authz'
+import { db, withDbRetry } from '@/lib/db'
+import { istToday, periodRange } from '@/lib/reports/periods'
+import { salesReport, salesmanChoices } from '@/lib/reports/sales'
+import { DIVISIONS } from '@/lib/catalog/assortments'
+import { ReportsPage } from '@/components/reports/reports-page'
 
 export const metadata = {
   title: 'Reports - Shayona Inventory',
-  description: 'Inventory analytics and business reports',
+  description: 'Sales for any period, compared with the period before',
 }
 
-export default async function ReportsPage() {
-  await requirePageUser({ anyRole: ['admin', 'accountant'] })
-
-  return (
-    <div className="min-h-screen bg-background flex flex-col items-center justify-center px-4">
-      <h1 className="text-2xl font-bold text-foreground">Reports</h1>
-      <p className="mt-2 text-sm text-muted-foreground">Coming soon</p>
-    </div>
-  )
+// First paint: 2 queries in parallel (this month's Sales report with its comparison, salesman list).
+// Every later period / filter change is 1 query through GET /api/reports.
+export default async function Reports() {
+  await requirePageUser({ permission: 'reports.sales' })
+  const today = istToday()
+  const range = periodRange('month', today)
+  const [initial, salesmen] = await Promise.all([withDbRetry(() => salesReport(db, range)), withDbRetry(() => salesmanChoices(db))])
+  return <ReportsPage today={today} initial={initial} initialRange={range} salesmen={salesmen} divisions={[...DIVISIONS]} />
 }

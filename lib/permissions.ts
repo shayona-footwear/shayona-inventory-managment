@@ -67,6 +67,10 @@ export const PERMISSIONS = {
   // Payments (owner, 22–23 Nov 2026): admin + accountant record; salesmen see every party's balance.
   'payments.view': ['admin', 'accountant', 'salesman'],
   'payments.record': ['admin', 'accountant'],
+  // Reports (owner, 27 Nov 2026): admin every tab; accountant Sales, Money in, Purchases; supervisor
+  // Orders & staff only; a salesman later gets "My sales" (his own bills and parties) on the phone.
+  // No GST tab: GST filing stays with the old ERP. Built so far: Sales.
+  'reports.sales': ['admin', 'accountant'],
   'flags.create': SCANNING,
   'racks.manage': ['admin', 'supervisor'], // Warehouse Scanner racks list (migration 0021)
   'audit.view': ['admin'],
