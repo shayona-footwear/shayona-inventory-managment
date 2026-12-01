@@ -948,15 +948,43 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     }
   }
   const headerKey = JSON.stringify(draftHeader())
+  // A header change waiting for its 700 ms save; "Save as draft & new" sends it at once.
+  const unsavedHeaderRef = useRef<DraftHeader | null>(null)
   useEffect(() => {
     if (!directBill) return
-    if (!draftIdRef.current && !selectedVendor && manualLinesForServer.length === 0) return
+    if (!draftIdRef.current && !selectedVendor && manualLinesForServer.length === 0) { unsavedHeaderRef.current = null; return }
     const header = JSON.parse(headerKey) as DraftHeader
+    unsavedHeaderRef.current = header
     const t = setTimeout(() => {
+      if (unsavedHeaderRef.current === header) unsavedHeaderRef.current = null
       ensureDraft().then((id) => saveDirectBillDraft(id, header)).catch(() => { /* retried on the next change; generate reports errors */ })
     }, 700)
     return () => clearTimeout(t)
   }, [headerKey])
+
+  /** Keep this bill as a saved draft and start an empty one (Direct Billing, not an order). */
+  const [savingDraft, setSavingDraft] = useState(false)
+  async function saveDraftAndNew() {
+    if (pendingScans > 0) { showWarning('Still saving scans — try again in a moment.'); return }
+    setSavingDraft(true)
+    try {
+      const header = unsavedHeaderRef.current
+      if (header) {
+        const id = await ensureDraft()
+        await saveDirectBillDraft(id, header)
+        unsavedHeaderRef.current = null
+      }
+      const id = draftIdRef.current
+      resetLocal()
+      showSuccess(id != null ? `Saved as draft #${id}. New bill started.` : 'New bill started.')
+    } catch (e) {
+      showError(`Draft not saved: ${errMsg(e)}`)
+    } finally {
+      setSavingDraft(false)
+      focusScan()
+    }
+  }
+  const canSaveDraft = directBill && !forOrder && (billLines.length > 0 || selectedVendor != null) && pendingScans === 0 && !isSaving && !savingDraft
 
   const totalQty   = billLines.reduce((s, l) => s + l.qty, 0)
   // Same arithmetic as the saved and printed bill (lib/billing/bill-totals.ts), for the chosen bill type.
@@ -1383,6 +1411,12 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                 className="h-12 w-full rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
                 {isSaving ? 'Generating…' : forOrder ? 'Bill this order' : onBillGenerated ? 'Generate bill → Receipts' : 'Generate & print bill'}
               </button>
+              {directBill && !forOrder && (
+                <button type="button" onClick={() => { void saveDraftAndNew() }} disabled={!canSaveDraft}
+                  className="mt-2 h-10 w-full rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-50">
+                  {savingDraft ? 'Saving draft…' : 'Save as draft & new bill'}
+                </button>
+              )}
             </div>
             {billLines.length > 0 && (
               <button type="button" onClick={() => setDeleteTarget('__all__')} className="mt-2 w-full rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-destructive">
@@ -1401,6 +1435,12 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
               <p className="font-display text-lg font-bold tabular-nums text-foreground">{formatRs(amounts.grandTotalPaise)}</p>
               {generateHint && <p className="truncate text-[11px] text-amber-700 dark:text-amber-400">{generateHint}</p>}
             </div>
+            {directBill && !forOrder && (
+              <button type="button" onClick={() => { void saveDraftAndNew() }} disabled={!canSaveDraft}
+                className="h-12 w-24 shrink-0 rounded-xl border border-border px-2 text-xs font-semibold leading-tight disabled:opacity-50">
+                {savingDraft ? 'Saving…' : 'Save draft & new'}
+              </button>
+            )}
             <button type="button" onClick={() => { void handlePrint() }} disabled={!canGenerate}
               className="h-12 shrink-0 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground disabled:opacity-50">
               {isSaving ? 'Generating…' : forOrder ? 'Bill this order' : 'Generate bill'}
@@ -1460,7 +1500,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                 <p className="text-sm font-semibold"><span data-no-translate>{selectedVendor?.name || 'No retailer yet'}</span> <span className="text-muted-foreground">· #{draftId}</span></p>
                 <p className="text-xs text-muted-foreground">{`Open now · ${billLines.length} line(s) · ${totalQty} box(es)`}</p>
                 {billLines.length > 0 && (
-                  <button type="button" onClick={() => { resetLocal(); closeDrafts() }} disabled={pendingScans > 0}
+                  <button type="button" onClick={() => { setDraftsOpen(false); void saveDraftAndNew() }} disabled={!canSaveDraft}
                     className="mt-2 rounded-lg border border-border px-2.5 py-1 text-xs font-semibold hover:bg-muted disabled:opacity-50">
                     Start a new bill (keep this as draft)
                   </button>
