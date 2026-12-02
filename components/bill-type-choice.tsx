@@ -3,13 +3,15 @@
 // Bill type on the billing screens (owner, 23 Nov 2026): within the state (CGST + SGST), outside the
 // state (IGST) or without GST. Starts from the retailer's type (Master → Retailers); the biller can
 // change it for one bill. Arrow keys move between the choices (one radio group).
+// Without GST = a Sai bill, numbered in Sai's own series (owner, 2 Dec 2026; lib/billing/bill-number.ts).
 
 import type { TaxType } from '@/lib/billing/bill-totals'
 import { TAX_TYPE_LABEL, TAX_TYPE_SHORT } from '@/lib/billing/bill-amounts'
 
 const ORDER: TaxType[] = ['intra_state', 'inter_state', 'untaxed']
 /** Button words short enough for the narrow Total panel (full name on hover and in the note). */
-const BUTTON: Record<TaxType, string> = { intra_state: 'In state', inter_state: 'Out of state', untaxed: 'No GST' }
+const BUTTON: Record<TaxType, string> = { intra_state: 'In state', inter_state: 'Out of state', untaxed: 'Sai · No GST' }
+const TITLE: Record<TaxType, string> = { ...TAX_TYPE_LABEL, untaxed: 'Sai — bill without GST (Sai bill numbers)' }
 
 export function BillTypeChoice({ value, onChange, partyDefault, disabled, compact }: {
   value: TaxType
@@ -27,7 +29,7 @@ export function BillTypeChoice({ value, onChange, partyDefault, disabled, compac
           const on = t === value
           return (
             <button key={t} type="button" role="radio" aria-checked={on} tabIndex={on ? 0 : -1} disabled={disabled}
-              title={TAX_TYPE_LABEL[t]}
+              title={TITLE[t]}
               onClick={() => onChange(t)}
               onKeyDown={(e) => {
                 const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0

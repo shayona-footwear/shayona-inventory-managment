@@ -147,6 +147,7 @@ export function BillTemplateTab() {
         </div>
         <BillNumberSettings series="sale_bill" />
         <BillNumberSettings series="sale_bill_untaxed" />
+        <BillNumberSettings series="sale_bill_walkin" />
         <BillNumberSettings series="credit_note" />
         <BillEmailSettings />
       </div>

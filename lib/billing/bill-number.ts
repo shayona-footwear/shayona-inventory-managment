@@ -9,13 +9,28 @@
 import { sql } from 'drizzle-orm'
 import type { DbOrTx } from '@/lib/db/types'
 
-export const SALE_BILL = 'sale_bill'
-/** Bills without GST (small parties and walk-in) have their own series (owner, 23 Nov 2026; migration 0017). */
-export const SALE_BILL_UNTAXED = 'sale_bill_untaxed'
-export type BillSeries = typeof SALE_BILL | typeof SALE_BILL_UNTAXED
+// Three counters (owner, 2 Dec 2026): Shayona = GST bills; Sai = bills without GST for parties;
+// cash walk-in = its own counter, so walk-in bills never use up Shayona or Sai numbers.
 
-export function billSeriesFor(taxType: string): BillSeries {
-  return taxType === 'untaxed' ? SALE_BILL_UNTAXED : SALE_BILL
+/** Shayona Shoe Palace — GST bills (migration 0016). */
+export const SALE_BILL = 'sale_bill'
+/** Sai — bills without GST for parties (owner, 23 Nov 2026; migration 0017). */
+export const SALE_BILL_UNTAXED = 'sale_bill_untaxed'
+/**
+ * Cash walk-in customers (owner, 2 Dec 2026). No migration: the counter row is created by the first
+ * walk-in bill or the first save in Master → Bill template (like the order counter).
+ */
+export const SALE_BILL_WALKIN = 'sale_bill_walkin'
+export type BillSeries = typeof SALE_BILL | typeof SALE_BILL_UNTAXED | typeof SALE_BILL_WALKIN
+export const BILL_SERIES: readonly BillSeries[] = [SALE_BILL, SALE_BILL_UNTAXED, SALE_BILL_WALKIN]
+/** Prefix a counter starts with before its row exists ("C" is taken by cash receipt slips). */
+export const DEFAULT_BILL_PREFIX: Record<BillSeries, string> = { [SALE_BILL]: '', [SALE_BILL_UNTAXED]: 'E', [SALE_BILL_WALKIN]: 'W' }
+export const BILL_SERIES_NAME: Record<BillSeries, string> = {
+  [SALE_BILL]: 'Shayona (GST bills)', [SALE_BILL_UNTAXED]: 'Sai (bills without GST)', [SALE_BILL_WALKIN]: 'cash walk-in bills',
+}
+
+export function billSeriesFor(taxType: string, walkIn = false): BillSeries {
+  return walkIn ? SALE_BILL_WALKIN : taxType === 'untaxed' ? SALE_BILL_UNTAXED : SALE_BILL
 }
 
 export interface BillNumbering { prefix: string; next: number; padding: number; updatedByName: string; updatedAt: string }
@@ -36,16 +51,25 @@ export function formatBillNo(prefix: string, n: number, padding: number): string
 
 /**
  * The order's bill number: its existing one, or the next from the series' counter. An order billed
- * again in the other series (taxed ↔ untaxed) takes a new number; the old one stays on its cancelled
- * sale_bills row. 1–3 statements.
+ * again in another series (Shayona ↔ Sai ↔ walk-in) takes a new number; the old one stays on its
+ * cancelled sale_bills row. A walk-in bill numbered before 2 Dec 2026 keeps its Sai number if billed
+ * again as walk-in. 1–3 statements.
  */
 export async function assignBillNo(tx: DbOrTx, orderId: number, series: BillSeries = SALE_BILL): Promise<string> {
-  const cur = (await tx.execute<{ billNo: string | null; lastTax: string | null }>(sql`
-    SELECT o."billNo", (SELECT b."taxType" FROM sale_bills b WHERE b."orderId" = o.id ORDER BY b.id DESC LIMIT 1) AS "lastTax"
-    FROM orders o WHERE o.id = ${orderId} FOR UPDATE OF o`)).rows[0]
+  const cur = (await tx.execute<{ billNo: string | null; lastTax: string | null; lastWalkIn: boolean | null }>(sql`
+    SELECT o."billNo", l."taxType" AS "lastTax", l."retailerId" IS NULL AS "lastWalkIn"
+    FROM orders o
+    LEFT JOIN LATERAL (SELECT b."taxType", b."retailerId" FROM sale_bills b WHERE b."orderId" = o.id ORDER BY b.id DESC LIMIT 1) l ON true
+    WHERE o.id = ${orderId} FOR UPDATE OF o`)).rows[0]
   if (!cur) throw new Error('Order not found.')
-  if (cur.billNo && billSeriesFor(cur.lastTax ?? 'intra_state') === series) return cur.billNo
-  const seq = (await tx.execute<{ prefix: string; n: string; padding: number }>(sql`
+  const lastSeries = cur.lastTax == null ? SALE_BILL : billSeriesFor(cur.lastTax, !!cur.lastWalkIn)
+  if (cur.billNo && lastSeries === series) return cur.billNo
+  const seq = (await tx.execute<{ prefix: string; n: string; padding: number }>(series === SALE_BILL_WALKIN
+    ? sql`
+    INSERT INTO document_sequences (name, prefix, next, padding, "updatedByName") VALUES (${series}, ${DEFAULT_BILL_PREFIX[series]}, 2, 0, 'first walk-in bill')
+    ON CONFLICT (name) DO UPDATE SET next = document_sequences.next + 1
+    RETURNING prefix, next - 1 AS n, padding`
+    : sql`
     UPDATE document_sequences SET next = next + 1 WHERE name = ${series}
     RETURNING prefix, next - 1 AS n, padding`)).rows[0]
   if (!seq) throw new Error('Bill numbering is not set up (document_sequences).')
@@ -75,7 +99,7 @@ export async function stampBillLineHsn(tx: DbOrTx, orderId: number): Promise<voi
 export async function getBillNumbering(db: DbOrTx, series: BillSeries = SALE_BILL): Promise<BillNumbering> {
   const r = (await db.execute<{ prefix: string; next: string; padding: number; updatedByName: string; updatedAt: string }>(sql`
     SELECT prefix, next, padding, "updatedByName", "updatedAt" FROM document_sequences WHERE name = ${series}`)).rows[0]
-  if (!r) return { prefix: '', next: 1, padding: 0, updatedByName: '', updatedAt: '' }
+  if (!r) return { prefix: DEFAULT_BILL_PREFIX[series] ?? '', next: 1, padding: 0, updatedByName: '', updatedAt: '' }
   return { prefix: r.prefix, next: Number(r.next), padding: r.padding, updatedByName: r.updatedByName, updatedAt: new Date(r.updatedAt).toISOString() }
 }
 

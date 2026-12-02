@@ -116,6 +116,8 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
   const [previewOrder, setPreviewOrder] = useState<BillerOrder | null>(null)
   // Receipts → Mail: the bills being emailed (PDF from the shop's Gmail)
   const [mailOrderIds, setMailOrderIds] = useState<number[] | null>(null)
+  // Receipts search (owner, 2 Dec 2026): party, bill no, order no or phone. Filters the loaded list — no query.
+  const [receiptSearch, setReceiptSearch] = useState('')
   useEffect(() => { getBillTemplate().then((t) => { setBillTemplate(t); setPrintConfig(c => ({ ...c, pageSize: t.defaultPageSize })) }).catch(() => {}) }, [])
 
   // ── Print Bills state ────────────────────────────────────────────────────────
@@ -1241,12 +1243,20 @@ Why is it cancelled?`)
 
         {/* ── Print Bills tab ── */}
         {activeTab === 'generated' && (() => {
-          const allSelected = billedOrders.length > 0 && billedOrders.every(o => printSelectedIds.has(o.id))
+          // Every word typed must match the party, bill no, order no or phone. Ticked bills stay ticked
+          // (and print / mail) even when the search hides them.
+          const words = receiptSearch.trim().toLowerCase().split(/\s+/).filter(Boolean)
+          const visibleReceipts = words.length === 0 ? billedOrders : billedOrders.filter(o => {
+            const text = `${o.shopkeeperName} ${o.billNo ?? ''} ${o.orderNumber} ${o.shopkeeperPhone ?? ''}`.toLowerCase()
+            return words.every(w => text.includes(w))
+          })
+          const allSelected = visibleReceipts.length > 0 && visibleReceipts.every(o => printSelectedIds.has(o.id))
           const selectedOrders = billedOrders.filter(o => printSelectedIds.has(o.id))
           const allLoaded = selectedOrders.every(o => !!printItemsMap[o.id])
 
+          // Select all = the bills shown (all of them when nothing is searched).
           function selectAll() {
-            billedOrders.forEach(o => { if (!printSelectedIds.has(o.id)) handleTogglePrintBill(o) })
+            visibleReceipts.forEach(o => { if (!printSelectedIds.has(o.id)) handleTogglePrintBill(o) })
           }
 
           return (
@@ -1267,7 +1277,7 @@ Why is it cancelled?`)
 
               {/* ── Selection card ── */}
               {billedOrders.length > 0 && (
-                <div className="rounded-xl border border-border bg-card overflow-hidden">
+                <div ref={receiptsListRef} className="rounded-xl border border-border bg-card overflow-hidden">
 
                   {/* Card header */}
                   <div className="px-3 py-3 sm:px-4 sm:py-3.5 bg-muted/30 border-b border-border">
@@ -1300,16 +1310,34 @@ Why is it cancelled?`)
                             onClick={selectAll}
                             className="text-xs font-medium text-primary hover:underline"
                           >
-                            Select all
+                            {words.length > 0 ? 'Select shown' : 'Select all'}
                           </button>
                         )}
                       </div>
                     </div>
+                    {/* Search: / focuses it, ↓ goes to the first bill (lib/shortcuts/list.ts). */}
+                    <div className="relative mt-2.5">
+                      <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                      </svg>
+                      <input type="search" data-list-search value={receiptSearch} onChange={e => setReceiptSearch(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Escape' && receiptSearch) { e.stopPropagation(); setReceiptSearch('') } }}
+                        aria-label="Search receipts" placeholder="Party, bill no, order no or phone"
+                        className="h-10 w-full rounded-xl border border-border bg-background pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+                    </div>
+                    {words.length > 0 && (
+                      <p className="mt-1.5 text-[11px] text-muted-foreground" role="status">
+                        {`${visibleReceipts.length} of ${billedOrders.length} bills`}
+                      </p>
+                    )}
                   </div>
 
                   {/* Rows */}
-                  <div ref={receiptsListRef} className="divide-y divide-border">
-                    {billedOrders.map(order => {
+                  <div className="divide-y divide-border">
+                    {visibleReceipts.length === 0 && (
+                      <p className="px-4 py-8 text-center text-sm text-muted-foreground">No bills match “{receiptSearch.trim()}”.</p>
+                    )}
+                    {visibleReceipts.map(order => {
                       const checked = printSelectedIds.has(order.id)
                       const loading = printLoadingIds.has(order.id)
                       // For emergency bills: use qty from mrpLinesMap (no orderItems); for normal bills: use packed qty from printItemsMap
