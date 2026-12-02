@@ -151,6 +151,7 @@
   "Not a problem": "कोई दिक्कत नहीं",
   "Nothing imported — all {0} row{1} already exist in the database (matched by Article Name + Color).": "कुछ इम्पोर्ट नहीं हुआ — सभी {0} पंक्तियाँ पहले से हैं (आर्टिकल नाम + कलर से मिलान)।",
   "Nothing waiting for review.": "जाँच के लिए कुछ बाकी नहीं।",
+  "Nothing scanned yet. The bill has {0} box(es) scanned and {1} added by hand.": "अभी कुछ स्कैन नहीं हुआ। बिल में {0} बॉक्स स्कैन किए हुए और {1} हाथ से जोड़े हुए हैं।",
   "Overlapping size ranges": "साइज़ रेंज आपस में टकराती हैं",
   "Re-open": "फिर खोलें",
   "Remove color": "कलर हटाएं",
