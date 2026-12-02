@@ -117,6 +117,31 @@ the bill type moves it to another number series.
 
 Tests: `tests/bill/bill-edit.test.ts`, `tests/db/admin-edit-bill.test.ts`.
 
+## Restore a cancelled bill (2 Dec 2026)
+
+Admin's Orders hub → open a cancelled order that was billed → **Restore bill (same number)**. Admins
+only (the accountant's read-only view hides it; `restoreBill` checks the role). It undoes exactly one
+**Cancel bill**: the cancel writes the same transaction time on `sale_bills."cancelledAt"`, the freed
+boxes' `"releasedAt"`, the allocation reversals' `"createdAt"` and the `bill.cancelled` audit row, so the
+restore finds what that cancel undid. No schema change.
+
+- `lib/billing/cancel-bill.ts` (`cancelOrderBill`, `restoreCancelledBill`), one transaction: the boxes go
+  back on the order (new `bill_scans` rows) and out of stock by the usual rules; a **new** `sale_bills` row
+  copied from the cancelled one (same number, date and amounts — frozen rows never change) and its ledger
+  entry; the money that was set against the bill at the cancel is set against it again (each credit only
+  as far as it is still unused), then the party's other advance as on any new bill; the order goes back
+  to the status it had (billed / dispatched / delivered). Audit `bill.restored`.
+- Refused when a box from the bill is on another bill or draft now (names it), when the number is on
+  another active bill, or when the order has no cancelled frozen bill (cancelled before billing, or
+  billed before 23 Nov 2026). An early-payment discount reversed by the cancel is not given again (the
+  screen says so). No credit-hold check (admins only).
+
+| Action | Statements |
+|---|---|
+| Restore | 1 transaction, ~13 statements whatever the number of boxes |
+
+Tests: `tests/db/restore-bill.test.ts`.
+
 ## Not covered yet
 
 - Returns (a sold box coming back) — no flow yet; deleting the bill is the only way back.
