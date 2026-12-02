@@ -84,6 +84,8 @@ export function BillTemplateTab() {
           <h3 className="text-sm font-semibold">Shop</h3>
           {text('tagline', 'Line above the shop name', '!! JAY SHREE SWAMINARAYAN !!')}
           {text('shopName', 'Shop name')}
+          {text('saiShopName', 'Name on Sai bills (bills without GST for parties; printed without GSTIN)', 'SAI')}
+          {text('walkInShopName', 'Name on cash walk-in bills (printed without GSTIN)', 'SHREEJI UDHNA')}
           {text('address', 'Address')}
           <div className="grid grid-cols-2 gap-3">{text('gstin', 'GSTIN')}{text('phone', 'Phone')}</div>
           {text('email', 'Email (optional)')}

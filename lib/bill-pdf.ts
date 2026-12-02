@@ -9,7 +9,7 @@ import { amountInWords, type MrpLine } from './bill-html'
 import { amountsFromLines, rupees, type BillAmounts } from './billing/bill-amounts'
 import { ratePaise } from './billing/bill-totals'
 import { DEFAULT_UPI_QR } from './bill-default-qr'
-import { normalizeBillTemplate, type BillTemplate } from './bill-template'
+import { normalizeBillTemplate, templateForBill, type BillTemplate } from './bill-template'
 
 export interface BillPdfInput {
   vendor: { name: string; phone?: string | null; address?: string | null }
@@ -58,7 +58,7 @@ function dataUrlBytes(url: string): { type: 'png' | 'jpg'; bytes: Uint8Array } |
 }
 
 export async function buildBillPdf(input: BillPdfInput): Promise<Uint8Array> {
-  const t = normalizeBillTemplate(input.template)
+  const t = templateForBill(normalizeBillTemplate(input.template), input.amounts) // Sai bills print the Sai name
   const doc = await PDFDocument.create()
   doc.setTitle(`Bill ${input.order.orderNumber}`)
   doc.setAuthor(t.shopName)
