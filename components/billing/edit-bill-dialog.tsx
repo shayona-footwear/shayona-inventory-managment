@@ -69,6 +69,8 @@ export function EditBillDialog({ orderId, onClose, onSaved }: {
   }, [bill, added, removed, onBill])
 
   const changed = added.length + removed.length > 0
+  // Boxes on the bill with no scanned label: typed in "By hand" (each line qty is one box).
+  const handBoxes = bill ? Math.max(0, bill.lines.reduce((s, l) => s + l.qty, 0) - bill.boxes.length) : 0
 
   function say(kind: 'ok' | 'err', text: string) {
     setNote({ kind, text })
@@ -181,7 +183,7 @@ export function EditBillDialog({ orderId, onClose, onSaved }: {
                 <p className="border-b border-border px-4 py-2.5 text-sm font-semibold text-foreground">
                   Changes <span className="font-normal text-muted-foreground">({added.length} on · {removed.length} off)</span>
                 </p>
-                {!changed && <p className="px-4 py-5 text-center text-sm text-muted-foreground">Nothing scanned yet. The bill has {bill.boxes.length} scanned box{bill.boxes.length === 1 ? '' : 'es'}.</p>}
+                {!changed && <p className="px-4 py-5 text-center text-sm text-muted-foreground">{`Nothing scanned yet. The bill has ${bill.boxes.length} box(es) scanned and ${handBoxes} added by hand.`}</p>}
                 <ul className="divide-y divide-border">
                   {added.map((b) => (
                     <li key={`a-${b.dedupeKey}`} className="flex items-center gap-2 px-4 py-2 text-sm">
