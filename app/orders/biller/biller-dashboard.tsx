@@ -70,6 +70,11 @@ interface Props {
   articles?: string[]
   /** Direct bill: who picked the goods (pickers and admins). */
   pickers?: { id: string; name: string | null }[]
+  /**
+   * Admin's Orders hub (owner, 1 Dec 2026): Edit bill opens the Direct Billing screen with the bill on it
+   * (everything can change). Billers keep the scan on / off dialog.
+   */
+  adminEdit?: boolean
 }
 
 interface DetailItem {
@@ -89,7 +94,7 @@ function itemKey(artNumber: string, sizeNumber: string | null, artCode?: string 
   return `${artNumber}|${sizeNumber ?? ''}|${(artCode ?? '').toUpperCase()}`
 }
 
-export function BillerDashboard({ orders: initialOrders, currentBillerId = '', embedded, vendors = [], articles = [], pickers = [] }: Props) {
+export function BillerDashboard({ orders: initialOrders, currentBillerId = '', embedded, vendors = [], articles = [], pickers = [], adminEdit = false }: Props) {
   const [orders, setOrders] = useState(initialOrders)
   const [isPending, startTransition] = useTransition()
   const [activeId, setActiveId] = useState<number | null>(null)
@@ -130,6 +135,9 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
   // Detail panel state
   const [detailOrder, setDetailOrder] = useState<BillerOrder | null>(null)
   const [editBillOrder, setEditBillOrder] = useState<BillerOrder | null>(null)
+  // Admin: the bill open on the Direct Billing screen for editing.
+  const [adminEditOrder, setAdminEditOrder] = useState<BillerOrder | null>(null)
+  const startEditBill = (o: BillerOrder) => (adminEdit ? setAdminEditOrder(o) : setEditBillOrder(o))
   const [detailItems, setDetailItems] = useState<DetailItem[]>([])
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
@@ -1630,10 +1638,10 @@ Why is it cancelled?`)
                 <button
                   type="button"
                   disabled={isPending}
-                  onClick={() => { const o = detailOrder; setDetailOrder(null); setEditBillOrder(o) }}
+                  onClick={() => { const o = detailOrder; setDetailOrder(null); startEditBill(o) }}
                   className="w-full rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50 transition-colors"
                 >
-                  Edit bill (scan boxes on / off)
+                  {adminEdit ? 'Edit bill' : 'Edit bill (scan boxes on / off)'}
                 </button>
               )}
 
@@ -1667,6 +1675,45 @@ Why is it cancelled?`)
             setPreviewOrder({ ...o, billNo: r.billNo, billedPairs: r.totals.totalQty })
           }}
         />
+      )}
+
+      {/* ── Admin Edit bill on the Direct Billing screen (owner, 1 Dec 2026) ── */}
+      {adminEditOrder && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-background" role="dialog" aria-modal="true" aria-label={`Edit bill ${adminEditOrder.billNo ?? adminEditOrder.orderNumber}`}>
+          <DialogKeys onClose={() => setAdminEditOrder(null)} />
+          <div className="sticky top-0 z-40 flex items-center gap-3 border-b border-border bg-background/95 px-3 py-2.5 backdrop-blur sm:px-4">
+            <button type="button" onClick={() => setAdminEditOrder(null)} aria-label="Back to bills"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted">
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
+            </button>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-base font-bold">Edit bill <span className="font-mono" data-no-translate>{adminEditOrder.billNo ?? ''}</span> <span className="font-normal text-muted-foreground" data-no-translate>· {adminEditOrder.shopkeeperName}</span></p>
+              <p className="truncate text-xs text-muted-foreground">Change anything, then Save changes. Closing keeps new scans for this edit; the bill changes only on Save.</p>
+            </div>
+          </div>
+          <div className="mx-auto max-w-6xl px-3 py-3 sm:px-4">
+            <BillingScannerPage
+              key={adminEditOrder.id}
+              editOrderId={adminEditOrder.id}
+              vendors={vendors}
+              articles={articles}
+              pickers={pickers}
+              rateDefaults={billTemplate ? templateRates(billTemplate) : undefined}
+              embedded
+              onEditDiscarded={() => { setAdminEditOrder(null); showMsg('ok', 'Edit discarded — the bill is as it was.') }}
+              onBillEdited={(r) => {
+                const o = adminEditOrder
+                const next = { ...o, billNo: r.billNo, billedPairs: r.totals.totalQty, shopkeeperName: r.shopkeeperName, shopkeeperPhone: r.shopkeeperPhone, shopkeeperAddress: r.shopkeeperAddress }
+                setMrpLinesMap(prev => ({ ...prev, [o.id]: r.lines.map(l => ({ artNumber: l.artNumber, mrp: l.mrp, qty: l.qty, hsn: l.hsn ?? null })) }))
+                setOrders(prev => prev.map(x => x.id === o.id ? { ...x, ...next } : x))
+                setAdminEditOrder(null)
+                showMsg('ok', `Bill ${r.billNo} saved${r.stock.unscanned_dispatch ? ` · ${r.stock.unscanned_dispatch} box(es) went out as Unscanned dispatch` : ''}`)
+                // Show the edited bill as it prints (reloads its saved lines and amounts: 1 query).
+                setPreviewOrder(next)
+              }}
+            />
+          </div>
+        </div>
       )}
 
       {/* ── Scan & verify modal ── */}
@@ -2388,7 +2435,7 @@ Why is it cancelled?`)
           fallbackLines={mrpLinesMap[previewOrder.id]}
           fallbackDiscPct={lineDiscPct === '' ? 30 : Number(lineDiscPct)}
           onClose={() => setPreviewOrder(null)}
-          onEdit={previewOrder.status === 'billed' ? () => { const o = previewOrder; setPreviewOrder(null); setEditBillOrder(o) } : undefined}
+          onEdit={previewOrder.status === 'billed' ? () => { const o = previewOrder; setPreviewOrder(null); startEditBill(o) } : undefined}
           onCancelBill={previewOrder.status === 'billed' ? () => { if (confirmCancelBill(previewOrder)) setPreviewOrder(null) } : undefined}
         />
       )}

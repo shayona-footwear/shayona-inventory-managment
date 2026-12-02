@@ -375,7 +375,7 @@ export function AdminHub({
           <div className={activeTab === 'biller' ? '' : 'hidden'}>
             {tabBody('biller', d => (
               <WithCatalogue version={d.catalogueVersion}>{catalogue => (
-                <BillerDashboard orders={d.billerOrders} currentBillerId={adminId} vendors={d.billingVendors} articles={catalogue.articles.map(a => a.artNumber)} pickers={d.pickers} embedded />
+                <BillerDashboard orders={d.billerOrders} currentBillerId={adminId} vendors={d.billingVendors} articles={catalogue.articles.map(a => a.artNumber)} pickers={d.pickers} embedded adminEdit />
               )}</WithCatalogue>
             ))}
           </div>

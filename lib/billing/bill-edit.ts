@@ -39,6 +39,43 @@ export function applyBoxChanges(lines: EditLine[], added: EditBox[], removed: Ed
   return out.filter((l) => l.qty > 0)
 }
 
+// ── Admin edit on the Direct Billing screen (owner, 1 Dec 2026) ──────────────────
+
+/**
+ * What is on the bill that no box accounts for: pairs added by hand. Each box comes off the line it
+ * belongs to (same rule as above); a box with no line left is ignored, never an error.
+ */
+export function handRemainder(lines: EditLine[], boxes: EditBox[]): EditLine[] {
+  const out = lines.map((l) => ({ ...l }))
+  for (const b of boxes) {
+    const l = findLine(out, b, true)
+    if (l) l.qty--
+  }
+  return out.filter((l) => l.qty > 0)
+}
+
+/**
+ * The bill lines after an admin edit: the old lines' names (and HSN) are kept as templates, the pairs
+ * added by hand go on the line with the same name and MRP, then every box on the bill goes on its line
+ * (a box with no line gets one under its own code). Lines left at 0 are dropped.
+ */
+export function rebuildBillLines(templates: EditLine[], hand: { artNumber: string; mrp: number; qty: number }[], boxes: EditBox[]): EditLine[] {
+  const out: EditLine[] = templates.map((l) => ({ artNumber: l.artNumber, mrp: l.mrp, qty: 0, hsn: l.hsn ?? null }))
+  for (const h of hand) {
+    if (!(h.qty > 0)) continue
+    const name = normalizeArticleValue(h.artNumber)
+    const l = out.find((x) => sameMrp(x.mrp, h.mrp) && normalizeArticleValue(x.artNumber) === name)
+    if (l) l.qty += h.qty
+    else out.push({ artNumber: h.artNumber, mrp: h.mrp, qty: h.qty, hsn: null })
+  }
+  for (const b of boxes) {
+    const l = findLine(out, b, false)
+    if (l) l.qty++
+    else out.push({ artNumber: b.articleCode, mrp: b.mrp ?? 0, qty: 1, hsn: null })
+  }
+  return out.filter((l) => l.qty > 0)
+}
+
 /**
  * Money already set against the old bill, set against the edited bill again: oldest first, up to the
  * new total; what does not fit stays as advance. Input in the order to use (oldest first).
