@@ -65,3 +65,4 @@ test('saved amounts print exactly: without GST, round-off, walk-in (migration 00
   assert.equal(normalizeBillTemplate({ untaxedHeading: 'Tax  Invoice' }).untaxedHeading, 'BILL')
   assert.equal(normalizeBillTemplate({ untaxedHeading: 'ESTIMATE' }).untaxedHeading, 'ESTIMATE')
 })
+

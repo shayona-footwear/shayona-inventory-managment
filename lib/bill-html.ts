@@ -18,7 +18,7 @@
  */
 
 import { DEFAULT_UPI_QR } from './bill-default-qr'
-import { DEFAULT_BILL_TEMPLATE, normalizeBillTemplate, type BillTemplate } from './bill-template'
+import { DEFAULT_BILL_TEMPLATE, normalizeBillTemplate, templateForBill, type BillTemplate } from './bill-template'
 import { amountsFromLines, rupees, type BillAmounts } from './billing/bill-amounts'
 import { ratePaise } from './billing/bill-totals'
 
@@ -191,10 +191,11 @@ function css(isA5: boolean): string {
 
 // ─── One bill ─────────────────────────────────────────────────────────────────
 
-function billBody(o: BuildInvoiceOptions, t: BillTemplate): string {
-  const isA5 = (o.pageSize ?? t.defaultPageSize) === 'A5'
+function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
+  const isA5 = (o.pageSize ?? shopT.defaultPageSize) === 'A5'
   const lineDiscPct = o.lineDiscPct ?? 30
   const A = o.amounts ?? amountsFromLines(o.lines, lineDiscPct, (o.billType ?? 'city') === 'outside' ? 'inter_state' : 'intra_state')
+  const t = templateForBill(shopT, A) // Sai bills print the Sai name
   const billType: BillType = A.taxType === 'inter_state' ? 'outside' : 'city'
   const untaxed = A.taxType === 'untaxed'
   const net = rupees(A.grandTotalPaise)
