@@ -17,10 +17,11 @@ import { isValidWarehouseQr, parseQr, type ParsedQr } from '@/lib/qr-parser'
 import { PageNav } from '@/components/page-nav'
 import { NewArticleDialog } from '@/components/scanner/new-article-dialog'
 import {
-  discardDirectBillDraft, generateDirectBillFromDraft, getOpenDirectBillDrafts, openDirectBillDraft, openDirectBillForOrder,
-  removeFromDirectBill, saveDirectBillDraft, scanIntoDirectBill, startDirectBillDraft,
+  discardDirectBillDraft, generateDirectBillFromDraft, getOpenDirectBillDrafts, openAdminBillEditor, openDirectBillDraft, openDirectBillForOrder,
+  removeFromDirectBill, saveAdminBillEditor, saveDirectBillDraft, scanIntoDirectBill, startDirectBillDraft,
 } from '@/app/actions/billing'
 import type { DraftDetail, DraftHeader, DraftSummary, GeneratedBill, MasterMatch, OrderForDirectBill } from '@/lib/billing/bill-stock'
+import type { AdminEditedBill, BillEditInfo } from '@/lib/billing/admin-edit-bill'
 import { matchBoxesToOrder } from '@/lib/billing/order-receipt'
 import { readBoxLabel } from '@/lib/billing/box-label'
 import { DialogKeys } from '@/components/dialog-keys'
@@ -291,12 +292,21 @@ interface Props {
    * ordered pairs are shown against the scanned boxes, and the bill is made on that order.
    */
   orderId?: number
+  /**
+   * Admin Edit bill (owner, 1 Dec 2026): a billed bill opened here with everything on it. Boxes scanned
+   * are reserved at once; boxes taken off and other changes apply only on "Save changes".
+   */
+  editOrderId?: number
+  onBillEdited?: (data: AdminEditedBill) => void
+  /** The admin threw the edit away (the bill stays as it was). */
+  onEditDiscarded?: () => void
 }
 
 // ── Main Component ─────────────────────────────────────────────────────────────
 
-export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pickers = [], rateDefaults = DEFAULT_BILL_RATES, embedded, orderId }: Props) {
+export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pickers = [], rateDefaults = DEFAULT_BILL_RATES, embedded, orderId, editOrderId, onBillEdited, onEditDiscarded }: Props) {
   const forOrder = orderId != null
+  const isEdit = editOrderId != null
 
   // Guard: vendors may briefly be undefined during SSR/hydration
   const safeVendors = vendors ?? []
@@ -307,7 +317,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   // Direct Billing: who picked the goods (kept on this screen only; chosen again for a resumed draft).
   const [pickedBy, setPickedBy] = useState('')
   // Party balance / credit hold (payments, owner 22 Nov 2026): a held party needs an admin's "Allow".
-  const credit = useCreditStatus(onBillGenerated && selectedVendor && !selectedVendor.id.startsWith('draft-') && !selectedVendor.id.startsWith('order-') ? { retailerId: selectedVendor.id } : null)
+  const credit = useCreditStatus((onBillGenerated || isEdit) && selectedVendor && !selectedVendor.id.startsWith('draft-') && !selectedVendor.id.startsWith('order-') ? { retailerId: selectedVendor.id } : null)
   const [allowHeld, setAllowHeld] = useState(false)
   useEffect(() => { setAllowHeld(false) }, [selectedVendor?.id])
   // Bill type (owner, 23 Nov 2026): from the retailer, changeable for this bill.
@@ -347,7 +357,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   function commitLines(next: BillLine[]) { billLinesRef.current = next; setBillLines(next) }
 
   // ── Direct Billing drafts (server) ─────────────────────────────────────────
-  const directBill = !!onBillGenerated
+  const directBill = !!onBillGenerated || isEdit
   const [draftId, setDraftId] = useState<number | null>(null)
   const draftIdRef = useRef<number | null>(null)
   const draftPromiseRef = useRef<Promise<number> | null>(null)
@@ -355,7 +365,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const [pendingScans, setPendingScans] = useState(0)
 
   function refreshDrafts() {
-    if (!directBill || forOrder) return
+    if (!directBill || forOrder || isEdit) return
     getOpenDirectBillDrafts().then(setDrafts).catch(() => {})
   }
   useEffect(() => {
@@ -389,9 +399,63 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     return () => { live = false }
   }, [orderId]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ── Admin Edit bill: the billed bill, its boxes and hand pairs, and the edit's draft (owner, 1 Dec 2026) ──
+  const [editInfo, setEditInfo] = useState<BillEditInfo | null>(null)
+  const [editError, setEditError] = useState('')
+  /** Boxes on the bill when the edit opened (labels). Taking one off is only marked until Save. */
+  const onBillRef = useRef<Set<string>>(new Set())
+  const [removedOnBill, setRemovedOnBill] = useState<string[]>([])
+  const removedOnBillRef = useRef<string[]>([])
+  function setRemoved(next: string[]) { removedOnBillRef.current = next; setRemovedOnBill(next) }
+  useEffect(() => {
+    if (editOrderId == null) return
+    let live = true
+    openAdminBillEditor(editOrderId).then((r) => {
+      if (!live) return
+      const b = r.bill
+      setEditInfo(b)
+      onBillRef.current = new Set(r.onBill.map((x) => x.raw))
+      setRemoved([])
+      draftIdRef.current = r.draft.id
+      draftPromiseRef.current = Promise.resolve(r.draft.id)
+      setDraftId(r.draft.id)
+      // The boxes on the bill, then the boxes scanned in this edit and the pairs added by hand.
+      applyDraft({ ...r.draft, scans: [...r.onBill.map((x, i) => ({ id: -1 - i, clientEventId: '', raw: x.raw, articleCode: x.articleCode, mrp: x.mrp, inStock: x.inStock })), ...r.draft.scans] }, false)
+      if (b.walkIn) {
+        toggleWalkIn(true)
+        setWalkName(b.walkIn.name); setWalkPhone(b.walkIn.phone); setWalkPaid(b.walkIn.paidMode); setWalkDisc(String(b.walkIn.discountPct))
+      } else {
+        // An edit left open may already have another party chosen (saved on its draft).
+        const moved = r.resumed && r.draft.shopkeeperName && r.draft.shopkeeperName !== b.shopkeeperName ? safeVendors.find((v) => v.name === r.draft.shopkeeperName) : undefined
+        chooseVendor(moved ?? safeVendors.find((v) => v.id === b.retailerId)
+          ?? { id: b.retailerId ?? `bill-${b.orderId}`, name: b.shopkeeperName, code: null, phone: b.shopkeeperPhone, address: b.shopkeeperAddress, taxType: b.taxType })
+        if (!moved) setTaxType(b.taxType)
+      }
+      // The bill's own discount and GST rates (kept, whatever the Master defaults are now).
+      setRateEdits({ discountPct: String(b.rates.discountPct), cgstPct: String(b.rates.cgstPct), sgstPct: String(b.rates.sgstPct), igstPct: String(b.rates.igstPct) })
+      setPickedBy(b.pickerId ?? '')
+      showSuccess(r.resumed && r.draft.scans.length
+        ? `Carried on: the edit left open has ${r.draft.scans.length} new box(es) scanned.`
+        : `Editing bill ${b.billNo}. Nothing changes until you tap Save changes.`)
+    }).catch((e) => { if (live) setEditError(errMsg(e)) })
+    return () => { live = false }
+  }, [editOrderId])
+
+  /**
+   * Take boxes off the bill. In an edit, a box that was on the bill is only marked (applied on Save);
+   * a box scanned on this screen is freed on the server at once.
+   */
+  async function takeOffBoxes(raws: string[]): Promise<void> {
+    const marked = isEdit ? raws.filter((r) => onBillRef.current.has(r)) : []
+    const scanned = raws.filter((r) => !marked.includes(r))
+    if (directBill && draftIdRef.current && scanned.length) await removeFromDirectBill(draftIdRef.current, scanned)
+    if (marked.length) setRemoved([...removedOnBillRef.current, ...marked.filter((r) => !removedOnBillRef.current.includes(r))])
+  }
+
   /** The server draft for this bill, created on first need (one request even if called twice). */
   function ensureDraft(): Promise<number> {
     if (draftIdRef.current) return Promise.resolve(draftIdRef.current)
+    if (isEdit) return Promise.reject(new Error(editError || 'The bill is still loading.'))
     if (!draftPromiseRef.current) {
       draftPromiseRef.current = (orderId != null ? openDirectBillForOrder(orderId).then((r) => r.draftId) : startDirectBillDraft({}))
         .then((id) => { draftIdRef.current = id; setDraftId(id); return id })
@@ -630,10 +694,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     const last = lastAdded
     if (!last) return
     setLastAdded(null)
-    if (directBill && draftIdRef.current) {
-      try { await removeFromDirectBill(draftIdRef.current, [last.raw]) }
-      catch (e) { showError(`Could not undo: ${errMsg(e)}`); return }
-    }
+    try { await takeOffBoxes([last.raw]) }
+    catch (e) { showError(`Could not undo: ${errMsg(e)}`); return }
     dropBox(last.key, last.raw)
     showWarning('Last scan removed from the bill.')
     focusScan()
@@ -651,10 +713,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       return
     }
     const raw = line.boxCodes[line.boxCodes.length - 1]
-    if (directBill && draftIdRef.current) {
-      try { await removeFromDirectBill(draftIdRef.current, [raw]) }
-      catch (e) { showError(`Could not remove: ${errMsg(e)}`); return }
-    }
+    try { await takeOffBoxes([raw]) }
+    catch (e) { showError(`Could not remove: ${errMsg(e)}`); return }
     if (lastAdded?.raw === raw) setLastAdded(null)
     dropBox(key, raw)
   }
@@ -675,15 +735,19 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       playAlreadyScanned()
       return
     }
+    // Edit bill: a box taken off the bill and scanned again simply goes back on (nothing to save yet).
+    const back = isEdit ? removedOnBillRef.current.find(r => (r.split('-').pop() ?? r) === boxCode) : undefined
+    const raw = back ?? rawQr
+    if (back) setRemoved(removedOnBillRef.current.filter(r => r !== back))
     const existing = prev.find(l => l.key === key)
     commitLines(existing
-      ? prev.map(l => l.key === key ? { ...l, qty: l.qty + 1, boxCodes: [...l.boxCodes, rawQr] } : l)
-      : [...prev, { key, artNumber: art, mrp, division, qty: 1, boxCodes: [rawQr], notInStock: 0, hand: [] }])
-    showSuccess(existing ? `+1 box: ${art} @ ₹${mrp.toFixed(2)} (now ${(existing.qty + 1)} boxes)` : `Added: ${art} @ ₹${mrp.toFixed(2)}`)
-    setLastAdded({ key, raw: rawQr })
+      ? prev.map(l => l.key === key ? { ...l, qty: l.qty + 1, boxCodes: [...l.boxCodes, raw] } : l)
+      : [...prev, { key, artNumber: art, mrp, division, qty: 1, boxCodes: [raw], notInStock: 0, hand: [] }])
+    showSuccess(back ? `Back on the bill: ${art} @ ₹${mrp.toFixed(2)}` : existing ? `+1 box: ${art} @ ₹${mrp.toFixed(2)} (now ${(existing.qty + 1)} boxes)` : `Added: ${art} @ ₹${mrp.toFixed(2)}`)
+    setLastAdded({ key, raw })
     touchLine(key)
     playScanOk()
-    if (directBill) void persistScan(key, rawQr, art)
+    if (directBill && !back) void persistScan(key, raw, art)
   }
 
   function addManualLine(art: string, mrp: number, division: string, qty: number, size = '', colour = '') {
@@ -700,8 +764,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   async function removeLine(key: string) {
     setDeleteTarget(null)
     const line = billLinesRef.current.find(l => l.key === key)
-    if (directBill && draftIdRef.current && line && line.boxCodes.length) {
-      try { await removeFromDirectBill(draftIdRef.current, line.boxCodes) }
+    if (line && line.boxCodes.length) {
+      try { await takeOffBoxes(line.boxCodes) }
       catch (e) { showError(`Could not remove: ${errMsg(e)}`); return }
     }
     commitLines(billLinesRef.current.filter(l => l.key !== key))
@@ -710,9 +774,11 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   async function clearBill() {
     setDeleteTarget(null)
     // Direct Billing: "Clear All" discards the saved draft and frees its boxes.
+    // Edit bill: throws the edit away (boxes scanned in it are freed); the bill stays as it was.
     if (directBill && draftIdRef.current) {
       try { await discardDirectBillDraft(draftIdRef.current) }
       catch (e) { showError(`Could not clear: ${errMsg(e)}`); return }
+      if (isEdit) { onEditDiscarded?.(); return }
       resetLocal()
       return
     }
@@ -876,6 +942,26 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     // Build MrpLine[] from billLines (each BillLine already has artNumber + mrp + qty)
     const lines = billLines.map(l => ({ artNumber: l.artNumber, mrp: l.mrp, qty: l.qty }))
 
+    // Admin Edit bill: everything on the screen goes onto the bill (same date) in one save.
+    if (isEdit) {
+      if (pendingScans > 0) { showWarning('Still saving scans — try again in a moment.'); return }
+      setIsSaving(true)
+      try {
+        const id = await ensureDraft()
+        const remove = removedOnBillRef.current
+        const retailerId = selectedVendor && !/^(bill|draft|order)-/.test(selectedVendor.id) ? selectedVendor.id : undefined
+        const res = await saveAdminBillEditor(id, draftHeader(), walkIn
+          ? { pickerId: pickedBy, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum }, remove }
+          : { pickerId: pickedBy, retailerId, taxType, rates: rated.rates, overrideCredit: allowHeld, remove })
+        onBillEdited?.(res)
+      } catch (e) {
+        showError(`Not saved: ${errMsg(e)} Your changes are still on this screen.`)
+      } finally {
+        setIsSaving(false)
+      }
+      return
+    }
+
     // Direct Billing: generate from the saved draft (takes the boxes out of stock), then Receipts.
     if (onBillGenerated) {
       if (pendingScans > 0) { showWarning('Still saving scans — try again in a moment.'); return }
@@ -1020,12 +1106,15 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   // Undo stays available while the last added box is still on the bill (also after a warning).
   const canUndo = !!lastAdded && billLines.some(l => l.boxCodes.includes(lastAdded.raw))
   const needsPicker = directBill && !pickedBy
-  const partyHint = walkIn
+  // Edit bill: the credit hold applies only when the bill moves to another party.
+  const creditApplies = !isEdit || (selectedVendor?.id ?? null) !== (editInfo?.retailerId ?? null)
+  const partyHint = isEdit && !editInfo ? (editError || 'Loading the bill…')
+    : walkIn
     ? (!walkName.trim() ? 'Type the customer\'s name.' : !walkPaid ? 'Choose how the customer paid: cash or UPI.' : !walkDiscOk ? 'Bill discount must be 0 to 100 %.' : '')
     : forOrder && !order ? (orderError || 'Loading the order…')
     : forOrder && !order?.order.retailerId ? `"${order?.order.shopkeeperName}" is not in the retailer master. Add the party in Master → Retailers, then bill.`
     : (!selectedVendor ? 'Choose the retailer to generate the bill.'
-      : credit?.blocked && !allowHeld ? (credit.canOverride ? 'Credit hold: tick "Allow anyway" to bill this party.' : 'Credit hold: this party must pay first, or ask an admin.')
+      : creditApplies && credit?.blocked && !allowHeld ? (credit.canOverride ? 'Credit hold: tick "Allow anyway" to bill this party.' : 'Credit hold: this party must pay first, or ask an admin.')
       : rated.error)
   const canGenerate = !partyHint && !needsPicker && billLines.length > 0 && !isSaving && pendingScans === 0
   const generateHint = partyHint ? partyHint
@@ -1073,6 +1162,10 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                       {order ? <><span className="font-mono" data-no-translate>{order.order.orderNumber}</span>{` · ${orderedPairs} pairs ordered`}</> : ''}
                     </span>
                   </span>
+                </div>
+              ) : isEdit && !editInfo ? (
+                <div className="flex h-12 items-center rounded-xl border border-border bg-muted/40 px-3 text-sm text-muted-foreground">
+                  {editError ? '—' : 'Loading the bill…'}
                 </div>
               ) : !selectedVendor ? (
                 <SearchCombobox<BillingVendor>
@@ -1192,6 +1285,15 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
           </div>
         </section>
 
+        {isEdit && editError && (
+          <p role="alert" className="rounded-xl border border-red-300 bg-red-50 px-3 py-2.5 text-sm font-medium text-red-900 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200">{editError}</p>
+        )}
+        {isEdit && editInfo && removedOnBill.length > 0 && (
+          <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+            {`${removedOnBill.length} box(es) taken off this bill — they go back to stock when you save. Scan one again to put it back.`}
+          </p>
+        )}
+
         {forOrder && orderError && (
           <p role="alert" className="rounded-xl border border-red-300 bg-red-50 px-3 py-2.5 text-sm font-medium text-red-900 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200">{orderError}</p>
         )}
@@ -1285,15 +1387,19 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
           {/* ════════ The bill ════════ */}
           <section aria-labelledby="bill-heading" className="min-w-0 rounded-2xl border border-border bg-card">
             <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-              <h2 id="bill-heading" className="text-base font-bold">Bill</h2>
+              <h2 id="bill-heading" className="text-base font-bold">{isEdit && editInfo ? <>Bill <span className="font-mono" data-no-translate>{editInfo.billNo}</span></> : 'Bill'}</h2>
               <span className="text-xs text-muted-foreground">{`${billLines.length} line(s) · ${totalQty} box(es)`}</span>
               <span className="flex-1" />
-              {directBill && draftId != null && (
+              {isEdit ? (
+                <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  {pendingScans > 0 ? 'Editing · saving scans…' : 'Editing · not saved yet'}
+                </span>
+              ) : directBill && draftId != null && (
                 <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${pendingScans > 0 ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'}`}>
                   {pendingScans > 0 ? `Draft #${draftId} · saving…` : `Draft #${draftId} · saved`}
                 </span>
               )}
-              {directBill && !forOrder && (
+              {directBill && !forOrder && !isEdit && (
                 <button type="button" onClick={() => setDraftsOpen(true)} className="flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-xs font-semibold hover:bg-muted">
                   Drafts{otherDrafts.length > 0 && <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-bold text-primary">{otherDrafts.length}</span>}
                 </button>
@@ -1409,9 +1515,9 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
               {generateHint && <p className="mb-2 text-xs text-amber-700 dark:text-amber-400">{generateHint}</p>}
               <button type="button" onClick={() => { void handlePrint().then(focusScan) }} disabled={!canGenerate}
                 className="h-12 w-full rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-                {isSaving ? 'Generating…' : forOrder ? 'Bill this order' : onBillGenerated ? 'Generate bill → Receipts' : 'Generate & print bill'}
+                {isEdit ? (isSaving ? 'Saving…' : 'Save changes to the bill') : isSaving ? 'Generating…' : forOrder ? 'Bill this order' : onBillGenerated ? 'Generate bill → Receipts' : 'Generate & print bill'}
               </button>
-              {directBill && !forOrder && (
+              {directBill && !forOrder && !isEdit && (
                 <button type="button" onClick={() => { void saveDraftAndNew() }} disabled={!canSaveDraft}
                   className="mt-2 h-10 w-full rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted disabled:opacity-50">
                   {savingDraft ? 'Saving draft…' : 'Save as draft & new bill'}
@@ -1420,7 +1526,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
             </div>
             {billLines.length > 0 && (
               <button type="button" onClick={() => setDeleteTarget('__all__')} className="mt-2 w-full rounded-lg px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-destructive">
-                {directBill ? 'Clear the bill (discard draft)' : 'Clear all'}
+                {isEdit ? 'Discard changes (the bill stays as it was)' : directBill ? 'Clear the bill (discard draft)' : 'Clear all'}
               </button>
             )}
           </aside>
@@ -1428,14 +1534,14 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
 
         {/* Phones: totals and Generate stay at the bottom, just above the app's bottom menu bar (4rem). */}
         {/* ⚡ Order: the screen covers the app (and its menu bar), so the bar sits at the very bottom. */}
-        <div className={`fixed inset-x-0 z-30 border-t border-border bg-background/95 px-3 py-2 backdrop-blur md:bottom-0 lg:hidden ${forOrder ? 'bottom-0 pb-[max(0.5rem,env(safe-area-inset-bottom))]' : 'bottom-[calc(4rem+env(safe-area-inset-bottom))]'}`}>
+        <div className={`fixed inset-x-0 z-30 border-t border-border bg-background/95 px-3 py-2 backdrop-blur md:bottom-0 lg:hidden ${forOrder || isEdit ? 'bottom-0 pb-[max(0.5rem,env(safe-area-inset-bottom))]' : 'bottom-[calc(4rem+env(safe-area-inset-bottom))]'}`}>
           <div className="mx-auto flex max-w-3xl items-center gap-3">
             <div className="min-w-0 flex-1">
               <p className="text-[11px] text-muted-foreground">{`Net payable · ${totalQty} box(es)`}</p>
               <p className="font-display text-lg font-bold tabular-nums text-foreground">{formatRs(amounts.grandTotalPaise)}</p>
               {generateHint && <p className="truncate text-[11px] text-amber-700 dark:text-amber-400">{generateHint}</p>}
             </div>
-            {directBill && !forOrder && (
+            {directBill && !forOrder && !isEdit && (
               <button type="button" onClick={() => { void saveDraftAndNew() }} disabled={!canSaveDraft}
                 className="h-12 w-24 shrink-0 rounded-xl border border-border px-2 text-xs font-semibold leading-tight disabled:opacity-50">
                 {savingDraft ? 'Saving…' : 'Save draft & new'}
@@ -1443,7 +1549,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
             )}
             <button type="button" onClick={() => { void handlePrint() }} disabled={!canGenerate}
               className="h-12 shrink-0 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground disabled:opacity-50">
-              {isSaving ? 'Generating…' : forOrder ? 'Bill this order' : 'Generate bill'}
+              {isEdit ? (isSaving ? 'Saving…' : 'Save changes') : isSaving ? 'Generating…' : forOrder ? 'Bill this order' : 'Generate bill'}
             </button>
           </div>
         </div>
@@ -1546,15 +1652,16 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 px-4">
             <DialogKeys onClose={() => { setDeleteTarget(null); focusScan() }} />
             <div className="w-full max-w-sm space-y-4 rounded-xl border border-border bg-background p-6 shadow-xl">
-              <h3 className="text-base font-semibold">{deleteTarget === '__all__' ? 'Clear all items?' : 'Remove this line?'}</h3>
+              <h3 className="text-base font-semibold">{deleteTarget === '__all__' ? (isEdit ? 'Discard your changes?' : 'Clear all items?') : 'Remove this line?'}</h3>
               <p className="text-sm text-muted-foreground">
                 {deleteTarget === '__all__'
-                  ? directBill ? 'The draft is discarded and its boxes are freed. Nothing is billed.' : 'All scanned items will be removed from the bill.'
+                  ? isEdit ? 'The bill stays exactly as it was. Boxes scanned in this edit are freed.'
+                    : directBill ? 'The draft is discarded and its boxes are freed. Nothing is billed.' : 'All scanned items will be removed from the bill.'
                   : 'All boxes of this line are removed from the bill.'}
               </p>
               <div className="flex gap-2 pt-1">
                 <Button data-primary data-destructive variant="destructive" className="flex-1" onClick={() => { void (deleteTarget === '__all__' ? clearBill() : removeLine(deleteTarget)).then(focusScan) }}>
-                  {deleteTarget === '__all__' ? 'Clear all' : 'Remove'}
+                  {deleteTarget === '__all__' ? (isEdit ? 'Discard changes' : 'Clear all') : 'Remove'}
                 </Button>
                 <Button data-autofocus variant="outline" className="flex-1" onClick={() => { setDeleteTarget(null); focusScan() }}>Cancel</Button>
               </div>

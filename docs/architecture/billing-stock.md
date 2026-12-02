@@ -86,6 +86,37 @@ the rest stays advance); no reason asked (written as "Bill edited: +2 / −1 box
 
 Tests: `tests/bill/bill-edit.test.ts`, `tests/db/bill-edit.test.ts`.
 
+## Admin Edit bill on the Direct Billing screen (1 Dec 2026)
+
+Admin's Orders hub → open a billed bill → **Edit bill** opens the Direct Billing screen with the bill on
+it (`BillingScannerPage editOrderId`). Billers keep the scan on / off dialog above. Owner decisions: only
+bills not yet dispatched; everything can change — boxes, pairs added by hand, line discount, bill type,
+bill discount / GST, picker and **the party** (retailer or walk-in). Same bill date; same number unless
+the bill type moves it to another number series.
+
+- The edit is an open `direct_bill_drafts` row tied to the billed order (created after it was billed;
+  no schema change). Boxes scanned in the edit are reserved on it at once; boxes taken off are only
+  marked on the screen; hand pairs, retailer and line discount autosave on the draft. Leaving without
+  saving changes nothing on the bill; opening the bill again carries on the open edit. "Discard
+  changes" discards the draft and frees its boxes. Cancelling or dispatching the bill discards an open
+  edit (`discardOpenOrderDrafts`).
+- Hand pairs on open = bill lines minus the boxes on the bill (`handRemainder`), with the size and
+  colour typed when the bill was made (last billed draft of the order).
+- Save (`lib/billing/admin-edit-bill.ts`, one transaction): the old line names and HSN are kept as
+  templates, hand pairs and every box go back on their lines (`rebuildBillLines`); boxes off → stock back;
+  boxes scanned → onto the bill and out of stock; old frozen bill cancelled + new one frozen (bill date
+  kept). Same party → payments re-attached as above. New party → the old party's money becomes their
+  advance; the new party's advance goes to the bill; credit hold checked for the new party (admin may
+  allow). Audit `bill.edited` (with the changes in the reason).
+
+| Action | Statements |
+|---|---|
+| Open the edit | 2–3 queries |
+| Each scan / box off | 1 / 0 (box off is applied on Save) |
+| Save | 1 transaction, ~22 statements whatever the number of boxes |
+
+Tests: `tests/bill/bill-edit.test.ts`, `tests/db/admin-edit-bill.test.ts`.
+
 ## Not covered yet
 
 - Returns (a sold box coming back) — no flow yet; deleting the bill is the only way back.

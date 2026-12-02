@@ -9,6 +9,7 @@ import { requireAnyRole } from '@/lib/authz'
 import type { Role } from '@/lib/permissions'
 import type { Tx } from '@/lib/db/types'
 import { releaseOrderScans } from '@/lib/billing/bill-stock'
+import { discardOpenOrderDrafts } from '@/lib/billing/admin-edit-bill'
 import { cancelSaleBill, type TaxType } from '@/lib/billing/sale-bill'
 import { SALE_BILL_AMOUNT_COLUMNS, amountsFromRow, type BillAmounts, type SaleBillAmountRow } from '@/lib/billing/bill-amounts'
 import { audit } from '@/lib/audit'
@@ -494,6 +495,8 @@ export async function markDispatched(orderId: number, totalBundles: number, deli
       deliveryAgentName,
     })
     .where(eq(orders.id, orderId))
+  // A dispatched bill can no longer be edited: an admin edit left open frees its boxes (1 statement).
+  await discardOpenOrderDrafts(db, orderId, 'bill dispatched')
   revalidatePath('/orders')
   revalidatePath('/orders/admin')
 }

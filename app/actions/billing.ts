@@ -9,6 +9,7 @@ import { audit } from '@/lib/audit'
 import { recordReceivedPairs } from '@/lib/billing/received-pairs'
 import { assertPickerChoice } from '@/lib/orders/pickers'
 import { editBillByScan, loadBillForEdit, type BillForEdit, type EditedBill } from '@/lib/billing/edit-bill'
+import { discardOpenOrderDrafts, openAdminBillEdit, saveAdminBillEdit, type AdminEditInput, type AdminEditedBill, type BillEditOpen } from '@/lib/billing/admin-edit-bill'
 import { and, eq, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { billLines, orders } from '@/lib/db/schema'
@@ -155,6 +156,7 @@ export async function cancelBill(orderId: number, reason: string): Promise<{ ord
     const allowed = u.roles.includes('admin') ? ['billed', 'dispatched', 'delivered'] : ['billed']
     if (!allowed.includes(o.status)) throw new Error(o.status === 'cancelled' ? 'This bill is already cancelled.' : `Only ${allowed.join(' / ')} bills can be cancelled here (this order is ${o.status}).`)
     await releaseOrderScans(tx, actor, orderId, `bill cancelled: ${why}`)
+    await discardOpenOrderDrafts(tx, orderId, 'bill cancelled') // an admin edit left open frees its boxes
     const sb = await cancelSaleBill(tx, actor, orderId, why)
     await tx.update(orders).set({ status: 'cancelled', updatedAt: sql`now()` }).where(eq(orders.id, orderId))
     await audit(tx, { actor, action: 'bill.cancelled', entityType: 'order', entityId: orderId, before: { status: o.status }, after: { status: 'cancelled', billNo: sb?.billNo ?? o.billNo }, reason: why })
@@ -178,4 +180,19 @@ export async function getBillForEdit(orderId: number): Promise<BillForEdit> {
 export async function saveBillEdit(orderId: number, add: string[], remove: string[]): Promise<EditedBill> {
   const actor = await biller()
   return editBillByScan(db, actor, Number(orderId), { add, remove })
+}
+
+/**
+ * Admin Edit bill on the Direct Billing screen (owner, 1 Dec 2026): the bill, its boxes, its pairs added
+ * by hand and the edit's draft (left open earlier, or new). Admins only. 2–3 queries.
+ */
+export async function openAdminBillEditor(orderId: number): Promise<BillEditOpen> {
+  const u = await requireAnyRole('admin')
+  return openAdminBillEdit(db, { id: u.id, name: u.name }, Math.floor(Number(orderId)))
+}
+
+/** Save an admin edit: everything on the screen, same bill date. Admins only. One transaction, ~22 statements. */
+export async function saveAdminBillEditor(draftId: number, header: Partial<DraftHeader>, input: AdminEditInput): Promise<AdminEditedBill> {
+  const u = await requireAnyRole('admin')
+  return saveAdminBillEdit(db, { id: u.id, name: u.name }, Math.floor(Number(draftId)), header, input)
 }
