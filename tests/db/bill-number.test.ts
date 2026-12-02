@@ -2,7 +2,9 @@ import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { createHarness, harnessEnabled, type Harness } from './_harness'
-import { assignBillNo, highestBillNumber, stampBillLineHsn } from '../../lib/billing/bill-number'
+import {
+  SALE_BILL, SALE_BILL_UNTAXED, SALE_BILL_WALKIN, assignBillNo, billSeriesFor, getBillNumbering, highestBillNumber, stampBillLineHsn,
+} from '../../lib/billing/bill-number'
 
 describe('sale bill numbers and HSN (integration)', { skip: !harnessEnabled() && 'set TEST_DB_ENV_FILE=.env.local to run' }, () => {
   let h: Harness
@@ -41,6 +43,20 @@ describe('sale bill numbers and HSN (integration)', { skip: !harnessEnabled() &&
     const d = await newOrder('ORD-D')
     assert.equal(await h.db.transaction((tx) => assignBillNo(tx, d)), 'SSP/0007')
     assert.equal(await highestBillNumber(h.db, 'SSP/'), 7)
+  })
+
+  test('Shayona, Sai and cash walk-in keep three separate counters', async () => {
+    await h.db.execute(sql`UPDATE document_sequences SET prefix = '', next = 500, padding = 0 WHERE name = 'sale_bill'`)
+    await h.db.execute(sql`UPDATE document_sequences SET prefix = 'S', next = 40, padding = 0 WHERE name = 'sale_bill_untaxed'`)
+    await h.db.execute(sql`DELETE FROM document_sequences WHERE name = ${SALE_BILL_WALKIN}`)
+    assert.equal((await getBillNumbering(h.db, SALE_BILL_WALKIN)).prefix, 'W') // before its row exists
+    const ids = await Promise.all(['ORD-S1', 'ORD-S2', 'ORD-S3', 'ORD-S4', 'ORD-S5'].map(newOrder))
+    const no = (i: number, s: Parameters<typeof assignBillNo>[2]) => h.db.transaction((tx) => assignBillNo(tx, ids[i], s))
+    // The first walk-in bill creates the counter; walk-in numbers never move the other two.
+    assert.deepEqual([await no(0, SALE_BILL_WALKIN), await no(1, SALE_BILL), await no(2, SALE_BILL_UNTAXED), await no(3, SALE_BILL_WALKIN), await no(4, SALE_BILL_UNTAXED)],
+      ['W1', '500', 'S40', 'W2', 'S41'])
+    assert.equal((await getBillNumbering(h.db, SALE_BILL_WALKIN)).next, 3)
+    assert.deepEqual([billSeriesFor('untaxed', true), billSeriesFor('untaxed'), billSeriesFor('intra_state')], [SALE_BILL_WALKIN, SALE_BILL_UNTAXED, SALE_BILL])
   })
 
   test('HSN is copied from the article onto the bill lines', async () => {

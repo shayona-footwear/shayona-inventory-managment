@@ -1,7 +1,7 @@
 'use client'
 
-// Master → Bill template → Bill numbers (admin). Each bill gets the next number when billed. Two
-// series (owner, 23 Nov 2026): GST bills, and bills without GST (small parties, walk-in customers).
+// Master → Bill template → Bill numbers (admin). Each bill gets the next number when billed. Three
+// series (owner, 2 Dec 2026): Shayona (GST bills), Sai (bills without GST for parties), cash walk-in.
 
 import { useEffect, useState, useTransition } from 'react'
 import { getBillNumberingSetup, saveBillNumbering } from '@/app/actions/bill-numbering'
@@ -12,6 +12,7 @@ const fmt = (prefix: string, n: number, padding: number) => `${prefix}${String(n
 
 export function BillNumberSettings({ series = 'sale_bill' }: { series?: NumberSeries }) {
   const untaxed = series === 'sale_bill_untaxed'
+  const walkIn = series === 'sale_bill_walkin'
   const notes = series === 'credit_note'
   const hid = `bill-no-h-${series}`
   const [prefix, setPrefix] = useState('')
@@ -32,17 +33,22 @@ export function BillNumberSettings({ series = 'sale_bill' }: { series?: NumberSe
 
   return (
     <section data-form className="space-y-3 rounded-xl border border-border bg-card p-4" aria-labelledby={hid}>
-      <h3 id={hid} className="text-sm font-semibold">{notes ? 'Credit note numbers' : untaxed ? 'Bill numbers — bills without GST' : 'Bill numbers — GST bills'}</h3>
+      <h3 id={hid} className="text-sm font-semibold">{notes ? 'Credit note numbers' : walkIn ? 'Bill numbers — Cash walk-in' : untaxed ? 'Bill numbers — Sai (without GST)' : 'Bill numbers — Shayona (GST bills)'}</h3>
       {notes ? (
         <p className="text-xs text-muted-foreground">Every credit note gets the next number when it is saved (Payments → Credit notes). Cancelled notes keep their number.</p>
+      ) : walkIn ? (
+        <p className="text-xs text-muted-foreground">
+          Cash walk-in customers get their own simple numbers (W1, W2 …), so they never use up Shayona or Sai bill
+          numbers. The prefix must differ from the Shayona and Sai prefixes.
+        </p>
       ) : untaxed ? (
         <p className="text-xs text-muted-foreground">
-          Bills without GST (small parties and walk-in customers) have their own numbers, so the GST bill numbers stay
-          in sequence. The prefix must differ from the GST bills&apos; prefix.
+          Sai bills (bills without GST for parties) have their own numbers, separate from Shayona. Set <b>Next bill number</b> to
+          the serial Sai should start from. The prefix must differ from the Shayona and walk-in prefixes.
         </p>
       ) : (
         <p className="text-xs text-muted-foreground">
-          Every GST bill gets the next number when it is billed (Bills and Direct bills). No two bills share a number.
+          Every Shayona GST bill gets the next number when it is billed (Bills and Direct bills). No two bills share a number.
           On the day you stop the old software, set <b>Next bill number</b> to its next number so both match.
         </p>
       )}
@@ -73,7 +79,7 @@ export function BillNumberSettings({ series = 'sale_bill' }: { series?: NumberSe
           catch (e) { setMsg({ ok: false, text: e instanceof Error ? e.message : 'Not saved.' }) }
         })}
         className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-50">
-        {busy ? 'Saving…' : notes ? 'Save credit note numbers' : untaxed ? 'Save numbers for bills without GST' : 'Save GST bill numbers'}
+        {busy ? 'Saving…' : notes ? 'Save credit note numbers' : walkIn ? 'Save walk-in bill numbers' : untaxed ? 'Save Sai bill numbers' : 'Save Shayona bill numbers'}
       </button>
       {msg && <p role="status" className={`rounded-lg px-3 py-2 text-xs ${msg.ok ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200' : 'bg-red-500/15 text-red-700 dark:text-red-300'}`}>{msg.text}</p>}
     </section>

@@ -77,7 +77,7 @@ export async function freezeSaleBill(tx: Tx, actor: Actor, p: FreezeInput): Prom
   const rates = walk ? null : p.rates ? cleanBillRates(p.rates) : billRatesFor(taxType, await defaultBillRates(tx))
   const t = computeBillTotals(p.lines, p.lineDiscPct, taxType, walk ? { discountBp: toBp(walk.discountPct) } : ratesBp(rates!))
   if (t.grandTotalPaise <= 0) throw new Error('This bill comes to ₹0. Check the MRPs.')
-  const billNo = await assignBillNo(tx, p.orderId, billSeriesFor(taxType))
+  const billNo = await assignBillNo(tx, p.orderId, billSeriesFor(taxType, !!walk))
   if (p.billDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(p.billDate)) throw new Error('Bad bill date.')
   const billDate = p.billDate ? sql`${p.billDate}::date` : IST_TODAY
   // Bill row and its ledger entry together (a walk-in bill has no entry: nothing is owed).

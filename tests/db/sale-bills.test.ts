@@ -126,7 +126,7 @@ describe('sale bills and the party ledger (integration)', { skip: !harnessEnable
     await assert.rejects(generateDirectBill(h.db, biller, d2, { manualLines: manual }, { walkIn: { name: ' ', paidMode: 'cash' }, ...picked }), /customer's name/)
     const walk = await generateDirectBill(h.db, biller, d2, { lineDiscPct: 30, manualLines: manual }, { walkIn: { name: 'Ramesh', phone: '98', paidMode: 'upi', discountPct: 10 }, ...picked })
     assert.deepEqual([walk.retailerId, walk.taxType, walk.totals.discountBp], [null, 'untaxed', 1000])
-    assert.match(walk.billNo, /^E\d+$/)
+    assert.match(walk.billNo, /^W\d+$/) // cash walk-in has its own counter, not Sai's (owner, 2 Dec 2026)
     const [sb] = await q<{ customerName: string; paidMode: string; retailerId: string | null }>(sql`SELECT "customerName", "paidMode", "retailerId" FROM sale_bills WHERE "orderId" = ${walk.id}`)
     assert.deepEqual(sb, { customerName: 'Ramesh', paidMode: 'upi', retailerId: null })
     assert.equal(await num(sql`SELECT count(*) FROM party_ledger_entries e JOIN sale_bills b ON b.id = e."saleBillId" WHERE b."orderId" = ${walk.id}`), 0)
