@@ -5,18 +5,18 @@ import { billingPartyFor, cancelSaleBill, freezeSaleBill, isTaxType, notInMaster
 import type { BillRates } from '@/lib/billing/bill-totals'
 import { applyAdvance } from '@/lib/payments/payments'
 import type { BillTotalsPaise } from '@/lib/billing/bill-totals'
-import { audit } from '@/lib/audit'
 import { recordReceivedPairs } from '@/lib/billing/received-pairs'
 import { assertPickerChoice } from '@/lib/orders/pickers'
 import { editBillByScan, loadBillForEdit, type BillForEdit, type EditedBill } from '@/lib/billing/edit-bill'
-import { discardOpenOrderDrafts, openAdminBillEdit, saveAdminBillEdit, type AdminEditInput, type AdminEditedBill, type BillEditOpen } from '@/lib/billing/admin-edit-bill'
+import { cancelOrderBill, restoreCancelledBill, type RestoredBill } from '@/lib/billing/cancel-bill'
+import { openAdminBillEdit, saveAdminBillEdit, type AdminEditInput, type AdminEditedBill, type BillEditOpen } from '@/lib/billing/admin-edit-bill'
 import { and, eq, sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { billLines, orders } from '@/lib/db/schema'
 import { requireAnyRole } from '@/lib/authz'
 import { hasPermission } from '@/lib/permissions'
 import {
-  addDraftScan, createDraft, discardDraft, generateDirectBill, listOpenDrafts, loadDraft, openOrderDraft, recordOrderScans, releaseOrderScans, removeDraftScans, saveDraftHeader,
+  addDraftScan, createDraft, discardDraft, generateDirectBill, listOpenDrafts, loadDraft, openOrderDraft, recordOrderScans, removeDraftScans, saveDraftHeader,
   type AddScanOutcome, type DraftDetail, type DraftHeader, type DraftSummary, type GeneratedBill, type OrderForDirectBill, type StockOutCounts,
 } from '@/lib/billing/bill-stock'
 
@@ -147,21 +147,19 @@ export async function billOrder(
  */
 export async function cancelBill(orderId: number, reason: string): Promise<{ orderId: number; billNo: string | null }> {
   const u = await requireAnyRole('biller', 'admin')
-  const actor = { id: u.id, name: u.name }
   const why = String(reason ?? '').trim()
   if (why.length < 3) throw new Error('Type why the bill is cancelled.')
-  return db.transaction(async (tx) => {
-    const [o] = await tx.select({ status: orders.status, billNo: orders.billNo }).from(orders).where(eq(orders.id, orderId)).for('update')
-    if (!o) throw new Error('Order not found.')
-    const allowed = u.roles.includes('admin') ? ['billed', 'dispatched', 'delivered'] : ['billed']
-    if (!allowed.includes(o.status)) throw new Error(o.status === 'cancelled' ? 'This bill is already cancelled.' : `Only ${allowed.join(' / ')} bills can be cancelled here (this order is ${o.status}).`)
-    await releaseOrderScans(tx, actor, orderId, `bill cancelled: ${why}`)
-    await discardOpenOrderDrafts(tx, orderId, 'bill cancelled') // an admin edit left open frees its boxes
-    const sb = await cancelSaleBill(tx, actor, orderId, why)
-    await tx.update(orders).set({ status: 'cancelled', updatedAt: sql`now()` }).where(eq(orders.id, orderId))
-    await audit(tx, { actor, action: 'bill.cancelled', entityType: 'order', entityId: orderId, before: { status: o.status }, after: { status: 'cancelled', billNo: sb?.billNo ?? o.billNo }, reason: why })
-    return { orderId, billNo: sb?.billNo ?? o.billNo }
-  })
+  return db.transaction((tx) => cancelOrderBill(tx, { id: u.id, name: u.name }, orderId, why, u.roles.includes('admin')))
+}
+
+/**
+ * Restore a cancelled bill (owner, 2 Dec 2026; admins only): same number, date and amounts; its boxes
+ * out of stock again (refused if one is on another bill now); money paid against it set against it
+ * again; the order back to the status it had. One transaction, ~13 statements (lib/billing/cancel-bill.ts).
+ */
+export async function restoreBill(orderId: number): Promise<RestoredBill> {
+  const u = await requireAnyRole('admin')
+  return restoreCancelledBill(db, { id: u.id, name: u.name }, Math.floor(Number(orderId)))
 }
 
 /** Edit bill by scanning (owner, 24 Nov 2026): the bill's lines and boxes. 1 query. */

@@ -8,6 +8,7 @@ import { useListKeys } from '@/lib/shortcuts/list'
 import { applyColumnFilters, FilterRow, FiltersButton, FilterSummary, type ColumnFilterDef, type FilterValues } from '@/components/column-filters'
 import { StatusPill, ChangeTag, fmt, PageHeader, StatCard } from '../_components/shared'
 import { adminAssignPicker, adminUnassignPicker, getOrderWithItems, getPickerAssignments, deleteOrder, getBillsForPrint } from '@/app/actions/orders'
+import { restoreBill } from '@/app/actions/billing'
 import { BillDetailCard } from '@/components/bill-detail-card'
 import { amountsFromLines, type BillAmounts } from '@/lib/billing/bill-amounts'
 import { DialogKeys } from '@/components/dialog-keys'
@@ -26,6 +27,8 @@ interface OrderRow {
   status: string
   orderedAt: Date
   updatedAt: Date
+  /** Set once billed: a cancelled order with it had its bill cancelled (Restore bill). */
+  billedAt?: Date | null
   salesmanId: string | null
   pickerId: string | null
   dispatcherId: string | null
@@ -166,6 +169,32 @@ export function AdminDashboard({ stats, orders, pickers, embedded, readOnly = fa
   const [isDeleting, startDeleteTransition] = useTransition()
   const [deletedIds, setDeletedIds] = useState<Set<number>>(new Set())
 
+  // ── Restore a cancelled bill (admins, 2 Dec 2026): 1 server call; the row shows its old status again ──
+  const [restoredStatus, setRestoredStatus] = useState<Record<number, string>>({})
+  const [isRestoring, startRestoreTransition] = useTransition()
+  const [restoreError, setRestoreError] = useState('')
+  function handleRestoreBill(order: OrderRow) {
+    if (!window.confirm(`Restore the cancelled bill of ${order.orderNumber} (${order.shopkeeperName})?
+
+It comes back with the same bill number, date and amount. Its boxes go out of stock again, and money paid against it is set against it again.`)) return
+    setRestoreError('')
+    startRestoreTransition(async () => {
+      try {
+        const r = await restoreBill(order.id)
+        setRestoredStatus(prev => ({ ...prev, [order.id]: r.status }))
+        setDetailOrder(null)
+        const notes = [
+          `Bill ${r.billNo} restored (${r.status}). ${r.boxes} box${r.boxes === 1 ? '' : 'es'} out of stock again.`,
+          r.stock.unscanned_dispatch ? `${r.stock.unscanned_dispatch} box${r.stock.unscanned_dispatch === 1 ? ' was' : 'es were'} not in stock (listed under Unscanned dispatch).` : '',
+          r.discountDropped ? 'The early-payment discount on this bill was removed when it was cancelled. Enter it again in Payments if it still applies.' : '',
+        ].filter(Boolean)
+        window.alert(notes.join('\n\n'))
+      } catch (e) {
+        setRestoreError(e instanceof Error && e.message ? e.message : 'Could not restore the bill (network problem). Try again.')
+      }
+    })
+  }
+
   function handleDeleteOrder(orderId: number) {
     startDeleteTransition(async () => {
       await deleteOrder(orderId)
@@ -181,6 +210,7 @@ export function AdminDashboard({ stats, orders, pickers, embedded, readOnly = fa
     setDetailBillLines([])
     setDetailBill(null)
     setDetailError('')
+    setRestoreError('')
     setDetailLoading(true)
     try {
       const { items } = await getOrderWithItems(order.id)
@@ -243,12 +273,13 @@ export function AdminDashboard({ stats, orders, pickers, embedded, readOnly = fa
   ], [pickers, pickerMap])
 
   const filteredOrders = useMemo(() => {
-    let list = applyColumnFilters(orders.filter(o => !deletedIds.has(o.id)), orderFilters, filters)
+    const live = orders.filter(o => !deletedIds.has(o.id)).map(o => (restoredStatus[o.id] ? { ...o, status: restoredStatus[o.id] } : o))
+    let list = applyColumnFilters(live, orderFilters, filters)
     if (sortBy === 'date-desc') list = [...list].sort((a, b) => new Date(b.orderedAt).getTime() - new Date(a.orderedAt).getTime())
     if (sortBy === 'date-asc')  list = [...list].sort((a, b) => new Date(a.orderedAt).getTime() - new Date(b.orderedAt).getTime())
     if (sortBy === 'order')     list = [...list].sort((a, b) => a.orderNumber.localeCompare(b.orderNumber))
     return list
-  }, [orders, deletedIds, orderFilters, filters, sortBy])
+  }, [orders, deletedIds, restoredStatus, orderFilters, filters, sortBy])
   // Draw 100 orders at a time (filters still search every loaded order).
   const { visible: shownOrders, more: moreOrders } = useShowMore(filteredOrders, 100, [filters, sortBy])
 
@@ -531,6 +562,23 @@ export function AdminDashboard({ stats, orders, pickers, embedded, readOnly = fa
 
                   return detailBill && <BillDetailCard lines={detailBillLines} lineDiscPct={detailBill.lineDiscPct} amounts={detailBill.amounts} unpaidPaise={detailBill.unpaidPaise} />
                 })()}
+
+                {/* Restore a cancelled bill — admins only (the server checks too) */}
+                {!readOnly && detailOrder.status === 'cancelled' && detailOrder.billedAt && (
+                <div className="pt-2 space-y-2">
+                  {restoreError && (
+                    <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-300">{restoreError}</p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleRestoreBill(detailOrder)}
+                    disabled={isRestoring}
+                    className="w-full rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50 transition-opacity"
+                  >
+                    {isRestoring ? 'Restoring…' : 'Restore bill (same number)'}
+                  </button>
+                </div>
+                )}
 
                 {/* Delete order — hidden for read-only roles (e.g. accountant) */}
                 {!readOnly && (
