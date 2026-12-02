@@ -967,6 +967,9 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     }
   }
 
+  // Untick every bill. Loaded items stay cached so re-ticking needs no new query.
+  function clearPrintSelection() { setPrintSelectedIds(new Set()) }
+
   // ── Mail selected bills: PDF each, from the shop's Gmail (owner, 21 Nov 2026) ──
   function handleMailBills(selectedOrders: BillerOrder[]) {
     if (selectedOrders.length) setMailOrderIds(selectedOrders.map(o => o.id))
@@ -1242,13 +1245,8 @@ Why is it cancelled?`)
           const selectedOrders = billedOrders.filter(o => printSelectedIds.has(o.id))
           const allLoaded = selectedOrders.every(o => !!printItemsMap[o.id])
 
-          function toggleAll() {
-            if (allSelected) {
-              setPrintSelectedIds(new Set())
-              setPrintItemsMap({})
-            } else {
-              billedOrders.forEach(o => { if (!printSelectedIds.has(o.id)) handleTogglePrintBill(o) })
-            }
+          function selectAll() {
+            billedOrders.forEach(o => { if (!printSelectedIds.has(o.id)) handleTogglePrintBill(o) })
           }
 
           return (
@@ -1286,13 +1284,26 @@ Why is it cancelled?`)
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={toggleAll}
-                        className="text-xs font-medium text-primary hover:underline shrink-0"
-                      >
-                        {allSelected ? 'Clear all' : 'Select all'}
-                      </button>
+                      <div className="flex items-center gap-3 shrink-0">
+                        {printSelectedIds.size > 0 && (
+                          <button
+                            type="button"
+                            onClick={clearPrintSelection}
+                            className="text-xs font-medium text-muted-foreground hover:text-foreground hover:underline"
+                          >
+                            Unselect all
+                          </button>
+                        )}
+                        {!allSelected && (
+                          <button
+                            type="button"
+                            onClick={selectAll}
+                            className="text-xs font-medium text-primary hover:underline"
+                          >
+                            Select all
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -1319,7 +1330,7 @@ Why is it cancelled?`)
                           {/* Checkbox — click is independent from row, does NOT open preview */}
                           <button
                             type="button"
-                            aria-label={checked ? 'Deselect for mail' : 'Select for mail'}
+                            aria-label={checked ? 'Unselect bill' : 'Select bill to print or mail'}
                             aria-pressed={checked}
                             data-row-tick
                             onClick={e => { e.stopPropagation(); handleTogglePrintBill(order) }}
@@ -2378,7 +2389,7 @@ Why is it cancelled?`)
         </div>
       )}
 
-      {/* ── Sticky bottom bar — Mail the ticked bills (on phones above the bottom menu bar) ── */}
+      {/* ── Sticky bottom bar — Print / Mail / Unselect the ticked bills (on phones above the bottom menu bar) ── */}
       {activeTab === 'generated' && printSelectedIds.size > 0 && (() => {
         const selectedOrders = billedOrders.filter(o => printSelectedIds.has(o.id))
         const allLoaded = selectedOrders.every(o => !!printItemsMap[o.id])
@@ -2402,8 +2413,35 @@ Why is it cancelled?`)
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
                     </svg>
                   )}
+                  <button
+                    type="button"
+                    onClick={clearPrintSelection}
+                    aria-label="Unselect all bills"
+                    title="Unselect all"
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0"
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                    <span className="hidden sm:inline">Unselect</span>
+                  </button>
                 </div>
               )}
+
+              {/* Print button — one print window with every ticked bill (one query for all of them) */}
+              <button
+                type="button"
+                disabled={noneSelected}
+                onClick={() => handlePrintBills(selectedOrders)}
+                className={`flex items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring shrink-0 ${
+                  noneSelected ? 'hidden' : ''
+                }`}
+              >
+                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+                </svg>
+                Print
+              </button>
 
               {/* Mail button */}
               <button
@@ -2459,7 +2497,9 @@ Why is it cancelled?`)
                 <svg className="w-4 h-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
                 </svg>
-                <h2 className="text-sm font-semibold text-foreground">Print Options</h2>
+                <h2 className="text-sm font-semibold text-foreground">
+                  {pendingPrintOrders.length > 1 ? `Print ${pendingPrintOrders.length} bills` : 'Print Options'}
+                </h2>
               </div>
               <button
                 type="button"
