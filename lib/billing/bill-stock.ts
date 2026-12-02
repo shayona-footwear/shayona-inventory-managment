@@ -197,6 +197,20 @@ export type AddScanOutcome =
   | { status: 'rejected'; message: string }
 
 /**
+ * "Already on another bill" for Direct Billing: names the party and the bill number (the official
+ * bill no., else the order number), or the other biller's draft and its party.
+ */
+export function onOtherBillMessage(
+  holder: { draftId: number | null; orderNumber: string | null; billNo: string | null; party: string | null; userName: string },
+  draftId: number,
+): string {
+  const party = holder.party?.trim() ? ` — party ${holder.party.trim()}` : ''
+  if (holder.orderNumber || holder.billNo) return `This box is already on bill ${holder.billNo || holder.orderNumber}${party}.`
+  if (holder.draftId === draftId) return 'This box is already on this bill.'
+  return `This box is already on another draft (${holder.userName || 'a biller'})${party}.`
+}
+
+/**
  * Reserve one box on an open draft. One statement (insert + stock check + article-master check);
  * a retried clientEventId is a no-op.
  */
@@ -225,8 +239,12 @@ export async function addDraftScan(db: DbOrTx, actor: Actor, draftId: number, ra
     )
     SELECT (SELECT id FROM ins) AS id,
       ${b.unique} AND EXISTS (SELECT 1 FROM scan_events e WHERE e."dedupeKey" = ${b.dedupeKey} AND e.status = 'active' AND e.resolution = 'resolved') AS "inStock",
-      (SELECT json_build_object('id', h.id, 'clientEventId', h."clientEventId", 'draftId', h."draftId", 'orderNumber', h."orderNumber", 'userName', h."userName")
-         FROM bill_scans h WHERE h.status = 'active' AND (h."dedupeKey" = ${b.dedupeKey} OR h."clientEventId" = ${clientEventId}::uuid) LIMIT 1) AS holder,
+      (SELECT json_build_object('id', h.id, 'clientEventId', h."clientEventId", 'draftId', h."draftId", 'orderNumber', h."orderNumber", 'userName', h."userName",
+                'billNo', o."billNo", 'party', COALESCE(NULLIF(o."shopkeeperName", ''), NULLIF(d."shopkeeperName", '')))
+         FROM bill_scans h
+         LEFT JOIN orders o ON o.id = h."orderId"
+         LEFT JOIN direct_bill_drafts d ON d.id = h."draftId"
+         WHERE h.status = 'active' AND (h."dedupeKey" = ${b.dedupeKey} OR h."clientEventId" = ${clientEventId}::uuid) LIMIT 1) AS holder,
       (SELECT status FROM direct_bill_drafts WHERE id = ${draftId}) AS "draftStatus",
       (SELECT json_build_object('known', bool_or(${NORM(sql`a."colorCode"`)} = ${b.colourCode}), 'artName', min(a."artName"), 'n', count(*))
          FROM articles a WHERE a.active AND ${NORM(sql`a."artCode"`)} = ${b.articleCode}) AS master`)
@@ -235,12 +253,9 @@ export async function addDraftScan(db: DbOrTx, actor: Actor, draftId: number, ra
   const m = (x.master ?? {}) as { known: boolean | null; artName: string | null; n: number }
   const master: MasterMatch = !Number(m.n) ? { status: 'unknown' } : m.known ? { status: 'known' } : { status: 'new_colour', artName: m.artName ?? '' }
   if (x.id != null) return { status: 'added', id: Number(x.id), articleCode: b.articleCode, mrp: b.mrp, inStock, master }
-  const holder = x.holder as { id: number; clientEventId: string; draftId: number | null; orderNumber: string | null; userName: string } | null
+  const holder = x.holder as { id: number; clientEventId: string; draftId: number | null; orderNumber: string | null; userName: string; billNo: string | null; party: string | null } | null
   if (holder && holder.clientEventId === clientEventId) return { status: 'added', id: Number(holder.id), articleCode: b.articleCode, mrp: b.mrp, inStock, master }
-  if (holder) {
-    const where = holder.orderNumber ? `bill ${holder.orderNumber}` : holder.draftId === draftId ? 'this bill' : `another draft (${holder.userName || 'a biller'})`
-    return { status: 'on_other_bill', message: `This box is already on ${where}.` }
-  }
+  if (holder) return { status: 'on_other_bill', message: onOtherBillMessage(holder, draftId) }
   if (x.draftStatus !== 'open') throw new Error('This draft was already generated or discarded.')
   throw new Error('The box could not be added. Try again.')
 }
@@ -546,10 +561,17 @@ export async function insertOrderBoxes(tx: Tx, actor: Actor, orderId: number, or
     if (ins.rows.length !== boxes.length) {
       const got = new Set(ins.rows.map((r) => r.dedupeKey))
       const missing = boxes.filter((b) => !got.has(b.dedupeKey)).map((b) => b.dedupeKey)
-      const held = await tx.execute<{ articleCode: string; sizeLabel: string; orderNumber: string | null; draftId: number | null }>(sql`
-        SELECT "articleCode", "sizeLabel", "orderNumber", "draftId" FROM bill_scans
-        WHERE status = 'active' AND "dedupeKey" IN (SELECT json_array_elements_text(${J(missing)}::json)) LIMIT 5`)
-      const list = held.rows.map((h) => `${h.articleCode} size ${h.sizeLabel} (${h.orderNumber ? `bill ${h.orderNumber}` : 'a Direct Bill draft'})`).join(', ')
+      const held = await tx.execute<{ articleCode: string; sizeLabel: string; orderNumber: string | null; billNo: string | null; party: string | null }>(sql`
+        SELECT h."articleCode", h."sizeLabel", h."orderNumber", o."billNo",
+               COALESCE(NULLIF(o."shopkeeperName", ''), NULLIF(d."shopkeeperName", '')) AS party
+        FROM bill_scans h
+        LEFT JOIN orders o ON o.id = h."orderId"
+        LEFT JOIN direct_bill_drafts d ON d.id = h."draftId"
+        WHERE h.status = 'active' AND h."dedupeKey" IN (SELECT json_array_elements_text(${J(missing)}::json)) LIMIT 5`)
+      const list = held.rows.map((h) => {
+        const where = h.billNo || h.orderNumber ? `bill ${h.billNo || h.orderNumber}` : 'a Direct Bill draft'
+        return `${h.articleCode} size ${h.sizeLabel} (${where}${h.party?.trim() ? `, party ${h.party.trim()}` : ''})`
+      }).join(', ')
       throw new Error(`${missing.length} box${missing.length === 1 ? ' is' : 'es are'} already on another bill: ${list}. Undo ${missing.length === 1 ? 'that scan' : 'those scans'} and save again.`)
     }
   }

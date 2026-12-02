@@ -70,6 +70,10 @@ describe('billing takes stock out (integration)', { skip: !harnessEnabled() && '
     assert.equal(await removeDraftScans(h.db, draftId, [UNKNOWN_BOX], 'test'), 1)
     assert.equal((await add(draftId, UNKNOWN_BOX)).status, 'added')
     await saveDraftHeader(h.db, draftId, { shopkeeperName: 'Test Shop', lineDiscPct: 25, manualLines: [{ artNumber: 'fl-20', mrp: 239.5, qty: 2 }] })
+    // Another biller's draft names its party once it is set.
+    const other2 = await createDraft(h.db, biller)
+    assert.match((await add(other2, BOX) as { message: string }).message, /another draft \(Biller\) — party Test Shop\./)
+    await discardDraft(h.db, biller, other2)
     const d = await loadDraft(h.db, draftId)
     assert.equal(d.scans.length, 3)
     assert.deepEqual(d.manualLines, [{ artNumber: 'FL-20', mrp: 239.5, qty: 2 }])
@@ -89,6 +93,12 @@ describe('billing takes stock out (integration)', { skip: !harnessEnabled() && '
     const o = (await h.db.execute<{ status: string; isEmergency: boolean }>(sql`SELECT status, "isEmergency" FROM orders WHERE id = ${orderId}`)).rows[0]
     assert.deepEqual([o.status, o.isEmergency], ['billed', true])
     await assert.rejects(generateDirectBill(h.db, biller, draftId, { shopkeeperName: 'Test Shop' }, { pickerId: 'u-admin' }), /already generated/)
+    // A billed box scanned again names the bill number and the party.
+    const next = await createDraft(h.db, biller)
+    const dup = await add(next, BOX)
+    assert.equal(dup.status, 'on_other_bill')
+    assert.equal((dup as { message: string }).message, `This box is already on bill ${bill.billNo} — party Test Shop.`)
+    await discardDraft(h.db, biller, next)
     assert.equal((await listOpenDrafts(h.db)).length, 0)
     const disp = await listUnscannedDispatch(h.db)
     assert.deepEqual(disp.rows.map((r) => [r.articleCode, r.size, r.artName]), [['SS0703G', '7', null]])
@@ -118,7 +128,7 @@ describe('billing takes stock out (integration)', { skip: !harnessEnabled() && '
     const r1 = await h.db.transaction((tx) => recordOrderScans(tx, biller, o1, 'ORD-T-1', [BOX, BOX, BOX_SIZE_8, 'garbage']))
     assert.deepEqual(r1, { scanned: 1, carton: 0, unscanned: 0, unscanned_dispatch: 1, skipped: 2 })
     assert.equal(await bal('scanned'), 0)
-    await assert.rejects(h.db.transaction((tx) => recordOrderScans(tx, biller, o2, 'ORD-T-2', [BOX_2, BOX])), /already on another bill: PUGN42G size 6 \(bill ORD-T-1\)/)
+    await assert.rejects(h.db.transaction((tx) => recordOrderScans(tx, biller, o2, 'ORD-T-2', [BOX_2, BOX])), /already on another bill: PUGN42G size 6 \(bill ORD-T-1, party Shop\)/)
     assert.equal(await bal('unscanned'), 1) // rolled back: BOX_2 did not leave stock
     // Billing order 1 again (e.g. after edits) releases and re-posts: no double count.
     const r2 = await h.db.transaction((tx) => recordOrderScans(tx, biller, o1, 'ORD-T-1', [BOX]))
