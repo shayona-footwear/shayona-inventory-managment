@@ -66,3 +66,20 @@ test('saved amounts print exactly: without GST, round-off, walk-in (migration 00
   assert.equal(normalizeBillTemplate({ untaxedHeading: 'ESTIMATE' }).untaxedHeading, 'ESTIMATE')
 })
 
+test('Sai bills print SAI, walk-in bills SHREEJI UDHNA, both without GSTIN; GST bills print the shop (2 Dec 2026)', async () => {
+  const { amountsFromLines } = await import('../../lib/billing/bill-amounts')
+  const { templateForBill } = await import('../../lib/bill-template')
+  const base = { vendor: { name: 'Ramesh' }, order: { orderNumber: 'ORD-1', billNo: 'E7' }, lines, lineDiscPct: 30, template: DEFAULT_BILL_TEMPLATE }
+  const body = (h: string) => h.replace(/<style>[\s\S]*?<\/style>/, '')
+  const sai = body(buildInvoiceHtml({ ...base, amounts: amountsFromLines(lines, 30, 'untaxed') }))
+  assert.ok(sai.includes('>SAI<') && sai.includes('For SAI') && !sai.includes('SHAYONA SHOE PALACE') && !sai.includes('GSTIN'))
+  const gst = body(buildInvoiceHtml({ ...base, amounts: amountsFromLines(lines, 30, 'intra_state') }))
+  assert.ok(gst.includes('SHAYONA SHOE PALACE') && gst.includes('GSTIN') && !gst.includes('>SAI<'))
+  const walk = body(buildInvoiceHtml({ ...base, amounts: { ...amountsFromLines(lines, 30, 'untaxed'), walkIn: true } }))
+  assert.ok(walk.includes('>SHREEJI UDHNA<') && walk.includes('For SHREEJI UDHNA') && !walk.includes('SHAYONA SHOE PALACE') && !walk.includes('GSTIN') && !walk.includes('>SAI<'))
+  // The names are editable in Master; empty falls back to the default.
+  assert.equal(templateForBill(normalizeBillTemplate({ saiShopName: 'Sai Footwear' }), { taxType: 'untaxed' }).shopName, 'Sai Footwear')
+  assert.equal(templateForBill(normalizeBillTemplate({ walkInShopName: 'Shreeji' }), { taxType: 'untaxed', walkIn: true }).shopName, 'Shreeji')
+  assert.equal(normalizeBillTemplate({ saiShopName: '  ' }).saiShopName, 'SAI')
+  assert.equal(normalizeBillTemplate({ walkInShopName: '' }).walkInShopName, 'SHREEJI UDHNA')
+})
