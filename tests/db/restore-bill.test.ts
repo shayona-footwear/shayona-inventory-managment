@@ -11,6 +11,7 @@ import { recordBoxScan } from '../../lib/inventory/scan-service'
 import { addDraftScan, createDraft, generateDirectBill } from '../../lib/billing/bill-stock'
 import { cancelOrderBill, restoreCancelledBill } from '../../lib/billing/cancel-bill'
 import { partySummary, recordPayment } from '../../lib/payments/payments'
+import { loadBillsForPrint } from '../../lib/billing/bill-print-data'
 import type { Actor } from '../../lib/db/types'
 
 // Real labels (same corpus as billing-stock). PUG-N42 White size 6, MRP 339.50.
@@ -94,6 +95,22 @@ describe('restore a cancelled bill (integration)', { skip: !harnessEnabled() && 
     assert.equal((await restoreCancelledBill(h.db, admin, cancelled)).boxes, 2)
     await healthy()
     await cancel(cancelled)
+  })
+
+  test('a cancelled order shows its cancelled bill on Orders (never for printing)', async () => {
+    const b = await directBill([BOX])
+    const live = (await loadBillsForPrint(h.db, [b.id]))[b.id]
+    await cancel(b.id)
+    const forPrint = (await loadBillsForPrint(h.db, [b.id]))[b.id]
+    assert.equal(forPrint.amounts, null, 'printing: no live bill')
+    const shown = (await loadBillsForPrint(h.db, [b.id], { cancelled: true }))[b.id]
+    assert.deepEqual(shown.lines, live.lines, 'the bill items are kept on cancel')
+    assert.deepEqual([shown.amounts?.grandTotalPaise, shown.lineDiscPct, shown.unpaidPaise], [b.totals.grandTotalPaise, live.lineDiscPct, null])
+    // Restored: the live bill again (the active row is preferred over the cancelled one).
+    await restoreCancelledBill(h.db, admin, b.id)
+    const again = (await loadBillsForPrint(h.db, [b.id], { cancelled: true }))[b.id]
+    assert.deepEqual([again.amounts?.grandTotalPaise, again.unpaidPaise], [live.amounts?.grandTotalPaise, live.unpaidPaise])
+    await cancel(b.id)
   })
 
   test('a dispatched bill comes back dispatched; an order cancelled before billing cannot be restored', async () => {
