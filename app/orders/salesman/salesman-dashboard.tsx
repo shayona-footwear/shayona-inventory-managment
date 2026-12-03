@@ -97,6 +97,16 @@ function setsForSizes(sets: readonly OrderSet[], sizes: SizeEntry[]): OrderSet[]
     return used.length > 0 && used.every(z => labels.has(z))
   })
 }
+/** Same pairs in every size (a size with 0 counts as not there). */
+function sameQties(a: Record<string, number>, b: Record<string, number>): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  let any = false
+  for (const k of keys) {
+    if ((a[k] ?? 0) !== (b[k] ?? 0)) return false
+    if ((a[k] ?? 0) > 0) any = true
+  }
+  return any
+}
 /** Keys back to plain sizes (for "Last Used" sets). */
 function toLabelled(q: Record<string, number>, sizes: SizeEntry[]): Record<string, number> {
   const out: Record<string, number> = {}
@@ -2477,18 +2487,27 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                               const used = Object.entries(s.quantities).filter(([, n]) => n > 0)
                               const total = used.reduce((t, [, n]) => t + n, 0)
                               const sizes = used.map(([z, n]) => `${z}×${n}`).join(', ')
+                              // Names often end in the pairs already ("6x10 - 6"): then the count is not repeated.
+                              const nameHasTotal = new RegExp(`\\s${total}$`).test(s.name.trim())
+                              // Lit while the grid holds exactly this set; a change by hand turns it off.
+                              const active = sameQties(toKeyed(s.quantities, matrixSizes), currentQties)
                               return (
                                 <button
                                   key={s.id}
                                   type="button"
                                   onClick={() => handlePickSet({ ...s.quantities })}
                                   title={sizes}
+                                  aria-pressed={active}
                                   aria-label={`Set ${s.name}: ${sizes} (${total} pairs)`}
-                                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/5 px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-primary/10 active:scale-[0.97] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                  className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold text-foreground active:scale-[0.97] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                                    active
+                                      ? 'border-green-500 bg-green-500/15 ring-1 ring-green-500'
+                                      : 'border-primary/40 bg-primary/5 hover:bg-primary/10'
+                                  }`}
                                 >
-                                  <Layers className="h-3.5 w-3.5 text-primary" aria-hidden />
+                                  <Layers className={`h-3.5 w-3.5 ${active ? 'text-green-500' : 'text-primary'}`} aria-hidden />
                                   {s.name}
-                                  <span className="font-normal text-muted-foreground tabular-nums">· {total}</span>
+                                  {!nameHasTotal && <span className="font-normal text-muted-foreground tabular-nums">· {total}</span>}
                                 </button>
                               )
                             })}
