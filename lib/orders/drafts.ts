@@ -5,6 +5,8 @@
 // The New Order screen saves its form here on every change, so leaving the screen (or the app)
 // never loses a half-made order. Creating the order removes its draft.
 
+import { cleanArticleNotes, type ArticleNotes } from './article-notes'
+
 /** A size of a colour. `key` is "CODE:size" when one colour spans several article codes (SS-101). */
 export type SizeEntry = { id: number; sizeLabel: string; sortOrder: number; articleId?: number; artCode?: string; key?: string }
 
@@ -28,6 +30,8 @@ export interface OrderDraft {
   vendor: DraftVendor | null
   lines: OrderLine[]
   notes: string
+  /** Per-article notes (MRP only / Mix / words); missing on drafts saved before 3 Dec 2026. */
+  articleNotes?: ArticleNotes
 }
 
 /** Newest drafts kept; older ones drop off. */
@@ -64,7 +68,9 @@ export function parseDrafts(raw: string | null): OrderDraft[] {
   try {
     const data: unknown = JSON.parse(raw)
     if (!Array.isArray(data)) return []
-    return data.filter(validDraft).sort((a, b) => b.savedAt - a.savedAt)
+    return data.filter(validDraft)
+      .map(d => ({ ...d, articleNotes: cleanArticleNotes(d.articleNotes) }))
+      .sort((a, b) => b.savedAt - a.savedAt)
   } catch {
     return []
   }

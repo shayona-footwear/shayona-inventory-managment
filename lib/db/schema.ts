@@ -1,5 +1,6 @@
 import { pgTable, text, timestamp, boolean, serial, integer, jsonb, numeric, unique, pgEnum, index, uniqueIndex, check, bigserial, bigint, uuid, primaryKey } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
+import type { ArticleNotes } from '../orders/article-notes'
 
 // --- Better Auth required tables -------------------------------------------
 // Column names are camelCase to match Better Auth's defaults. Do not rename.
@@ -360,6 +361,8 @@ export const orders = pgTable('orders', {
   retailerId:        text('retailerId').references(() => retailers.id, { onDelete: 'restrict' }),
   status:            orderStatusEnum('status').notNull().default('pending'),
   notes:             text('notes'),
+  /** Per-article note (migration 0025; lib/orders/article-notes.ts): { "<ARTICLE>": { mrp? | mix?, text? } }. */
+  articleNotes:      jsonb('articleNotes').$type<ArticleNotes>().notNull().default({}),
   totalBundles:      integer('totalBundles'),
   deliveryAgentName: text('deliveryAgentName'),
   isEmergency:       boolean('isEmergency').notNull().default(false),

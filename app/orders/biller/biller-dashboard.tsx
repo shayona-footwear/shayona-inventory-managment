@@ -8,6 +8,8 @@ import { getOrderWithItems, getBillLines, getBillsForPrint } from '@/app/actions
 import { billOrder, cancelBill } from '@/app/actions/billing'
 import { PageNav } from '@/components/page-nav'
 import { parseQr, isValidWarehouseQr, normalizeQr } from '@/lib/qr-parser'
+import { ArticleNoteChip } from '@/components/orders/article-note'
+import { cleanArticleNotes, mrpWarning, noteFor, type ArticleNotes } from '@/lib/orders/article-notes'
 import { SCAN_INTERVAL_MS } from '@/components/scanner/constants'
 import { articlesMatch } from '@/lib/billing-verification'
 import { openPrintWindow, printInvoices, type MrpLine, type PageSize, type PrintConfig } from '@/lib/bill-html'
@@ -141,6 +143,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
   const [adminEditOrder, setAdminEditOrder] = useState<BillerOrder | null>(null)
   const startEditBill = (o: BillerOrder) => (adminEdit ? setAdminEditOrder(o) : setEditBillOrder(o))
   const [detailItems, setDetailItems] = useState<DetailItem[]>([])
+  const [detailNotes, setDetailNotes] = useState<ArticleNotes>({})
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
   // DB-fetched bill lines for detail panel (fallback when mrpLinesMap has no entry)
@@ -163,6 +166,10 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
   const [billPicker, setBillPicker] = useState('')
   const needsBillPicker = !!scanOrder && !scanOrder.pickerId
   const [scanItems, setScanItems] = useState<DetailItem[]>([])
+  // The order's article notes (owner, 3 Dec 2026): "MRP 499 only" → a box of another MRP is warned about.
+  const [scanNotes, setScanNotes] = useState<ArticleNotes>({})
+  const scanNotesRef = useRef<ArticleNotes>({})
+  useEffect(() => { scanNotesRef.current = scanNotes }, [scanNotes])
   // scannedMap: itemKey → scanned count
   const [scannedMap, setScannedMap] = useState<Record<string, number>>({})
   const [scannedQrs, setScannedQrs] = useState<string[]>([])
@@ -240,7 +247,8 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
         const parsed = JSON.parse(savedDetailOrder)
         setDetailOrder(parsed)
         setDetailLoading(true)
-        getOrderWithItems(parsed.id).then(({ items }) => {
+        getOrderWithItems(parsed.id).then(({ order, items }) => {
+          setDetailNotes(cleanArticleNotes(order.articleNotes))
           setDetailItems(items as DetailItem[])
         }).catch(() => {}).finally(() => setDetailLoading(false))
       }
@@ -252,6 +260,9 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
 
         const savedScanItems = localStorage.getItem('biller_scanItems')
         if (savedScanItems) setScanItems(JSON.parse(savedScanItems))
+
+        const savedScanNotes = localStorage.getItem('biller_scanNotes')
+        if (savedScanNotes) setScanNotes(cleanArticleNotes(JSON.parse(savedScanNotes)))
 
         const savedScannedMap = localStorage.getItem('biller_scannedMap')
         if (savedScannedMap) setScannedMap(JSON.parse(savedScannedMap))
@@ -300,6 +311,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     if (scanOrder) {
       localStorage.setItem('biller_scanOrder', JSON.stringify(scanOrder))
       localStorage.setItem('biller_scanItems', JSON.stringify(scanItems))
+      localStorage.setItem('biller_scanNotes', JSON.stringify(scanNotes))
       localStorage.setItem('biller_scannedMap', JSON.stringify(scannedMap))
       localStorage.setItem('biller_scannedQrs', JSON.stringify(scannedQrs))
       localStorage.setItem('biller_manualEntries', JSON.stringify(manualEntries))
@@ -318,6 +330,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     } else {
       localStorage.removeItem('biller_scanOrder')
       localStorage.removeItem('biller_scanItems')
+      localStorage.removeItem('biller_scanNotes')
       localStorage.removeItem('biller_scannedMap')
       localStorage.removeItem('biller_scannedQrs')
       localStorage.removeItem('biller_manualEntries')
@@ -326,7 +339,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
       localStorage.removeItem('biller_showDevTracking')
       localStorage.removeItem('biller_lastScannedMsg')
     }
-  }, [scanOrder, scanItems, scannedMap, scannedQrs, manualEntries, scanHistory, expandedArticle, showDevTracking, lastScannedMsg])
+  }, [scanOrder, scanItems, scanNotes, scannedMap, scannedQrs, manualEntries, scanHistory, expandedArticle, showDevTracking, lastScannedMsg])
 
   useEffect(() => {
     localStorage.setItem('biller_mrpLinesMap', JSON.stringify(mrpLinesMap))
@@ -352,7 +365,8 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     // key "extra:…": Undo removes the box without touching the per-line counts.
     setScanHistory(prev => [...prev, { type: 'qr', key: `extra:${art}|${size}`, raw, label: `${art} / SZ(${size}) — extra` }])
     playScanOk()
-    showMsg('warn', `${art} Sz ${size} — ${why}; billed as an extra`)
+    const mrpWarn = mrpWarning(scanNotesRef.current, scanItemsRef.current, art, parseQr(raw).mrp)
+    showMsg('warn', `${art} Sz ${size} — ${why}; billed as an extra${mrpWarn ? ` · ${mrpWarn}` : ''}`)
   }
 
   /** Order vs scanned for a Direct bill: pairs received per order line, short lines, extra boxes. */
@@ -468,8 +482,10 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
       { type: 'qr', key, raw, label: `${extArt} / SZ(${extSize})` }
     ])
     setLastScannedMsg(successText)
-    playScanOk()
-    showMsg('ok', successText + devSuffix)
+    // The party asked for one MRP of this article: still counted, but say so (owner, 3 Dec 2026).
+    const mrpWarn = mrpWarning(scanNotesRef.current, scanItemsRef.current, art, parsed.mrp)
+    if (mrpWarn) { playAlreadyScanned(); showMsg('warn', `${successText} · ${mrpWarn}` + devSuffix) }
+    else { playScanOk(); showMsg('ok', successText + devSuffix) }
   }
 
   // ── camera ───────────────────────────────────────────────────────────────────
@@ -590,6 +606,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     setScanOrder(order)
     // Only reset verification state when opening a DIFFERENT order
     if (!isSameOrder) {
+      setScanNotes({})
       setScannedMap({})
       setScannedQrs([])
       setManualEntries({})
@@ -605,6 +622,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
       try {
         const data = await getOrderWithItems(order.id)
         const items = data.items as DetailItem[]
+        setScanNotes(cleanArticleNotes(data.order.articleNotes))
         // Direct bill from an order (no picker): scans count against the ORDERED pairs.
         setScanItems(order.isEmergency ? items.map(i => ({ ...i, quantityPacked: i.quantityOrdered, status: 'packed' })) : items)
       } catch {
@@ -617,6 +635,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     stopCamera()
     setScanOrder(null)
     setScanItems([])
+    setScanNotes({})
     setScannedMap({})
     setScannedQrs([])
     setManualEntries({})
@@ -669,7 +688,8 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
 
       const msg = `${manualTarget.artNumber} / MANUAL / SZ(${manualTarget.item.sizeNumber ?? '?'}) — updated to ${clamped}`
       setLastScannedMsg(msg)
-      showMsg('ok', msg)
+      const mrpWarn = mrpWarning(scanNotes, [], manualTarget.item.artNumber, price)
+      showMsg(mrpWarn ? 'warn' : 'ok', mrpWarn ? `${msg} · ${mrpWarn}` : msg)
     } else {
       // Add mode: clamp to remaining capacity
       const clamped = Math.min(qty, manualTarget.remaining)
@@ -694,7 +714,8 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
 
       const msg = `${manualTarget.artNumber} / MANUAL / SZ(${manualTarget.item.sizeNumber ?? '?'}) — ${clamped} verified`
       setLastScannedMsg(msg)
-      showMsg('ok', msg)
+      const mrpWarn = mrpWarning(scanNotes, [], manualTarget.item.artNumber, price)
+      showMsg(mrpWarn ? 'warn' : 'ok', mrpWarn ? `${msg} · ${mrpWarn}` : msg)
     }
 
     setManualTarget(null)
@@ -1008,8 +1029,9 @@ Why is it cancelled?`)
     const billed = order.status === 'billed'
     setDetailBillLinesLoading(billed)
     // The order's items and (billed) its saved bill, side by side.
+    setDetailNotes({})
     const items = getOrderWithItems(order.id)
-      .then(({ items }) => setDetailItems(items as DetailItem[]))
+      .then(({ order: o, items }) => { setDetailNotes(cleanArticleNotes(o.articleNotes)); setDetailItems(items as DetailItem[]) })
       .catch((e: unknown) => setDetailError(e instanceof Error ? e.message : 'Failed to load order details.'))
       .finally(() => setDetailLoading(false))
     if (billed) {
@@ -1533,6 +1555,7 @@ Why is it cancelled?`)
                               {ci === 0 && (
                                 <td className="px-4 py-2.5 font-semibold text-xs align-top border-r border-border" rowSpan={colorGroups.length}>
                                   {artNumber}
+                                  <ArticleNoteChip note={noteFor(detailNotes, artNumber)} className="mt-1 block w-fit max-w-[10rem]" />
                                   {/* ord = salesman → muted */}
                                   <span className="block font-normal text-muted-foreground tabular-nums mt-0.5">{allOrd} ord</span>
                                   {/* pkd = picker → always green */}
@@ -2041,6 +2064,10 @@ Why is it cancelled?`)
                           )}
                         </div>
                       </div>
+                      {/* The party's request for this article (owner, 3 Dec 2026) */}
+                      {noteFor(scanNotes, artNumber) && (
+                        <ArticleNoteChip note={noteFor(scanNotes, artNumber)} className="mt-2 text-xs" />
+                      )}
                     </div>
 
                     {/* Table — one row per size */}

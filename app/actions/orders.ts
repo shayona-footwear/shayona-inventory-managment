@@ -17,6 +17,7 @@ import { olderOrders, recentOrders, type OrderScope } from '@/lib/orders/order-l
 import { nextOrderNumber } from '@/lib/orders/order-number'
 import { assertPickerChoice } from '@/lib/orders/pickers'
 import { enforceCredit } from '@/lib/payments/credit'
+import { cleanArticleNotes } from '@/lib/orders/article-notes'
 
 // ── Auth helpers ──────────────────────────────────────────────────────────────
 
@@ -49,6 +50,8 @@ export interface OrderItemInput {
 export interface CreateOrderInput {
   shopkeeperName: string
   notes?: string
+  /** Per-article note: MRP only / Mix / words (lib/orders/article-notes.ts). Kept for articles on the order only. */
+  articleNotes?: unknown
   items: OrderItemInput[]
   /** Admin only: place the order although the party is on credit hold (lib/payments/credit.ts). */
   overrideCredit?: boolean
@@ -74,6 +77,7 @@ export async function createOrder(input: CreateOrderInput) {
       retailerId,
       salesmanId: u.id,
       notes: input.notes,
+      articleNotes: cleanArticleNotes(input.articleNotes, input.items.map(i => i.artNumber)),
       status: 'pending',
     }).returning()
     await tx.insert(orderItems).values(
@@ -125,6 +129,8 @@ export async function updateOrder(orderId: number, input: CreateOrderInput) {
       notes: input.notes ?? null,
       updatedAt: sql`now()`,
     }
+    // Not sent (an older screen) → the order keeps its notes.
+    if (input.articleNotes !== undefined) statusPatch.articleNotes = cleanArticleNotes(input.articleNotes, input.items.map(i => i.artNumber))
     if (order.status === 'packed') {
       // Send back to pending — clear picker assignment so it re-queues
       statusPatch.status = 'pending'
@@ -189,6 +195,22 @@ export async function getSalesmanOrderWithItems(orderId: number) {
   if (!order) throw new Error('Order not found')
   const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId))
   return { order, items }
+}
+
+/**
+ * MRPs known for an article name (any of its codes), newest manufacture first — the quick buttons
+ * of the article note in New Order. One query; asked once per article when its note is opened.
+ */
+export async function getArticleMrps(artNumber: string): Promise<number[]> {
+  await requireRole('salesman', 'admin')
+  const name = String(artNumber ?? '').trim()
+  if (!name || name.length > 80) return []
+  const r = await db.execute<{ mrp: string }>(sql`
+    SELECT m.mrp FROM article_mrps m
+    WHERE m."artCode" IN (SELECT DISTINCT upper(btrim(a."artCode")) FROM articles a
+                          WHERE upper(btrim(a."artName")) = upper(${name}) AND a.active AND btrim(a."artCode") <> '')
+    GROUP BY m.mrp ORDER BY max(m."mfgYm") DESC NULLS LAST, m.mrp DESC LIMIT 8`)
+  return r.rows.map(x => Number(x.mrp)).filter(n => Number.isFinite(n) && n > 0)
 }
 
 export async function cancelOrder(orderId: number) {

@@ -7,6 +7,8 @@ import { useUrlFilters } from '@/lib/use-url-filters'
 import { useListKeys } from '@/lib/shortcuts/list'
 import { applyColumnFilters, FilterRow, FiltersButton, FilterSummary, type ColumnFilterDef, type FilterValues } from '@/components/column-filters'
 import { StatusPill, ChangeTag, fmt, PageHeader, StatCard } from '../_components/shared'
+import { ArticleNoteChip } from '@/components/orders/article-note'
+import { cleanArticleNotes, noteFor, type ArticleNotes } from '@/lib/orders/article-notes'
 import { adminAssignPicker, adminUnassignPicker, getOrderWithItems, getPickerAssignments, deleteOrder, getBillsForPrint } from '@/app/actions/orders'
 import { restoreBill } from '@/app/actions/billing'
 import { BillDetailCard } from '@/components/bill-detail-card'
@@ -159,6 +161,7 @@ export function AdminDashboard({ stats, orders, pickers, embedded, readOnly = fa
   // ── Detail panel ──
   const [detailOrder, setDetailOrder] = useState<OrderRow | null>(null)
   const [detailItems, setDetailItems] = useState<DetailItem[]>([])
+  const [detailNotes, setDetailNotes] = useState<ArticleNotes>({})
   const [detailBillLines, setDetailBillLines] = useState<MrpLine[]>([])
   // The bill's saved amounts and line discount (getBillsForPrint: the same query the printed bill uses).
   const [detailBill, setDetailBill] = useState<{ lineDiscPct: number; amounts: BillAmounts; unpaidPaise: number | null } | null>(null)
@@ -215,7 +218,8 @@ It comes back with the same bill number, date and amount. Its boxes go out of st
     setRestoreError('')
     setDetailLoading(true)
     try {
-      const { items } = await getOrderWithItems(order.id)
+      const { order: o, items } = await getOrderWithItems(order.id)
+      setDetailNotes(cleanArticleNotes(o.articleNotes))
       setDetailItems(items as DetailItem[])
     } catch (e: unknown) {
       setDetailError(e instanceof Error ? e.message : 'Failed to load order details.')
@@ -448,6 +452,7 @@ It comes back with the same bill number, date and amount. Its boxes go out of st
                                       rowSpan={colorGroups.length}
                                     >
                                       {artNumber}
+                                      <ArticleNoteChip note={noteFor(detailNotes, artNumber)} className="mt-1 block w-fit max-w-[10rem]" />
                                       {showPacked && (
                                         <>
                                           <span className="block font-normal text-muted-foreground tabular-nums mt-0.5">{allOrd} ord</span>

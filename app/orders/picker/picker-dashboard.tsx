@@ -4,6 +4,8 @@ import { useListKeys } from '@/lib/shortcuts/list'
 import { StatusPill, fmt } from '../_components/shared'
 import { PageNav } from '@/components/page-nav'
 import { MyWorkCard } from '@/components/orders/my-work-card'
+import { ArticleNoteChip } from '@/components/orders/article-note'
+import { noteFor } from '@/lib/orders/article-notes'
 import {
   getOrderWithItems,
   bulkSaveAndPackOrder,
@@ -355,6 +357,13 @@ export function PickerDashboard({ queue: initialQueue, currentPickerId, embedded
                       </button>
                     )}
                   </div>
+
+                  {/* The party's request for this article (owner, 3 Dec 2026): MRP only / Mix / words */}
+                  {noteFor(selectedOrder?.order.articleNotes, artNumber) && (
+                    <div className="px-3 pb-2">
+                      <ArticleNoteChip note={noteFor(selectedOrder?.order.articleNotes, artNumber)} className="text-xs" />
+                    </div>
+                  )}
 
                   {/* Color tabs — scroll sideways when there are many */}
                   {colorGroups.length > 0 && (
