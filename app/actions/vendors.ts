@@ -5,11 +5,12 @@
 import { parseEmailList } from '@/lib/email-address'
 import { db } from '@/lib/db'
 import { retailers as vendors } from '@/lib/db/schema'
-import { eq, asc, ilike, or, sql } from 'drizzle-orm'
+import { eq, ne, and, asc, ilike, or, sql } from 'drizzle-orm'
 import { requirePermission } from '@/lib/authz'
 import { audit } from '@/lib/audit'
 import { fuzzyScore } from '@/lib/fuzzy'
 import { retailerColumns } from '@/lib/retailer-columns'
+import { normalizePartyName } from '@/lib/party-name'
 import { bumpCatalogueVersion } from '@/lib/catalog/version'
 import { isTaxType } from '@/lib/billing/sale-bill'
 import type { TaxType } from '@/lib/billing/bill-totals'
@@ -72,12 +73,16 @@ export async function importVendors(
 ): Promise<{ imported: number; skipped: number; list: Vendor[] }> {
   const u = await requirePermission('retailers.edit')
 
-  // Load existing partyNames (lowercase) to deduplicate
+  // Names are stored in capitals; skip a name already in the list or earlier in the same file.
   const existing = await db.select({ partyName: vendors.partyName }).from(vendors)
-  const existingNames = new Set(existing.map(v => v.partyName.toLowerCase().trim()))
-
-  // Filter out rows whose partyName already exists
-  const newRows = rows.filter(r => !existingNames.has(r.partyName.toLowerCase().trim()))
+  const seenNames = new Set(existing.map(v => normalizePartyName(v.partyName)))
+  const newRows = rows
+    .map(r => ({ ...r, partyName: normalizePartyName(r.partyName) }))
+    .filter(r => {
+      if (!r.partyName || seenNames.has(r.partyName)) return false
+      seenNames.add(r.partyName)
+      return true
+    })
   const skipped = rows.length - newRows.length
 
   if (newRows.length > 0) {
@@ -119,12 +124,20 @@ export async function saveVendor(
   if (bad.length) throw new Error(`Not an email address: ${bad.join(', ')}`)
   // Only the form's fields are written, whatever else the page sends.
   const input: VendorFields & { id?: string } = {
-    id: raw.id, partyName: raw.partyName, gst: raw.gst, phone: raw.phone, email: ok.join(', '), address: raw.address,
+    id: raw.id, partyName: normalizePartyName(raw.partyName ?? ''), gst: raw.gst, phone: raw.phone, email: ok.join(', '), address: raw.address,
     city: raw.city, area: raw.area, day: raw.day, salesman: raw.salesman, status: raw.status,
   }
+  if (!input.partyName) throw new Error('Party name is required.')
   const terms = rawTerms === undefined ? null : cleanTerms(rawTerms)
   const id = input.id || (await genId())
   const [before] = input.id ? await db.select(retailerColumns).from(vendors).where(eq(vendors.id, input.id)).limit(1) : []
+  // One party per name, whatever the case. Checked only when the name is new or changed, so an
+  // older pair of same-named parties can still be edited.
+  if (!before || normalizePartyName(before.partyName) !== input.partyName) {
+    const [same] = await db.select({ id: vendors.id }).from(vendors)
+      .where(and(sql`upper(${vendors.partyName}) = ${input.partyName}`, ne(vendors.id, id))).limit(1)
+    if (same) throw new Error(`A party named ${input.partyName} already exists (${same.id}).`)
+  }
   await db
     .insert(vendors)
     .values({ ...input, ...(terms ?? {}), id })

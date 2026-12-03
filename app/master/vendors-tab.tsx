@@ -9,6 +9,7 @@ import { saveVendor, importVendors } from '@/app/actions/vendors'
 import { getRetailerTerms } from '@/app/actions/payments'
 import { TAX_TYPE_LABEL } from '@/lib/billing/bill-amounts'
 import type { TaxType } from '@/lib/billing/bill-totals'
+import { normalizePartyName } from '@/lib/party-name'
 
 /** Bill type and payment terms as typed (text boxes; empty = the default / none). */
 interface TermsForm { taxType: TaxType; creditDays: string; creditLimit: string; discPct: string; discDays: string }
@@ -220,8 +221,13 @@ export function VendorsTab({ initialVendors, onListChange }: Props) {
   }
 
   function handleSave() {
-    if (!form.partyName.trim()) { setFormError('Party name is required.'); return }
+    const name = normalizePartyName(form.partyName)
+    if (!name) { setFormError('Party name is required.'); return }
     if (!form.phone.trim()) { setFormError('Phone is required.'); return }
+    // Same check the server makes (any case), answered at once from the list already loaded.
+    const nameChanged = !(modalMode === 'edit' && editTarget && normalizePartyName(editTarget.partyName) === name)
+    const same = nameChanged && vendors.find(v => v.id !== editTarget?.id && normalizePartyName(v.partyName) === name)
+    if (same) { setFormError(`A party named ${name} already exists (${same.id}).`); return }
     setFormError('')
     // For add: omit id so the server generates it. For edit: pass the existing id.
     const payload = modalMode === 'edit' && editTarget
@@ -459,7 +465,7 @@ export function VendorsTab({ initialVendors, onListChange }: Props) {
               <div className="grid grid-cols-2 gap-3">
                 <div className="col-span-2">
                   <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">Party Name *</label>
-                  <input value={form.partyName} onChange={e => setForm(f => ({ ...f, partyName: e.target.value }))} className={inputCls} placeholder="Party / shop name" />
+                  <input value={form.partyName} onChange={e => setForm(f => ({ ...f, partyName: e.target.value }))} className={`${inputCls} uppercase placeholder:normal-case`} placeholder="Party / shop name" />
                 </div>
                 <div>
                   <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">GST</label>
