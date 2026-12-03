@@ -24,6 +24,7 @@ const BILL_FILTERS: ColumnFilterDef<BillRow>[] = [
   { key: 'division', label: 'Division', kind: 'select', options: DIVISIONS, get: b => b.division },
   { key: 'status', label: 'Status', kind: 'select', options: Object.values(BILL_STATUS_LABEL), get: b => BILL_STATUS_LABEL[b.status] ?? b.status },
   { key: 'overdue', label: 'Overdue', kind: 'select', options: ['Yes', 'No'], get: b => (b.overdue ? 'Yes' : 'No') },
+  { key: 'transport', label: 'Transport', kind: 'select', options: ['Delivered', 'Out for delivery', 'In Surat', 'In transit', 'Booked', 'Not booked yet', 'Not checked'], get: b => transportLabel(b.transport.status) },
 ]
 const EXPECTED_FILTERS: ColumnFilterDef<ExpectedStockRow>[] = [
   { key: 'name', label: 'Article', kind: 'text', get: r => r.articleName },
@@ -40,6 +41,7 @@ import {
 import type { BillDetail, BillRow, ConfirmCarton, ExpectedStockRow, PurchaseSummary, ReceiptRow, ReceiveOutcome } from '@/lib/purchases/store'
 import type { UploadFileResult } from '@/app/api/purchases/upload/route'
 import type { MailCheckResult } from '@/lib/purchases/mail'
+import type { BillTransport, TransportCheckResult } from '@/lib/purchases/safexpress'
 import { DialogKeys } from '@/components/dialog-keys'
 import { askConfirm } from '@/components/confirm-dialog'
 
@@ -92,6 +94,27 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
   const refresh = useCallback(() => {
     getPurchaseOverview().then((o) => { setSummary(o.summary); setBills(o.bills) }).catch(() => {})
   }, [])
+
+  // Safexpress tracking: on "Check transport", and once on opening when nobody checked for 2 hours.
+  const [transport, setTransport] = useState<TransportState>({ busy: false, error: '', info: '' })
+  const checkTransport = useCallback(async () => {
+    setTransport({ busy: true, error: '', info: '' })
+    try {
+      const res = await fetch('/api/purchases/transport', { method: 'POST' })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(body.error ?? 'Checking transport failed.')
+      const r = body as TransportCheckResult
+      const byId = new Map(r.bills.map((b) => [b.id, b.transport]))
+      setBills((list) => list.map((b) => (byId.has(b.id) ? { ...b, transport: byId.get(b.id)! } : b)))
+      setTransport({ busy: false, error: '', info: r.asked === 0 ? 'No open bill of the last 30 days is still on the way.' : `Asked Safexpress about ${r.asked} bill${r.asked === 1 ? '' : 's'}${r.failed ? ` — ${r.failed} did not answer, try again later` : ''}.` })
+    } catch (e) { setTransport({ busy: false, error: errText(e, 'Checking transport failed.'), info: '' }) }
+  }, [])
+  const autoChecked = useRef(false)
+  useEffect(() => {
+    if (autoChecked.current) return
+    autoChecked.current = true
+    if (transportStale(initialBills)) void checkTransport()
+  }, [initialBills, checkTransport])
   // Receiving updates the figures, at most every 2 s.
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const refreshSoon = useCallback(() => {
@@ -137,7 +160,7 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
           </TabsList>
           <TabsContent value="bills">
             <MailStartPanel state={mailStart} onChange={setMailStart} canSet={canSetMailStart} mailboxReady={mailboxReady} />
-            <BillsTab bills={bills} canUpload={canUpload} mailReady={mailboxReady && mailStart.day != null} onOpen={setOpenBill} onUploaded={refresh} />
+            <BillsTab bills={bills} canUpload={canUpload} mailReady={mailboxReady && mailStart.day != null} onOpen={setOpenBill} onUploaded={refresh} transport={transport} onCheckTransport={checkTransport} />
           </TabsContent>
           <TabsContent value="receive">
             {tab === 'receive' && (canReceive
@@ -235,7 +258,7 @@ function MailStartPanel({ state, onChange, canSet, mailboxReady }: { state: Mail
 
 // ── Bills ──────────────────────────────────────────────────────────────
 
-function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded }: { bills: BillRow[]; canUpload: boolean; mailReady: boolean; onOpen: (id: number) => void; onUploaded: () => void }) {
+function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded, transport, onCheckTransport }: { bills: BillRow[]; canUpload: boolean; mailReady: boolean; onOpen: (id: number) => void; onUploaded: () => void; transport: TransportState; onCheckTransport: () => void }) {
   const [showAll, setShowAll] = useState(false)
   const [results, setResults] = useState<UploadFileResult[] | null>(null)
   const [error, setError] = useState('')
@@ -249,6 +272,7 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded }: { bills: 
   const all = applyColumnFilters(showAll ? bills : bills.filter((b) => b.status === 'expected' || b.status === 'partial'), BILL_FILTERS, filters)
   const setBillFilters = (v: FilterValues) => { setFilters(v); setShown(20) }
   const list = all.slice(0, shown)
+  const lastTransport = bills.reduce<string | null>((m, b) => (b.transport.checkedAt && (!m || b.transport.checkedAt > m) ? b.transport.checkedAt : m), null)
   // Keyboard: ↑↓ / j k bills, Enter opens, / filters; "Upload bill" in Ctrl K (lib/shortcuts).
   const listRef = useRef<HTMLDivElement>(null)
   useListKeys(listRef, { label: 'Bills list' })
@@ -304,12 +328,20 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded }: { bills: 
             </button>
           </>
         )}
+        <button onClick={onCheckTransport} disabled={transport.busy} title="Ask Safexpress where the goods of every open bill are" className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted disabled:opacity-50">
+          {transport.busy ? 'Asking Safexpress…' : 'Check transport'}
+        </button>
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground ml-auto">
           <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="accent-foreground" />
           Show received and cancelled bills
         </label>
       </div>
       {error && <p role="alert" className="mb-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {transport.error
+        ? <p role="alert" className="mb-2 text-xs text-red-600 dark:text-red-400">{transport.error}</p>
+        : (transport.info || lastTransport) && (
+          <p className="mb-2 text-xs text-muted-foreground">{transport.info ? `${transport.info} ` : ''}{lastTransport ? `Transport last checked ${when.format(new Date(lastTransport))}.` : ''}</p>
+        )}
       {mail && (
         <p className="mb-2 text-xs text-muted-foreground">
           Mail since {when.format(new Date(mail.since))}: {mail.found} bill mail{mail.found === 1 ? '' : 's'} found, {mail.alreadyDone} already imported, {mail.processed} read now
@@ -356,6 +388,7 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded }: { bills: 
                 {num.format(b.totalPairs)} pairs{b.grossAmount != null ? ` · ${inr.format(b.grossAmount)}` : ''}
                 {b.pendingStock > 0 ? <span> · {b.pendingStock} carton(s) checked only — scan their boxes</span> : null}
               </p>
+              <TransportLine t={b.transport} />
             </div>
             <div className="w-full sm:w-40 shrink-0"><Progress done={b.receivedCartons} total={b.totalCartons} /></div>
           </button>
@@ -367,6 +400,54 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded }: { bills: 
         </button>
       )}
     </div>
+  )
+}
+
+// ── Safexpress transport ─────────────────────────────────────────────
+
+interface TransportState { busy: boolean; error: string; info: string }
+
+const TRANSPORT: Record<string, { label: string; cls: string }> = {
+  'DELIVERED': { label: 'Delivered', cls: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' },
+  'OUT FOR DELIVERY': { label: 'Out for delivery', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' },
+  'ARRIVED AT DESTINATION': { label: 'In Surat', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' },
+  'IN-TRANSIT': { label: 'In transit', cls: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
+  'BOOKED': { label: 'Booked', cls: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
+  'NOT_FOUND': { label: 'Not booked yet', cls: 'bg-muted text-muted-foreground' },
+}
+function transportLabel(status: string | null): string {
+  if (!status) return 'Not checked'
+  return TRANSPORT[status]?.label ?? status.charAt(0) + status.slice(1).toLowerCase()
+}
+const tTime = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })
+const tDay = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })
+
+/** True when an open bill of the last 30 days is on the way and nobody asked Safexpress for 2 hours. */
+function transportStale(bills: BillRow[]): boolean {
+  const since = new Date(Date.now() + 5.5 * 3600_000 - 30 * 86_400_000).toISOString().slice(0, 10)
+  const onTheWay = bills.filter((b) => (b.status === 'expected' || b.status === 'partial') && /^RV\d{6,}$/.test(b.invoiceNo) && b.transport.status !== 'DELIVERED' && b.billDate >= since)
+  if (!onTheWay.length) return false
+  const last = onTheWay.reduce<number>((m, b) => Math.max(m, b.transport.checkedAt ? Date.parse(b.transport.checkedAt) : 0), 0)
+  return Date.now() - last > 2 * 3600_000
+}
+
+/** "In transit · Arrived at AHMEDABAD · expected by 07 Dec" (detail: + waybill and when asked). */
+function TransportLine({ t, detail }: { t: BillTransport; detail?: boolean }) {
+  if (!t.status) return detail ? <p className="mt-1 text-[11px] text-muted-foreground">Transport: not checked yet — “Check transport” on the Bills list.</p> : null
+  const s = TRANSPORT[t.status] ?? { label: transportLabel(t.status), cls: 'bg-muted text-muted-foreground' }
+  // "Consignment Arrived at AHMEDABAD" → "Arrived at Ahmedabad" (place names come in capitals).
+  const note = t.note?.replace(/^Consignment\s+/i, '').replace(/\s*:-\s*.*$/, '').replace(/\b[A-Z]{3,}\b/g, (w) => w[0] + w.slice(1).toLowerCase()).trim()
+  const done = t.status === 'DELIVERED'
+  return (
+    <p className="mt-1 text-[11px] text-muted-foreground flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+      <span className="font-medium text-foreground/80">Safexpress</span>
+      <span className={`rounded-full px-1.5 py-px text-[10px] font-medium ${s.cls}`}>{s.label}</span>
+      {t.at && <span>{done ? tDay.format(new Date(t.at)) : tTime.format(new Date(t.at))}</span>}
+      {note && !done && t.status !== 'NOT_FOUND' && <span>· {note}</span>}
+      {t.eta && !done && t.status !== 'NOT_FOUND' && <span>· expected by {day(t.eta)}</span>}
+      {detail && t.waybill && <span>· waybill {t.waybill}</span>}
+      {detail && t.checkedAt && <span>· asked {tTime.format(new Date(t.checkedAt))}</span>}
+    </p>
   )
 }
 
@@ -402,6 +483,7 @@ function BillDialog({ billId, canManage, onClose, onChanged }: { billId: number;
               <p className="text-xs text-muted-foreground">
                 {b.docType === 'proforma' ? 'Proforma' : 'Invoice'} {b.invoiceNo} · {day(b.billDate)} · expected {day(b.expectedOn)}{b.soNo ? ` · SO ${b.soNo}` : ''} · uploaded by {b.uploadedByName || '—'}
               </p>
+              <TransportLine t={b.transport} detail />
             </div>
           ) : <p className="text-sm text-muted-foreground">{error || 'Loading…'}</p>}
           <button onClick={onClose} disabled={busy} aria-label="Close" className="rounded-lg border border-border px-2 py-1 text-xs hover:bg-muted">✕</button>

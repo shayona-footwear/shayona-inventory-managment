@@ -4,6 +4,8 @@ import { sizeWithCode } from '@/lib/orders/size-label'
 import type { PickOrder } from '@/lib/orders/pick-list-print'
 import { mergeMatrix, matrixPairs } from '@/lib/orders/order-lines'
 import { PickListPreview } from '@/components/orders/pick-list-preview'
+import { ArticleNoteChip, ArticleNoteEditor } from '@/components/orders/article-note'
+import { cleanArticleNotes, noteFor, noteKey, noteLabel, type ArticleNote, type ArticleNotes } from '@/lib/orders/article-notes'
 import { useState, useTransition, useRef, useEffect, useMemo, useId, useCallback, forwardRef, useImperativeHandle, Fragment } from 'react'
 import { useAutoRefresh } from '@/lib/use-auto-refresh'
 import { StatusPill, ChangeTag, fmt, PageHeader, StatButton, SegTabs, SidePanel, isInProgress, type SegTab } from '../_components/shared'
@@ -20,6 +22,7 @@ import { useShortcut, useShortcutHelp, type ShortcutHelp } from '@/lib/shortcuts
 import { useListKeys } from '@/lib/shortcuts/list'
 import { openKeyboardHelp } from '@/components/keyboard-help'
 import type { OrderSet } from '@/app/actions/sets'
+import { Layers } from 'lucide-react'
 import { DialogKeys } from '@/components/dialog-keys'
 import { CreditNote, isCreditHold, useCreditStatus } from '@/components/payments/credit-note'
 import {
@@ -81,6 +84,18 @@ function toKeyed(q: Record<string, number>, sizes: SizeEntry[]): Record<string, 
     if (hit) out[sizeKey(hit)] = n
   }
   return out
+}
+/**
+ * Sets that fit this colour: every size in the set is one of its sizes (same rule as the shop's
+ * quick fill). A set with a size the article does not have is not offered.
+ */
+function setsForSizes(sets: readonly OrderSet[], sizes: SizeEntry[]): OrderSet[] {
+  if (sizes.length === 0) return []
+  const labels = new Set(sizes.map(s => s.sizeLabel))
+  return sets.filter(s => {
+    const used = Object.entries(s.quantities).filter(([, n]) => n > 0).map(([z]) => z)
+    return used.length > 0 && used.every(z => labels.has(z))
+  })
 }
 /** Keys back to plain sizes (for "Last Used" sets). */
 function toLabelled(q: Record<string, number>, sizes: SizeEntry[]): Record<string, number> {
@@ -149,6 +164,29 @@ const SearchCombobox = forwardRef(function SearchComboboxInner<T>(
   // Focus placed by the page (cursor ready for typing) must not pop the list open; the list
   // opens on typing, ↑/↓ or a click.
   const quietFocus = useRef(false)
+  // Phones: a number-pad box (article search) opens on numbers, but codes can have letters
+  // (HC003G) and the number pad has no ABC key — the ABC / 123 button switches the keyboard.
+  const numberPad = inputMode === 'numeric' || inputMode === 'decimal' || inputMode === 'tel'
+  const [letters, setLetters] = useState(false)
+  const keys = numberPad && letters ? 'text' : inputMode
+
+  function switchKeys() {
+    const el = inputRef.current
+    if (!el) return
+    const next = !letters
+    setLetters(next)
+    // Set on the box now (not after the render) so the refocus below opens the new keyboard
+    // while the tap still counts as the user's — phones only show a keyboard for that.
+    el.inputMode = next ? 'text' : (inputMode ?? '')
+    if (next || !pattern) el.removeAttribute('pattern')
+    else el.setAttribute('pattern', pattern)
+    const wasOpen = open
+    quietFocus.current = true
+    if (document.activeElement === el) el.blur() // the keyboard only changes on a fresh focus
+    el.focus()
+    quietFocus.current = false
+    setOpen(wasOpen)
+  }
 
   useImperativeHandle(ref, () => ({
     focus: () => {
@@ -224,8 +262,8 @@ const SearchCombobox = forwardRef(function SearchComboboxInner<T>(
           id={id}
           ref={inputRef}
           type="text"
-          inputMode={inputMode}
-          pattern={pattern}
+          inputMode={keys}
+          pattern={numberPad && letters ? undefined : pattern}
           role="combobox"
           aria-expanded={open}
           aria-controls={open ? listId : undefined}
@@ -238,15 +276,39 @@ const SearchCombobox = forwardRef(function SearchComboboxInner<T>(
           onChange={e => { onInputChange(e.target.value); setOpen(true) }}
           onFocus={() => { if (!quietFocus.current) setOpen(true) }}
           onClick={() => setOpen(true)}
+          // Leaving the box (Tab, tap elsewhere, phone keyboard closed) closes its list. Picking from
+          // the list and the clear button keep focus in the box, so they are not affected.
+          onBlur={() => setOpen(false)}
           onKeyDown={handleKey}
-          className="w-full rounded-xl border border-border bg-background pl-9 pr-9 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          className={`w-full rounded-xl border border-border bg-background pl-9 pr-11 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50 disabled:cursor-not-allowed transition-colors ${numberPad ? '[@media(pointer:coarse)]:pr-24' : ''}`}
         />
+        {numberPad && !disabled && (
+          // Touch screens only (a computer keyboard has both). Fixed at the right end so it never
+          // moves while typing; the clear button sits just left of it.
+          <button
+            type="button"
+            aria-label={letters ? 'Number keyboard' : 'Letter keyboard'}
+            onPointerDown={e => e.preventDefault()}
+            onMouseDown={e => e.preventDefault()}
+            onClick={switchKeys}
+            className="absolute inset-y-0 right-0 hidden w-12 items-center justify-center [@media(pointer:coarse)]:flex"
+          >
+            <span className="rounded-md border border-border bg-muted px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-foreground">
+              {letters ? '123' : 'ABC'}
+            </span>
+          </button>
+        )}
         {inputValue && !disabled && (
           <button
             type="button"
             aria-label="Clear"
+            // Phones: a full-height tap area (the 16px icon alone was easy to miss — the tap then
+            // landed in the box and only opened the keyboard), and the press must not take focus
+            // from the box: the keyboard closing mid-tap moved the page and the clear was lost.
+            onPointerDown={e => e.preventDefault()}
+            onMouseDown={e => e.preventDefault()}
             onClick={() => { onClear(); setOpen(false) }}
-            className="absolute right-3 text-muted-foreground hover:text-foreground"
+            className={`absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-xl text-muted-foreground hover:text-foreground ${numberPad ? '[@media(pointer:coarse)]:right-12 [@media(pointer:coarse)]:rounded-none' : ''}`}
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -295,9 +357,14 @@ interface OrderItemsCardProps {
   editingLineId: string | null
   onEdit: (line: OrderLine) => void
   onDeselect: () => void
+  /** Per-article notes (owner, 3 Dec 2026): MRP only / Mix / words. */
+  articleNotes: ArticleNotes
+  noteOpen: string | null
+  onNoteOpen: (artNumber: string | null) => void
+  onNoteChange: (artNumber: string, note: ArticleNote | null) => void
 }
 
-function OrderItemsCard({ lines, editingLineId, onEdit, onDeselect }: OrderItemsCardProps) {
+function OrderItemsCard({ lines, editingLineId, onEdit, onDeselect, articleNotes, noteOpen, onNoteOpen, onNoteChange }: OrderItemsCardProps) {
   // Group lines by artNumber, most recently added first (owner, 24 Nov 2026): the article just added
   // is on top, its newest colour first. Display only — the saved order keeps the entry order.
   const groups: { artNumber: string; lines: OrderLine[] }[] = []
@@ -328,8 +395,9 @@ function OrderItemsCard({ lines, editingLineId, onEdit, onDeselect }: OrderItems
         </thead>
 
         <tbody>
-          {groups.map(group =>
-            group.lines.map((line, lineIdx) => {
+          {groups.map(group => (
+            <Fragment key={group.artNumber}>
+            {group.lines.map((line, lineIdx) => {
               const isFirst = lineIdx === 0
               const isEditing = editingLineId === line.id
               const sizeCols = line.sizes
@@ -355,6 +423,24 @@ function OrderItemsCard({ lines, editingLineId, onEdit, onDeselect }: OrderItems
                     {isFirst && (
                       <span className="font-bold text-xs text-foreground">{group.artNumber}</span>
                     )}
+                    {isFirst && (() => {
+                      const note = noteFor(articleNotes, group.artNumber)
+                      const opening = noteOpen === group.artNumber
+                      return (
+                        <button
+                          type="button"
+                          aria-expanded={opening}
+                          aria-label={note ? `Note for ${group.artNumber}: ${noteLabel(note)}. Change` : `Add a note for ${group.artNumber}`}
+                          onClick={e => { e.stopPropagation(); onNoteOpen(opening ? null : group.artNumber) }}
+                          onKeyDown={e => e.stopPropagation()}
+                          className="mt-1 block max-w-[9rem] text-left"
+                        >
+                          {note
+                            ? <ArticleNoteChip note={note} />
+                            : <span className="inline-block rounded-md border border-dashed border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-amber-400 hover:text-foreground">+ Note</span>}
+                        </button>
+                      )
+                    })()}
                   </td>
 
                   {/* Color */}
@@ -383,8 +469,21 @@ function OrderItemsCard({ lines, editingLineId, onEdit, onDeselect }: OrderItems
                   </td>
                 </tr>
               )
-            })
-          )}
+            })}
+            {noteOpen === group.artNumber && (
+              <tr className="border-b border-border/40">
+                <td colSpan={4} className="px-2 py-2">
+                  <ArticleNoteEditor
+                    artNumber={group.artNumber}
+                    note={noteFor(articleNotes, group.artNumber)}
+                    onChange={note => onNoteChange(group.artNumber, note)}
+                    onDone={() => onNoteOpen(null)}
+                  />
+                </td>
+              </tr>
+            )}
+            </Fragment>
+          ))}
 
           {/* Total row */}
           <tr className="border-t border-border/60 bg-muted/20">
@@ -813,6 +912,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   // ── Detail view state ──
   const [detailOrder, setDetailOrder] = useState<ExistingOrder | null>(null)
   const [detailItems, setDetailItems] = useState<DetailItem[]>([])
+  const [detailNotes, setDetailNotes] = useState<ArticleNotes>({})
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
 
@@ -877,8 +977,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   // lastUsedSet: the most recently added size quantities (any article/color)
   const [lastUsedSet, setLastUsedSet] = useState<Record<string, number> | null>(null)
 
-  // ── Set picker dialog (replaces old Single / Set / Last Used buttons) ──
-  const [setPickerOpen, setSetPickerOpen] = useState(false)
+  // ── Set confirm (the sets that fit the colour are buttons above the size matrix) ──
   // pendingSet: the quantities to apply; requires confirm if current has data
   const [pendingSetQties, setPendingSetQties] = useState<Record<string, number> | null>(null)
   const [setConfirm, setSetConfirm] = useState(false)
@@ -913,6 +1012,8 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   // ── Print Orders state ──
   const [printSelectedIds, setPrintSelectedIds] = useState<Set<number>>(new Set())
   const [printItemsMap, setPrintItemsMap] = useState<Record<number, DetailItem[]>>({})
+  // Article notes of the orders loaded for print (same call as their items).
+  const [printNotesMap, setPrintNotesMap] = useState<Record<number, ArticleNotes>>({})
   const [printLoadingIds, setPrintLoadingIds] = useState<Set<number>>(new Set())
   // Print → preview first, printed from the preview (owner, 27 Nov 2026), like a bill.
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false)
@@ -961,6 +1062,17 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   // ── Order cart ──
   const [lines, setLines] = useState<OrderLine[]>([])
   const [notes, setNotes] = useState('')
+  // Per-article notes (owner, 3 Dec 2026: a party wants one MRP, or a mix): lib/orders/article-notes.ts.
+  const [articleNotes, setArticleNotes] = useState<ArticleNotes>({})
+  const [noteOpen, setNoteOpen] = useState<string | null>(null)
+  function changeArticleNote(artNumber: string, note: ArticleNote | null) {
+    setArticleNotes(prev => {
+      const next = { ...prev }
+      if (note) next[noteKey(artNumber)] = note
+      else delete next[noteKey(artNumber)]
+      return next
+    })
+  }
 
   // ── Submission ──
   const [isPending, startTransition] = useTransition()
@@ -997,6 +1109,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
       vendor: selectedSk ? { id: selectedSk.id, name: selectedSk.name, code: selectedSk.code, phone: selectedSk.phone, address: selectedSk.address } : null,
       lines,
       notes,
+      articleNotes,
     }
     const next = saveDraft(draftKey, draft)
     if (!next) { setDraftStoreFailed(true); return }
@@ -1005,7 +1118,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     setOpenDraftId(draft.id)
     setDraftSavedAt(draft.savedAt)
     setDrafts(next)
-  }, [selectedSk, lines, notes, editingOrderId, draftKey])
+  }, [selectedSk, lines, notes, articleNotes, editingOrderId, draftKey])
 
   // ── Preloaded catalogue lookup map (artNumber → ArticleDetail) ──
   const artCatalogueMap = useMemo(() => {
@@ -1073,6 +1186,8 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     () => (selectedArt && selectedColor ? selectedArt.sizes.filter(s => s.articleId === selectedColor.articleId) : []),
     [selectedArt, selectedColor],
   )
+  // Quick-fill buttons above the size matrix: only the sets this colour's sizes can take.
+  const fitSets = useMemo(() => setsForSizes(sets, matrixSizes), [sets, matrixSizes])
 
   const currentColorTotal = useMemo(
     () => Object.values(currentQties).reduce((s, n) => s + n, 0),
@@ -1181,15 +1296,14 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     setColorQuantities({})
   }
 
-  // ── Set picker: user picks a registered set (or Last Used) from a dialog ──
+  // ── Sets: a set button (or Last Used) fills the matrix ──
 
   /**
-   * Called when user taps a set row in the picker dialog.
+   * Called when user taps a set button or Last Used.
    * If the matrix already has quantities, show the replace-confirm dialog.
    * Otherwise, apply immediately.
    */
   function handlePickSet(labelled: Record<string, number>) {
-    setSetPickerOpen(false)
     const qties = toKeyed(labelled, matrixSizes)
     const hasAny = Object.values(currentQties).some(v => v > 0)
     if (hasAny) {
@@ -1321,6 +1435,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     setSelectedSk(null); setSkQuery('')
     clearArticle()
     setLines([]); setNotes('')
+    setArticleNotes({}); setNoteOpen(null)
     setError(''); setSuccess('')
     setEditingLineId(null)
     setEditingOrderId(null)
@@ -1368,6 +1483,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     setSkQuery(vendor?.name ?? '')
     setLines(d.lines)
     setNotes(d.notes)
+    setArticleNotes(d.articleNotes ?? {})
     draftIdRef.current = d.id
     setOpenDraftId(d.id)
     setDraftSavedAt(d.savedAt)
@@ -1402,6 +1518,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
         vendor: selectedSk ? { id: selectedSk.id, name: selectedSk.name, code: selectedSk.code, phone: selectedSk.phone, address: selectedSk.address } : null,
         lines: all,
         notes,
+        articleNotes,
       })
       if (!saved) { setDraftStoreFailed(true); setError('Could not save the draft on this phone.'); return }
       setDrafts(saved)
@@ -1457,7 +1574,8 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     )
     if (items.length === 0) { setError('All items have zero quantity.'); return }
 
-    const payload = { shopkeeperName: selectedSk.name, notes, items, overrideCredit: allowHeld }
+    // Notes of articles no longer on the order are dropped (the server does the same).
+    const payload = { shopkeeperName: selectedSk.name, notes, articleNotes: cleanArticleNotes(articleNotes, all.map(l => l.artNumber)), items, overrideCredit: allowHeld }
 
     startTransition(async () => {
       try {
@@ -1539,6 +1657,8 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
       setSelectedSk({ id: '', name: o.shopkeeperName, code: null, phone: null, address: null })
       setSkQuery(o.shopkeeperName)
       setNotes(o.notes ?? '')
+      setArticleNotes(cleanArticleNotes(o.articleNotes))
+      setNoteOpen(null)
       setEditingOrderId(order.id)
       // Close detail panel before showing the edit form
       setDetailOrder(null)
@@ -1585,7 +1705,8 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     if (!printItemsMap[id]) {
       setPrintLoadingIds(prev => new Set(prev).add(id))
       try {
-        const { items } = await getSalesmanOrderWithItems(id)
+        const { order: o, items } = await getSalesmanOrderWithItems(id)
+        setPrintNotesMap(prev => ({ ...prev, [id]: cleanArticleNotes(o.articleNotes) }))
         setPrintItemsMap(prev => ({ ...prev, [id]: items as DetailItem[] }))
       } finally {
         setPrintLoadingIds(prev => { const s = new Set(prev); s.delete(id); return s })
@@ -1629,6 +1750,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
       orderedAt: o.orderedAt,
       salesman: o.salesmanName ?? userName,
       sets,
+      notes: printNotesMap[o.id],
       items: (printItemsMap[o.id] ?? []).map(it => ({ artNumber: it.artNumber, colorNumber: it.colorNumber ?? null, sizeNumber: it.sizeNumber ?? null, quantityOrdered: it.quantityOrdered, colourCode: codeOf(it.artNumber, it.colorNumber ?? null) })),
     }))
   }
@@ -1641,7 +1763,8 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     setDetailLoading(true)
     setView('detail')
     try {
-      const { items } = await getSalesmanOrderWithItems(order.id)
+      const { order: o, items } = await getSalesmanOrderWithItems(order.id)
+      setDetailNotes(cleanArticleNotes(o.articleNotes))
       setDetailItems(items as DetailItem[])
     } catch (e: unknown) {
       setDetailError(e instanceof Error ? e.message : 'Failed to load order details.')
@@ -1993,6 +2116,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                                   rowSpan={colorGroups.length}
                                 >
                                   {artNumber}
+                                  <ArticleNoteChip note={noteFor(detailNotes, artNumber)} className="mt-1 block w-fit max-w-[10rem]" />
                                   {showPacked && (
                                     <>
                                       <span className="block font-normal text-muted-foreground tabular-nums mt-0.5">{allOrd} ord</span>
@@ -2330,16 +2454,8 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                             <span className="text-sm font-semibold text-foreground truncate">Color: {selectedColor.colorName}</span>
                           </div>
 
-                          {/* Set + Last Used buttons */}
+                          {/* Last Used button (the sets that fit are the buttons below) */}
                           <div className="flex items-center gap-1.5 flex-shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setSetPickerOpen(true)}
-                              disabled={sets.length === 0}
-                              className="rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted transition-colors disabled:opacity-40"
-                            >
-                              Set
-                            </button>
                             <button
                               type="button"
                               onClick={() => lastUsedSet && handlePickSet({ ...lastUsedSet })}
@@ -2353,6 +2469,31 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                             </button>
                           </div>
                         </div>
+
+                        {/* Sets from Master → Sets that fit this colour's sizes — one tap fills the matrix */}
+                        {fitSets.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Sets for these sizes">
+                            {fitSets.map(s => {
+                              const used = Object.entries(s.quantities).filter(([, n]) => n > 0)
+                              const total = used.reduce((t, [, n]) => t + n, 0)
+                              const sizes = used.map(([z, n]) => `${z}×${n}`).join(', ')
+                              return (
+                                <button
+                                  key={s.id}
+                                  type="button"
+                                  onClick={() => handlePickSet({ ...s.quantities })}
+                                  title={sizes}
+                                  aria-label={`Set ${s.name}: ${sizes} (${total} pairs)`}
+                                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/5 px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-primary/10 active:scale-[0.97] transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  <Layers className="h-3.5 w-3.5 text-primary" aria-hidden />
+                                  {s.name}
+                                  <span className="font-normal text-muted-foreground tabular-nums">· {total}</span>
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
 
                         <SizeMatrix
                           key={matrixKey}
@@ -2442,6 +2583,10 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                   editingLineId={editingLineId}
                   onEdit={handleEditLine}
                   onDeselect={handleDeselectLine}
+                  articleNotes={articleNotes}
+                  noteOpen={noteOpen}
+                  onNoteOpen={setNoteOpen}
+                  onNoteChange={changeArticleNote}
                 />
               </section>
             )}
@@ -2793,92 +2938,6 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
               </button>
             </div>
           </form>
-        </div>
-      )}
-
-      {/* ── Set picker dialog ── */}
-      {setPickerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-sm"
-          onClick={() => setSetPickerOpen(false)}
-        >
-          <DialogKeys onClose={() => setSetPickerOpen(false)} />
-          <div
-            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-background shadow-2xl"
-            onClick={e => e.stopPropagation()}
-          >
-            {/* Drag handle (mobile only) */}
-            <div className="sm:hidden flex justify-center pt-3 pb-1">
-              <div className="w-10 h-1 rounded-full bg-border" />
-            </div>
-
-            {/* Header */}
-            <div className="flex items-start justify-between px-6 pt-5 pb-4 border-b border-border">
-              <div>
-                <p className="text-xl font-bold text-foreground tracking-tight">Select a Set</p>
-                {selectedArt && selectedColor && (
-                  <p className="text-sm text-muted-foreground mt-1 flex items-center gap-1.5">
-                    <span>{selectedArt.artNumber}</span>
-                    <span className="text-muted-foreground/30">·</span>
-                    <span className="w-3 h-3 rounded-full border border-border inline-block shrink-0"
-                      style={{ background: swatch(selectedColor.colorHex, selectedColor.colorName) }} />
-                    <span>{selectedColor.colorName}</span>
-                  </p>
-                )}
-              </div>
-              <button
-                onClick={() => setSetPickerOpen(false)}
-                className="mt-0.5 text-muted-foreground hover:text-foreground transition-colors text-lg leading-none"
-                aria-label="Close"
-              >
-                ×
-              </button>
-            </div>
-
-            {/* Set list */}
-            <div className="overflow-y-auto max-h-[50vh] px-4 py-3 space-y-2">
-              {sets.length === 0 && (
-                <p className="text-center py-6 text-sm text-muted-foreground">No sets registered yet.</p>
-              )}
-              {sets.map(s => {
-                const total = Object.values(s.quantities).reduce((acc, n) => acc + n, 0)
-                const preview = Object.entries(s.quantities)
-                  .filter(([, v]) => v > 0)
-                  .map(([k, v]) => `${k}×${v}`)
-                  .join(', ')
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => handlePickSet({ ...s.quantities })}
-                    className="w-full rounded-2xl bg-muted/60 px-5 py-3.5 text-left hover:bg-muted active:scale-[0.98] transition-all"
-                  >
-                    {/* Row 1: name + total */}
-                    <div className="flex items-baseline justify-between gap-3">
-                      <span className="text-base font-bold text-foreground">{s.name}</span>
-                      <span className="shrink-0 text-base font-bold text-foreground tabular-nums">
-                        {total} <span className="text-xs font-normal text-muted-foreground">pairs</span>
-                      </span>
-                    </div>
-                    {/* Row 2: full sizes — wraps, never truncates */}
-                    <p className="text-xs text-muted-foreground font-mono mt-1 leading-relaxed break-all">
-                      {preview || '—'}
-                    </p>
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* Footer */}
-            <div className="px-4 pb-5 pt-3 border-t border-border">
-              <button
-                onClick={() => setSetPickerOpen(false)}
-                className="w-full rounded-2xl border border-border bg-background px-4 py-4 text-base font-medium text-foreground hover:bg-muted transition-colors"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
         </div>
       )}
 

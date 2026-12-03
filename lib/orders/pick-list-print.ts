@@ -15,6 +15,8 @@
 //   minimum or one column more in every test. The same measuring + placing, run for all four paper
 //   choices, tells the screen how many pages each needs BEFORE printing (estimatePickListPages).
 
+import { noteFor, noteLabel, type ArticleNotes } from './article-notes'
+
 export interface PickLine {
   artNumber: string; colorNumber: string | null; sizeNumber: string | null; quantityOrdered: number
   /** Colour code from the article master (BKOL); printed instead of the name when the preview is set to Code. */
@@ -30,6 +32,8 @@ export interface PickOrder {
   items: PickLine[]
   /** Master → Sets: a colour line that is exactly a set (or 2×, 3× it) prints as "6x10 - 1". */
   sets?: PrintSet[]
+  /** Per-article notes (owner, 3 Dec 2026): printed on a line of their own under the article's colours. */
+  notes?: ArticleNotes
 }
 export interface PrintSet { name: string; quantities: Record<string, number> }
 export type PageSize = 'A4' | 'A5'
@@ -144,6 +148,9 @@ function orderBlock(o: PickOrder, i: number, mode: ColourMode = 'name'): string 
       rows += `<tr><td class="n">${++n}</td><td class="a">${first ? esc(art) : ''}</td><td class="c">${esc(codes.get(`${art}|${colour}`) ?? (colour || '—'))}</td><td class="s">${s}</td><td class="w"></td><td class="t"></td></tr>`
       first = false
     }
+    // The article's note ("MRP ₹499 only", "Mix", words): no tick box, it is not a line to pick.
+    const note = noteLabel(noteFor(o.notes, art))
+    if (note) rows += `<tr class="x"><td class="n"></td><td colspan="5">Note: ${esc(note)}</td></tr>`
   }
   return `<section class="o" data-i="${i}" data-name="${esc(o.shopkeeperName)}" data-no="${esc(o.orderNumber)}">
 <div class="h"><b>${esc(o.shopkeeperName)}</b>${o.hindiName && o.hindiName !== o.shopkeeperName ? `<span class="hi">${esc(o.hindiName)}</span>` : ''}</div>
@@ -177,6 +184,7 @@ const STYLE = `
   td.t { width: 15px; padding: 0 0 0 4px; vertical-align: middle; }
   td.t::after { content: ''; display: block; width: 10px; height: 10px; border: 1px solid #000; }
   tr + tr td { border-top: 0.5px dotted #999; }
+  tr.x td { padding: 1px 3px 3px 0; font-weight: bold; font-style: italic; border-top: 0; }
   tr + tr td.w { border-top: 0.6px solid #999; }
   .f { display: flex; justify-content: space-between; gap: 6px; font-size: 10.5px; border-top: 0.5px solid #888; margin-top: 1px; padding-top: 1px; }
   .f b { font-size: 11.5px; }

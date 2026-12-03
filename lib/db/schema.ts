@@ -1,5 +1,6 @@
 import { pgTable, text, timestamp, boolean, serial, integer, jsonb, numeric, unique, pgEnum, index, uniqueIndex, check, bigserial, bigint, uuid, primaryKey } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
+import type { ArticleNotes } from '../orders/article-notes'
 
 // --- Better Auth required tables -------------------------------------------
 // Column names are camelCase to match Better Auth's defaults. Do not rename.
@@ -360,6 +361,8 @@ export const orders = pgTable('orders', {
   retailerId:        text('retailerId').references(() => retailers.id, { onDelete: 'restrict' }),
   status:            orderStatusEnum('status').notNull().default('pending'),
   notes:             text('notes'),
+  /** Per-article note (migration 0025; lib/orders/article-notes.ts): { "<ARTICLE>": { mrp? | mix?, text? } }. */
+  articleNotes:      jsonb('articleNotes').$type<ArticleNotes>().notNull().default({}),
   totalBundles:      integer('totalBundles'),
   deliveryAgentName: text('deliveryAgentName'),
   isEmergency:       boolean('isEmergency').notNull().default(false),
@@ -695,6 +698,13 @@ export const purchaseBills = pgTable('purchase_bills', {
   receivedAt:     timestamp('receivedAt', { withTimezone: true }),
   cancelledAt:    timestamp('cancelledAt', { withTimezone: true }),
   cancelReason:   text('cancelReason'),
+  // Safexpress tracking, latest answer only (migration 0024, lib/purchases/safexpress.ts).
+  transportWaybill:   text('transportWaybill'),
+  transportStatus:    text('transportStatus'),
+  transportNote:      text('transportNote'),
+  transportAt:        timestamp('transportAt', { withTimezone: true }),
+  transportEta:       text('transportEta'),
+  transportCheckedAt: timestamp('transportCheckedAt', { withTimezone: true }),
 }, (t) => [
   uniqueIndex('purchase_bills_ref_unique').on(t.refNo),
   uniqueIndex('purchase_bills_file_unique').on(t.fileSha256),

@@ -27,6 +27,7 @@ import { nextOrderNumber } from '@/lib/orders/order-number'
 import { matchBoxesToOrder, type ReceiptItem } from './order-receipt'
 import { recordReceivedPairs } from './received-pairs'
 import { billingPartyFor } from './sale-bill'
+import type { ArticleNotes } from '@/lib/orders/article-notes'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NORM = (col: unknown) => sql`upper(regexp_replace(btrim(${col}), '\\s+', ' ', 'g'))`
@@ -114,7 +115,9 @@ async function orderLinesWithColour(db: DbOrTx, orderId: number): Promise<OrderF
 
 export interface OrderForDirectBill {
   draftId: number
-  order: { id: number; orderNumber: string; shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null; pickerId: string | null; retailerId: string | null; taxType: TaxType | null }
+  order: { id: number; orderNumber: string; shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null; pickerId: string | null; retailerId: string | null; taxType: TaxType | null
+    /** Per-article notes (lib/orders/article-notes.ts): "MRP 499 only" → a box of another MRP is warned about. */
+    articleNotes: ArticleNotes }
   items: (ReceiptItem & { colorNumber: string | null; colourCode: string | null })[]
 }
 
@@ -127,6 +130,7 @@ export async function openOrderDraft(db: DbOrTx, actor: Actor, orderId: number, 
   const [o] = await db.select({
     id: orders.id, orderNumber: orders.orderNumber, status: orders.status, isEmergency: orders.isEmergency, shopkeeperName: orders.shopkeeperName,
     shopkeeperPhone: orders.shopkeeperPhone, shopkeeperAddress: orders.shopkeeperAddress, pickerId: orders.pickerId,
+    articleNotes: orders.articleNotes,
     // The order's retailer (else the exact name match, as billing does) and the bill type to start from.
     retailerId: sql<string | null>`(SELECT x.id FROM retailers x
       WHERE x.id = ${orders.retailerId} OR (${orders.retailerId} IS NULL AND lower(btrim(x."partyName")) = lower(btrim(${orders.shopkeeperName})))

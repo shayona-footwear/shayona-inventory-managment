@@ -23,6 +23,8 @@ import {
 import type { DraftDetail, DraftHeader, DraftSummary, GeneratedBill, MasterMatch, OrderForDirectBill } from '@/lib/billing/bill-stock'
 import type { AdminEditedBill, BillEditInfo } from '@/lib/billing/admin-edit-bill'
 import { matchBoxesToOrder } from '@/lib/billing/order-receipt'
+import { mrpWarning, noteFor } from '@/lib/orders/article-notes'
+import { ArticleNoteChip } from '@/components/orders/article-note'
 import { readBoxLabel } from '@/lib/billing/box-label'
 import { DialogKeys } from '@/components/dialog-keys'
 import { askConfirm } from '@/components/confirm-dialog'
@@ -194,15 +196,22 @@ const SearchCombobox = forwardRef(function SearchComboboxInner<T>(
           disabled={disabled}
           onChange={e => { onInputChange(e.target.value); setOpen(true) }}
           onFocus={() => setOpen(true)}
+          // Leaving the box (Tab, tap elsewhere, phone keyboard closed) closes its list. Picking from
+          // the list and the clear button keep focus in the box, so they are not affected.
+          onBlur={() => setOpen(false)}
           onKeyDown={handleKey}
-          className={`w-full rounded-xl border border-border bg-background pl-9 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50 disabled:cursor-not-allowed transition-colors ${hideLabel ? 'h-12' : 'py-2.5'}`}
+          className={`w-full rounded-xl border border-border bg-background pl-9 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50 disabled:cursor-not-allowed transition-colors ${hideLabel ? 'h-12' : 'py-2.5'}`}
         />
         {inputValue && !disabled && (
           <button
             type="button"
             aria-label="Clear"
+            // Phones: a full-height tap area (the 16px icon alone was easy to miss), and the press
+            // must not take focus from the box (the keyboard closing mid-tap lost the clear).
+            onPointerDown={e => e.preventDefault()}
+            onMouseDown={e => e.preventDefault()}
             onClick={() => { onClear(); setOpen(false) }}
-            className="absolute right-3 text-muted-foreground hover:text-foreground"
+            className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-xl text-muted-foreground hover:text-foreground"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -374,6 +383,12 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
 
   // ── ⚡ Direct bill of an order: the order, its lines and its draft (left open = carried on) ──
   const [order, setOrder] = useState<OrderForDirectBill | null>(null)
+  // For the scan handlers (called from the camera loop): the order's article notes and lines.
+  const orderRef = useRef<OrderForDirectBill | null>(null)
+  useEffect(() => { orderRef.current = order }, [order])
+  /** The order's note asks for one MRP of this article and this is another (owner, 3 Dec 2026). */
+  const orderMrpWarning = (art: string, mrp: number) =>
+    orderRef.current ? mrpWarning(orderRef.current.order.articleNotes, orderRef.current.items, art, mrp) : null
   const [orderError, setOrderError] = useState('')
   const orderVendor = useMemo<BillingVendor | null>(() => order ? {
     id: order.order.retailerId ?? `order-${order.order.id}`, name: order.order.shopkeeperName, code: null,
@@ -748,7 +763,10 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     showSuccess(back ? `Back on the bill: ${art} @ ₹${mrp.toFixed(2)}` : existing ? `+1 box: ${art} @ ₹${mrp.toFixed(2)} (now ${(existing.qty + 1)} boxes)` : `Added: ${art} @ ₹${mrp.toFixed(2)}`)
     setLastAdded({ key, raw })
     touchLine(key)
-    playScanOk()
+    // Still on the bill; the biller decides (Undo takes it off).
+    const mrpWarn = back ? null : orderMrpWarning(art, mrp)
+    if (mrpWarn) { showWarning(`Added: ${art} @ ₹${mrp.toFixed(2)} · ${mrpWarn}`); playAlreadyScanned() }
+    else playScanOk()
     if (directBill && !back) void persistScan(key, raw, art)
   }
 
@@ -760,7 +778,9 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       ? prev.map(l => l.key === key ? { ...l, qty: l.qty + qty, hand: addHand(l.hand, size, colour, qty) } : l)
       : [...prev, { key, artNumber: art, mrp, division, qty, boxCodes: [], notInStock: 0, hand: [{ size, colour, qty }] }])
     touchLine(key)
-    showSuccess(`Added ${qty}× ${art} @ ₹${mrp.toFixed(2)}`)
+    const mrpWarn = orderMrpWarning(art, mrp)
+    if (mrpWarn) showWarning(`Added ${qty}× ${art} @ ₹${mrp.toFixed(2)} · ${mrpWarn}`)
+    else showSuccess(`Added ${qty}× ${art} @ ₹${mrp.toFixed(2)}`)
   }
 
   async function removeLine(key: string) {
@@ -1354,6 +1374,17 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                 </span>
               </span>
             </summary>
+            {/* The party's requests per article (owner, 3 Dec 2026): MRP only / Mix / words. */}
+            {Object.keys(order.order.articleNotes ?? {}).length > 0 && (
+              <ul className="space-y-1 border-t border-border px-4 py-2.5" aria-label="Notes on the order">
+                {Object.keys(order.order.articleNotes).map(art => (
+                  <li key={art} className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="font-semibold" data-no-translate>{art}</span>
+                    <ArticleNoteChip note={noteFor(order.order.articleNotes, art)} className="text-xs" />
+                  </li>
+                ))}
+              </ul>
+            )}
             {/* Grouped (owner, 27 Nov 2026): Fulfilled · Not fulfilled · Not on the order, together in one list. */}
             <div className="max-h-80 overflow-y-auto border-t border-border">
               <table className="w-full border-collapse text-sm">
