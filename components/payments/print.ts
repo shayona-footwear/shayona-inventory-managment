@@ -109,10 +109,11 @@ export async function printCreditNote(p: CreditNotePrint) {
   if (!win) return
   const T = p.totals
   const pct = (bp: number) => `${Number((bp / 100).toFixed(2))}%`
-  const rate = (mrp: number) => ratePaise(mrp, p.lineDiscPct ?? 0) / 100
+  // Each returned row at the % it was sold at (item-wise discount); older notes: the note's one %.
+  const rate = (l: { mrp: number; disc: number | null }) => ratePaise(l.mrp, l.disc ?? p.lineDiscPct ?? 0) / 100
   const lines = p.kind === 'return'
     ? `<table><thead><tr><th>Article</th><th>HSN</th><th class="r">MRP</th><th class="r">Rate</th><th class="r">Pairs</th><th class="r">Amount</th></tr></thead><tbody>
-      ${p.lines.map((l) => `<tr><td>${esc(l.artNumber)}</td><td>${esc(l.hsn ?? '')}</td><td class="r">${esc(l.mrp.toFixed(2))}</td><td class="r">${esc(rate(l.mrp).toFixed(2))}</td><td class="r">${l.qty}</td><td class="r">${esc((rate(l.mrp) * l.qty).toFixed(2))}</td></tr>`).join('')}
+      ${p.lines.map((l) => `<tr><td>${esc(l.artNumber)}</td><td>${esc(l.hsn ?? '')}</td><td class="r">${esc(l.mrp.toFixed(2))}</td><td class="r">${esc(rate(l).toFixed(2))}</td><td class="r">${l.qty}</td><td class="r">${esc((rate(l) * l.qty).toFixed(2))}</td></tr>`).join('')}
       </tbody></table>`
     : `<div class="box">${esc(p.reason)}${p.bill ? ` — against bill ${esc(p.bill.billNo)}` : ''}</div>`
   const rows = [

@@ -130,8 +130,8 @@ function NewCreditNote({ parties, onClose, onSaved, onPrint }: { parties: PartyC
       return moneyNoteTotals(amountPaise, bill ? bill.taxType : taxType, bill ? bill.rates : billRatesFor(taxType, DEFAULT_BILL_RATES))
     }
     if (!bill || !boxes.length) return null
-    const m = new Map<string, { mrp: number; qty: number }>()
-    for (const b of boxes) { const k = `${b.articleCode}__${b.mrp}`; const c = m.get(k); if (c) c.qty++; else m.set(k, { mrp: b.mrp, qty: 1 }) }
+    const m = new Map<string, { mrp: number; qty: number; disc: number }>()
+    for (const b of boxes) { const k = `${b.articleCode}__${b.mrp}__${b.disc}`; const c = m.get(k); if (c) c.qty++; else m.set(k, { mrp: b.mrp, qty: 1, disc: b.disc }) }
     const t = computeBillTotals([...m.values()], bill.lineDiscPct, bill.taxType, ratesBp(bill.rates))
     return { taxablePaise: t.taxablePaise, cgstPaise: t.cgstPaise, sgstPaise: t.sgstPaise, igstPaise: t.igstPaise, roundOffPaise: t.roundOffPaise, totalPaise: t.grandTotalPaise }
   }, [kind, amountPaise, bill, taxType, boxes])

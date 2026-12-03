@@ -18,6 +18,8 @@ interface MrpLine {
   mrp: number
   qty: number
   lineDiscPct?: number
+  /** The row's own discount % (item-wise, 2 Dec 2026). */
+  disc?: number
 }
 
 interface OrderRow {

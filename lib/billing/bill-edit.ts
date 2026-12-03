@@ -8,7 +8,11 @@
 import { normalizeArticleValue } from '@/lib/article-utils'
 import { articlesMatch } from '@/lib/billing-verification'
 
-export interface EditLine { artNumber: string; mrp: number; qty: number; hsn?: string | null }
+export interface EditLine {
+  artNumber: string; mrp: number; qty: number; hsn?: string | null
+  /** The row's own discount % (item-wise, owner 2 Dec 2026); absent = the bill's line discount. Kept through an edit. */
+  disc?: number | null
+}
 export interface EditBox { dedupeKey: string; articleCode: string; mrp: number | null }
 
 const sameMrp = (a: number, b: number) => Math.abs(a - b) < 0.005

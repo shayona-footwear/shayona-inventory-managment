@@ -53,11 +53,11 @@ export async function loadBillForEdit(db: DbOrTx, orderId: number): Promise<Bill
   const r = (await db.execute<{
     orderNumber: string; status: string; shopkeeperName: string; billNo: string | null; taxType: TaxType | null
     lineDiscPct: string | null; discountPct: string | null; cgstPct: string | null; sgstPct: string | null; igstPct: string | null; grandTotalPaise: string | null
-    lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null }[]
+    lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null; disc: string | number | null }[]
     boxes: { dedupeKey: string; articleCode: string; colourCode: string | null; sizeLabel: string | null; mrp: string | number | null }[]
   }>(sql`
     SELECT o."orderNumber", o.status, o."shopkeeperName", b."billNo", b."taxType", b."lineDiscPct", b."discountPct", b."cgstPct", b."sgstPct", b."igstPct", b."grandTotalPaise",
-      coalesce((SELECT json_agg(json_build_object('artNumber', l."artNumber", 'mrp', l.mrp, 'qty', l.qty, 'hsn', l.hsn) ORDER BY l.id)
+      coalesce((SELECT json_agg(json_build_object('artNumber', l."artNumber", 'mrp', l.mrp, 'qty', l.qty, 'hsn', l.hsn, 'disc', l."lineDiscPct") ORDER BY l.id)
                 FROM bill_lines l WHERE l."orderId" = o.id), '[]') AS lines,
       coalesce((SELECT json_agg(json_build_object('dedupeKey', s."dedupeKey", 'articleCode', s."articleCode", 'colourCode', s."colourCode", 'sizeLabel', s."sizeLabel", 'mrp', s.mrp) ORDER BY s.id)
                 FROM bill_scans s WHERE s."orderId" = o.id AND s.status = 'active'), '[]') AS boxes
@@ -67,7 +67,7 @@ export async function loadBillForEdit(db: DbOrTx, orderId: number): Promise<Bill
   return {
     orderId, orderNumber: r.orderNumber, billNo: r.billNo, status: r.status, shopkeeperName: r.shopkeeperName, taxType: r.taxType,
     lineDiscPct: Number(r.lineDiscPct), discountPct: Number(r.discountPct), rates: savedRates(r), grandTotalPaise: Number(r.grandTotalPaise),
-    lines: r.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty), hsn: l.hsn })),
+    lines: r.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty), hsn: l.hsn, disc: l.disc == null ? null : Number(l.disc) })),
     boxes: r.boxes.map((b) => ({ ...b, mrp: b.mrp == null ? null : Number(b.mrp) })),
   }
 }
@@ -94,7 +94,7 @@ export async function editBillByScan(db: Db, actor: Actor, orderId: number, inpu
       status: string; orderNumber: string; saleBillId: string | null; source: 'invoice' | 'direct' | 'backfill'; taxType: TaxType
       retailerId: string | null; customerName: string; customerPhone: string; paidMode: 'cash' | 'upi' | null
       discountPct: string; cgstPct: string; sgstPct: string; igstPct: string; lineDiscPct: string; billDate: string; billNo: string; grandTotalPaise: string; hasDiscount: boolean
-      lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null }[]
+      lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null; disc: string | number | null }[]
       boxes: { dedupeKey: string; articleCode: string; mrp: string | number | null }[]
       paid: { id: string | number; amountPaise: string | number }[]
     }>(sql`
@@ -102,7 +102,7 @@ export async function editBillByScan(db: Db, actor: Actor, orderId: number, inpu
         b."discountPct", b."cgstPct", b."sgstPct", b."igstPct", b."lineDiscPct", b."billDate"::text AS "billDate", b."billNo", b."grandTotalPaise",
         EXISTS (SELECT 1 FROM party_ledger_entries e WHERE e."saleBillId" = b.id AND e.kind = 'discount'
                 AND NOT EXISTS (SELECT 1 FROM party_ledger_entries r WHERE r."reversalOfId" = e.id)) AS "hasDiscount",
-        coalesce((SELECT json_agg(json_build_object('artNumber', l."artNumber", 'mrp', l.mrp, 'qty', l.qty, 'hsn', l.hsn) ORDER BY l.id)
+        coalesce((SELECT json_agg(json_build_object('artNumber', l."artNumber", 'mrp', l.mrp, 'qty', l.qty, 'hsn', l.hsn, 'disc', l."lineDiscPct") ORDER BY l.id)
                   FROM bill_lines l WHERE l."orderId" = o.id), '[]') AS lines,
         coalesce((SELECT json_agg(json_build_object('dedupeKey', s."dedupeKey", 'articleCode', s."articleCode", 'mrp', s.mrp))
                   FROM bill_scans s WHERE s."orderId" = o.id AND s.status = 'active'), '[]') AS boxes,
@@ -146,7 +146,7 @@ export async function editBillByScan(db: Db, actor: Actor, orderId: number, inpu
 
     const lineDiscPct = Number(cur.lineDiscPct)
     const lines = applyBoxChanges(
-      cur.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty), hsn: l.hsn })),
+      cur.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty), hsn: l.hsn, disc: l.disc == null ? null : Number(l.disc) })),
       added.map((b) => ({ dedupeKey: b.dedupeKey, articleCode: b.articleCode, mrp: b.mrp })),
       removedKeys.map((k) => { const b = onBill.get(k)!; return { dedupeKey: k, articleCode: b.articleCode, mrp: b.mrp == null ? null : Number(b.mrp) } }),
     )
@@ -162,7 +162,7 @@ export async function editBillByScan(db: Db, actor: Actor, orderId: number, inpu
 
     // Lines (HSN kept; new lines get theirs from the article).
     await tx.delete(billLines).where(eq(billLines.orderId, orderId))
-    await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, hsn: l.hsn ?? null, lineDiscPct: String(lineDiscPct) })))
+    await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, hsn: l.hsn ?? null, lineDiscPct: String(l.disc ?? lineDiscPct) })))
     await stampBillLineHsn(tx, orderId)
 
     // Amounts: old bill cancelled (ledger entry reversed, money freed), new one frozen with the same number and date.

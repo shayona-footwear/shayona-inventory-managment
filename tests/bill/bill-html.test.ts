@@ -83,3 +83,22 @@ test('Sai bills print SAI, walk-in bills SHREEJI UDHNA, both without GSTIN; GST 
   assert.equal(normalizeBillTemplate({ saiShopName: '  ' }).saiShopName, 'SAI')
   assert.equal(normalizeBillTemplate({ walkInShopName: '' }).walkInShopName, 'SHREEJI UDHNA')
 })
+
+test('item-wise discount: a Disc column only when rows differ, each row at its own rate (2 Dec 2026)', async () => {
+  const { buildBillPdf } = await import('../../lib/bill-pdf')
+  const base = { vendor: { name: 'Om Shoes' }, order: { orderNumber: 'ORD-9', billNo: 'E9' }, lineDiscPct: 30, template: DEFAULT_BILL_TEMPLATE }
+  const strip = (h: string) => h.replace(/<style>[\s\S]*?<\/style>/g, '').replace(/<script>[\s\S]*?<\/script>/g, '')
+  const plain = strip(buildInvoiceHtml({ ...base, lines: [{ artNumber: 'A1', mrp: 400, qty: 2, disc: 30 }, { artNumber: 'B1', mrp: 200, qty: 1 }] }))
+  assert.ok(plain.includes('Disc 30%') && !plain.includes('>Disc<'))
+  const mixed = strip(buildInvoiceHtml({ ...base, lines: [{ artNumber: 'A1', mrp: 400, qty: 2, disc: 25 }, { artNumber: 'B1', mrp: 200, qty: 1 }] }))
+  assert.ok(mixed.includes('>Disc<') && mixed.includes('>25%<') && mixed.includes('>30%<') && !mixed.includes('Disc 30%'))
+  assert.ok(mixed.includes('300.00'))  // 400 less 25 % = 300 a pair (not 280)
+  // Same columns in every row: header, body and total row.
+  const cells = (row: string) => (row.match(/<t[hd]\b/g) ?? []).length
+  const [head] = mixed.match(/<thead>[\s\S]*?<\/thead>/)!
+  const [foot] = mixed.match(/<tfoot>[\s\S]*?<\/tfoot>/)!
+  const [firstRow] = mixed.match(/<tr data-art[\s\S]*?<\/tr>/)!
+  assert.equal(cells(head), cells(foot)); assert.equal(cells(head), cells(firstRow))
+  const pdf = await buildBillPdf({ ...base, lines: [{ artNumber: 'A1', mrp: 400, qty: 2, disc: 25 }, { artNumber: 'B1', mrp: 200, qty: 1 }] })
+  assert.ok(pdf.length > 1000)
+})

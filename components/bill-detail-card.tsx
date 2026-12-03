@@ -4,10 +4,10 @@
 // amounts (sale_bills, owner 23 Nov 2026) — the same numbers the printed bill shows. A bill made
 // before the amounts were saved is worked out from its lines with the print arithmetic.
 
-import { ratePaise } from '@/lib/billing/bill-totals'
+import { hasItemDiscounts, lineDiscOf, ratePaise } from '@/lib/billing/bill-totals'
 import { TAX_TYPE_SHORT, billTotalRows, formatRs, type BillAmounts } from '@/lib/billing/bill-amounts'
 
-export interface BillCardLine { artNumber: string; mrp: number; qty: number }
+export interface BillCardLine { artNumber: string; mrp: number; qty: number; /** Row's own discount % (item-wise); absent = the bill's. */ disc?: number | null }
 
 /** Paid / Part-paid / Unpaid from the saved bill total and what is still unpaid (payments). */
 export function PaidBadge({ total, unpaid }: { total?: number | null; unpaid?: number | null }) {
@@ -24,6 +24,7 @@ export function BillDetailCard({ lines, lineDiscPct, amounts, unpaidPaise }: { l
     if (!groups.has(l.artNumber)) groups.set(l.artNumber, [])
     groups.get(l.artNumber)!.push(l)
   }
+  const itemDisc = hasItemDiscounts(lines, lineDiscPct)
   const th = 'px-3 py-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground'
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-card">
@@ -44,18 +45,21 @@ export function BillDetailCard({ lines, lineDiscPct, amounts, unpaidPaise }: { l
             <tr>
               <th className={`${th} pl-4 text-left`}>Article</th>
               <th className={`${th} text-right`}>MRP</th>
-              <th className={`${th} whitespace-nowrap text-right`}>{`Disc ${lineDiscPct}%`}</th>
+              {itemDisc && <th className={`${th} text-right`}>Disc</th>}
+              <th className={`${th} whitespace-nowrap text-right`}>{itemDisc ? 'Rate' : `Disc ${lineDiscPct}%`}</th>
               <th className={`${th} text-center`}>Qty</th>
               <th className={`${th} pr-4 text-right`}>Amt</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {Array.from(groups.entries()).map(([art, ls]) => ls.map((l, i) => {
-              const rate = ratePaise(l.mrp, lineDiscPct)
+              const d = lineDiscOf(l, lineDiscPct)
+              const rate = ratePaise(l.mrp, d)
               return (
                 <tr key={`${art}-${i}`} className="odd:bg-card even:bg-muted/10">
                   <td className="px-4 py-2 font-semibold text-foreground" data-no-translate>{i === 0 ? art : ''}</td>
                   <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{formatRs(Math.round(l.mrp * 100))}</td>
+                  {itemDisc && <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{`${d}%`}</td>}
                   <td className="px-3 py-2 text-right tabular-nums">{formatRs(rate)}</td>
                   <td className="px-3 py-2 text-center font-bold tabular-nums">{l.qty}</td>
                   <td className="px-4 py-2 text-right font-semibold tabular-nums">{formatRs(rate * l.qty)}</td>

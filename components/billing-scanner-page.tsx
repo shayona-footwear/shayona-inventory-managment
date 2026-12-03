@@ -27,7 +27,7 @@ import { readBoxLabel } from '@/lib/billing/box-label'
 import { DialogKeys } from '@/components/dialog-keys'
 import { askConfirm } from '@/components/confirm-dialog'
 import { BillTypeChoice } from '@/components/bill-type-choice'
-import { DEFAULT_BILL_RATES, computeBillTotals, ratePaise, ratesBp, toBp, type BillRates, type TaxType } from '@/lib/billing/bill-totals'
+import { DEFAULT_BILL_RATES, computeBillTotals, lineDiscKey, ratePaise, ratesBp, toBp, type BillRates, type TaxType } from '@/lib/billing/bill-totals'
 import { BillRatesFields, resolveRates, type RateEdits } from '@/components/bill-rates-fields'
 import { CreditNote, useCreditStatus } from '@/components/payments/credit-note'
 import { amountsFromTotals, billTotalRows, formatRs } from '@/lib/billing/bill-amounts'
@@ -536,6 +536,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     toggleWalkIn(false)
     setRateEdits({})
     setLineDiscPct(30)
+    setOwnDisc({})
     draftIdRef.current = null
     draftPromiseRef.current = null
     setDraftId(null)
@@ -591,6 +592,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         chooseVendor(v)
       }
       setLineDiscPct(d.lineDiscPct)
+      setOwnDisc(d.lineDiscounts ?? {})
     }
   }
 
@@ -940,7 +942,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     if (billLines.length === 0) { showError('No items scanned yet.'); return }
 
     // Build MrpLine[] from billLines (each BillLine already has artNumber + mrp + qty)
-    const lines = billLines.map(l => ({ artNumber: l.artNumber, mrp: l.mrp, qty: l.qty }))
+    const lines = billLines.map(l => ({ artNumber: l.artNumber, mrp: l.mrp, qty: l.qty, disc: rowDisc(l) }))
 
     // Admin Edit bill: everything on the screen goes onto the bill (same date) in one save.
     if (isEdit) {
@@ -1019,6 +1021,42 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const [lineDiscPct, setLineDiscPct] = useState<number | ''>(30)
   const LINE_DISC_PCT = lineDiscPct === '' ? 30 : Number(lineDiscPct)
 
+  // Item-wise discount (owner, 2 Dec 2026): a row may have its own %; rows not changed follow the
+  // bill's Disc % above. Key: lineDiscKey(article, MRP). '' = being typed (the bill's % meanwhile).
+  const [ownDisc, setOwnDisc] = useState<Record<string, number | ''>>({})
+  function rowDisc(l: { artNumber: string; mrp: number }): number {
+    const v = ownDisc[lineDiscKey(l.artNumber, l.mrp)]
+    return v === undefined || v === '' ? LINE_DISC_PCT : v
+  }
+  function setRowDisc(l: { artNumber: string; mrp: number }, raw: string) {
+    const k = lineDiscKey(l.artNumber, l.mrp)
+    setOwnDisc(prev => {
+      const next = { ...prev }
+      if (raw === '') next[k] = ''
+      else next[k] = Math.min(100, Math.max(0, Math.round((parseFloat(raw) || 0) * 100) / 100))
+      return next
+    })
+  }
+  /** On leaving the box: empty or the same as the bill's % → the row follows the bill again. */
+  function settleRowDisc(l: { artNumber: string; mrp: number }) {
+    const k = lineDiscKey(l.artNumber, l.mrp)
+    setOwnDisc(prev => {
+      const v = prev[k]
+      if (v === undefined || (v !== '' && v !== LINE_DISC_PCT)) return prev
+      const next = { ...prev }; delete next[k]; return next
+    })
+  }
+  // Saved with the draft: only rows still on the bill whose % differs from the bill's.
+  const lineDiscountsForServer = useMemo(() => {
+    const out: Record<string, number> = {}
+    for (const l of billLines) {
+      const v = ownDisc[lineDiscKey(l.artNumber, l.mrp)]
+      if (v !== undefined && v !== '' && v !== LINE_DISC_PCT) out[lineDiscKey(l.artNumber, l.mrp)] = v
+    }
+    return out
+  }, [billLines, ownDisc, LINE_DISC_PCT])
+  const discountedLines = useMemo(() => billLines.map(l => ({ ...l, disc: rowDisc(l) })), [billLines, ownDisc, LINE_DISC_PCT])
+
   // ── Direct Billing: keep the draft's retailer, discount and hand-typed lines saved ──
   const manualLinesForServer = useMemo(
     () => billLines.flatMap(l => l.hand.map(h => ({ artNumber: l.artNumber, mrp: l.mrp, qty: h.qty, ...(h.size ? { size: h.size } : {}), ...(h.colour ? { colour: h.colour } : {}) }))).filter(l => l.qty > 0),
@@ -1030,6 +1068,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       shopkeeperPhone: selectedVendor?.phone ?? null,
       shopkeeperAddress: selectedVendor?.address ?? null,
       lineDiscPct: LINE_DISC_PCT,
+      lineDiscounts: lineDiscountsForServer,
       manualLines: manualLinesForServer,
     }
   }
@@ -1079,7 +1118,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const billTax: TaxType = walkIn ? 'untaxed' : taxType
   const rated = resolveRates(taxType, rateDefaults, rateEdits)
   const amounts = amountsFromTotals(
-    computeBillTotals(billLines, LINE_DISC_PCT, billTax, walkIn ? { discountBp: toBp(walkDiscOk ? walkDiscNum : 0) } : ratesBp(rated.rates)),
+    computeBillTotals(discountedLines, LINE_DISC_PCT, billTax, walkIn ? { discountBp: toBp(walkDiscOk ? walkDiscNum : 0) } : ratesBp(rated.rates)),
     billTax, walkIn,
   )
   const totalRows = billTotalRows(amounts)
@@ -1419,6 +1458,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                       <th className="w-8 px-3 py-2 text-left font-medium">#</th>
                       <th className="px-2 py-2 text-left font-medium">Article</th>
                       <th className="px-2 py-2 text-right font-medium">MRP</th>
+                      <th className="px-2 py-2 text-center font-medium">Disc %</th>
                       <th className="px-2 py-2 text-center font-medium">Boxes</th>
                       <th className="px-2 py-2 text-right font-medium">Rate</th>
                       <th className="whitespace-nowrap px-2 py-2 text-right font-medium">Amount</th>
@@ -1427,7 +1467,9 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                   </thead>
                   <tbody>
                     {recentLines.map((line, n) => {
-                      const rate = ratePaise(line.mrp, LINE_DISC_PCT) / 100
+                      const own = ownDisc[lineDiscKey(line.artNumber, line.mrp)]
+                      const changed = own !== undefined && own !== LINE_DISC_PCT
+                      const rate = ratePaise(line.mrp, rowDisc(line)) / 100
                       const isLast = lastAdded?.key === line.key
                       return (
                         <tr key={line.key} className={`border-b border-border/50 ${isLast ? 'bg-primary/10' : ''}`}>
@@ -1439,6 +1481,16 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                             {line.hand.length > 0 && <span className="block text-[11px] text-muted-foreground" data-no-translate>{handLabel(line.hand)}</span>}
                           </td>
                           <td className="whitespace-nowrap px-2 py-2.5 text-right text-muted-foreground tabular-nums">{line.mrp.toFixed(2)}</td>
+                          <td className="px-2 py-2.5 text-center">
+                            <input type="number" inputMode="decimal" min="0" max="100" step="0.5"
+                              value={own === undefined ? LINE_DISC_PCT : own}
+                              onChange={e => setRowDisc(line, e.target.value)}
+                              onBlur={() => settleRowDisc(line)}
+                              onFocus={e => e.target.select()}
+                              aria-label={`Discount % for ${line.artNumber} at MRP ${line.mrp.toFixed(2)}`}
+                              title={changed ? 'This row has its own discount' : 'Same as the Disc % for all rows'}
+                              className={`h-7 w-14 rounded-lg border px-1 text-center text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-ring ${changed ? 'border-primary bg-primary/10 font-semibold text-primary' : 'border-input bg-background text-foreground'}`} />
+                          </td>
                           <td className="px-2 py-2.5">
                             <div className="flex items-center justify-center gap-1.5">
                               <button type="button" onClick={() => decrementLine(line.key)} disabled={pendingScans > 0} aria-label={`One box less of ${line.artNumber}`}
@@ -1464,7 +1516,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
           <aside aria-label="Totals" className="rounded-2xl border border-border bg-card p-4 lg:sticky lg:top-4">
             <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="text-base font-bold">Total</h2>
-              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title="Discount on every row. A row can have its own % in the bill.">
                 Disc %
                 <input type="number" min="0" max="100" step="0.5" value={lineDiscPct}
                   onChange={e => setLineDiscPct(e.target.value === '' ? '' : Math.min(100, Math.max(0, parseFloat(e.target.value) || 0)))}
