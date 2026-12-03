@@ -18,6 +18,7 @@
  */
 
 import { DEFAULT_UPI_QR } from './bill-default-qr'
+import { openPrintPreview, type PrintPreviewHandle } from './print-preview'
 import { DEFAULT_BILL_TEMPLATE, normalizeBillTemplate, templateForBill, type BillTemplate } from './bill-template'
 import { amountsFromLines, rupees, type BillAmounts } from './billing/bill-amounts'
 import { hasItemDiscounts, lineDiscOf, ratePaise } from './billing/bill-totals'
@@ -367,28 +368,18 @@ export async function transliterateToHindi(name: string): Promise<string | null>
   }
 }
 
-/**
- * Open the print window straight away, inside the click (browsers block windows opened after a wait,
- * e.g. after loading bill lines or Hindi names). Null when pop-ups are blocked; the user is told.
- */
-export function openPrintWindow(): Window | null {
-  const win = window.open('', '_blank', 'width=860,height=1000')
-  if (!win) {
-    window.alert('The bill window was blocked. Allow pop-ups for this site (icon at the right of the address bar), then press Print again.')
-    return null
-  }
-  win.document.write('<p style="font-family:system-ui,sans-serif;padding:24px;color:#444">Preparing the bill…</p>')
-  return win
-}
+/** The print preview's title for these bills. */
+export const billsTitle = (bills: Array<{ order: { orderNumber: string; billNo?: string | null } }>) =>
+  bills.length === 1 ? `Bill ${bills[0].order.billNo || bills[0].order.orderNumber}` : `Bills (${bills.length})`
 
 /**
- * Print one or more bills in one window. Pass `win` from openPrintWindow() when the caller has to
- * wait for something first; otherwise the window is opened here, before any waiting.
+ * Show one or more bills in the print preview (lib/print-preview.ts) and print from there (3 Dec
+ * 2026; before: a pop-up window that printed itself). Pass `preview` when the caller opened it
+ * before waiting for something (the bill lines); otherwise it is opened here.
  */
-export async function printInvoices(bills: Array<BuildInvoiceOptions>, config?: PrintConfig, template?: BillTemplate, win: Window | null = null) {
-  if (bills.length === 0) { win?.close(); return }
-  const target = win ?? openPrintWindow()
-  if (!target) return
+export async function printInvoices(bills: Array<BuildInvoiceOptions>, config?: PrintConfig, template?: BillTemplate, preview: PrintPreviewHandle | null = null) {
+  if (bills.length === 0) { preview?.close(); return }
+  const target = preview ?? openPrintPreview(billsTitle(bills))
   const t = normalizeBillTemplate(template ?? DEFAULT_BILL_TEMPLATE)
   const hindi = new Map<string, string | null>()
   if (t.showHindiName) {
@@ -403,12 +394,6 @@ export async function printInvoices(bills: Array<BuildInvoiceOptions>, config?: 
   }, t)).join('\n')
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${bills.length === 1 ? `Bill ${esc(bills[0].order.orderNumber)}` : `Bills (${bills.length})`}</title>
 <style>${css(pageSize === 'A5')}</style></head><body>${body}<script>${PAGINATE_JS}</script></body></html>`
-  if (target.closed) return
-  target.document.open()
-  target.document.write(html)
-  target.document.close()
-  target.focus()
-  // The page script lays the bill out into pages as it loads; print once that is done. (Waiting for
-  // "load" set after close() can miss the event, and then the print dialog never opened.)
-  setTimeout(() => { if (!target.closed) target.print() }, 400)
+  // The page script lays the bill out into pages as it loads; the preview enables Print after that.
+  target.show(html)
 }

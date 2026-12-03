@@ -9,6 +9,7 @@ import {
 import { fuzzyFilter } from '@/lib/fuzzy'
 import { useScanForwarder } from '@/lib/shortcuts'
 import { buildInvoiceHtml } from '@/lib/bill-html'
+import { openPrintPreview } from '@/lib/print-preview'
 import { getBillTemplate } from '@/app/actions/bill-template'
 import type { BillTemplate } from '@/lib/bill-template'
 import { SCAN_INTERVAL_MS, SCAN_MAX_DIM } from '@/components/scanner/constants'
@@ -1016,7 +1017,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       return
     }
 
-    // Standalone /billing page — open print window directly
+    // Standalone /billing page — the bill in the print preview (3 Dec 2026; before: a pop-up window)
     if (!selectedVendor) return
     const html = buildInvoiceHtml({
       vendor: {
@@ -1031,10 +1032,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       template:    billTemplate,
     })
 
-    const win = window.open('', '_blank', 'width=860,height=1000')
-    if (!win) { showError('Pop-up blocked. Please allow pop-ups for this site.'); return }
-    win.document.write(html); win.document.close(); win.focus()
-    win.onload = () => win.print()
+    openPrintPreview(`Bill — ${selectedVendor.name}`).show(html)
   }
 
   // Per-unit column discount — user-configurable via the Bill tab input

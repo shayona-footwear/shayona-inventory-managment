@@ -12,7 +12,8 @@ import { ArticleNoteChip } from '@/components/orders/article-note'
 import { cleanArticleNotes, mrpWarning, noteFor, type ArticleNotes } from '@/lib/orders/article-notes'
 import { SCAN_INTERVAL_MS } from '@/components/scanner/constants'
 import { articlesMatch } from '@/lib/billing-verification'
-import { openPrintWindow, printInvoices, type MrpLine, type PageSize, type PrintConfig } from '@/lib/bill-html'
+import { billsTitle, printInvoices, type MrpLine, type PageSize, type PrintConfig } from '@/lib/bill-html'
+import { openPrintPreview } from '@/lib/print-preview'
 import { BillPreviewDialog } from '@/components/bill-preview-dialog'
 import { BillMailDialog } from '@/components/bill-mail-dialog'
 import { getBillTemplate } from '@/app/actions/bill-template'
@@ -961,11 +962,10 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     const LINE_DISC = lineDiscPct === '' ? 30 : Number(lineDiscPct)
     const orders = pendingPrintOrders
     setPrintConfigOpen(false)
-    // Open the window inside the click: browsers block windows opened after a wait (owner reported
-    // Print not working, 21 Nov 2026). Then load every selected bill's saved lines and amounts (ONE
-    // query) — the saved bill is what prints, with its own discount, GST and total — and fill the window.
-    const win = openPrintWindow()
-    if (!win) return
+    // The print preview opens at once ("Preparing…"; 3 Dec 2026 — before: a pop-up window). Then load
+    // every selected bill's saved lines and amounts (ONE query) — the saved bill is what prints, with
+    // its own discount, GST and total — and show it; Print is pressed in the preview.
+    const win = openPrintPreview(billsTitle(orders.map(o => ({ order: { orderNumber: o.orderNumber, billNo: o.billNo } }))))
     try {
       const saved = await getBillsForPrint(orders.map(o => o.id))
       const bills = orders.map((o) => {
@@ -981,12 +981,11 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
       })
       const empty = bills.filter(b => b.lines.length === 0).map(b => b.order.orderNumber)
       const printable = bills.filter(b => b.lines.length > 0)
-      if (printable.length === 0) { win.close(); window.alert(`No bill lines found for ${empty.join(', ')}.`); return }
+      if (printable.length === 0) { win.fail(`No bill lines found for ${empty.join(', ')}.`); return }
       if (empty.length) window.alert(`Not printed (no bill lines): ${empty.join(', ')}`)
       await printInvoices(printable, printConfig, billTemplate, win)
     } catch (e) {
-      win.close()
-      window.alert(`Could not prepare the bill: ${e instanceof Error ? e.message : 'network problem'}. Try again.`)
+      win.fail(`Could not prepare the bill: ${e instanceof Error ? e.message : 'network problem'}. Close and try again.`)
     }
   }
 
