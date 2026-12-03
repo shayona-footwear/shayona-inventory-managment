@@ -143,24 +143,24 @@ const SearchCombobox = forwardRef(function SearchComboboxInner<T>(
     if (activeEl) activeEl.scrollIntoView({ block: 'nearest' })
   }, [activeIdx, open])
 
+  // The best match (index 0) sits next to the box: at the bottom of a list that opens upwards,
+  // at the top of one that opens downwards. Keep it in view and the arrows moving the way they point.
   useEffect(() => {
     if (results.length > 0) {
       setActiveIdx(0)
-      if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight
+      if (listRef.current) listRef.current.scrollTop = dropUp ? listRef.current.scrollHeight : 0
     }
-  }, [results])
+  }, [results, dropUp])
 
   function handleKey(e: React.KeyboardEvent<HTMLInputElement>) {
     if (!open) {
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { setOpen(true); e.preventDefault() }
       return
     }
-    if (e.key === 'ArrowUp') {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault()
-      setActiveIdx(i => Math.min(i + 1, results.length - 1))
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      setActiveIdx(i => Math.max(i - 1, 0))
+      const away = (e.key === 'ArrowUp') === dropUp // moving away from the box = further down the results
+      setActiveIdx(i => away ? Math.min(i + 1, results.length - 1) : Math.max(i - 1, 0))
     } else if (e.key === 'Enter') {
       e.preventDefault()
       const item = results[activeIdx]

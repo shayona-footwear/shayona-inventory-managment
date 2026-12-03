@@ -46,6 +46,19 @@ export function columnsFor(pageSize: PageSize, orientation: Orientation): number
   return geometry(pageSize, orientation).columns
 }
 
+/**
+ * The @page rule. A5 is printed at the TOP of an A4 sheet (owner, 3 Dec 2026: on A4 paper the A5 page
+ * came out in the middle): the paper is A4 and the margins leave exactly the A5 printable area at the
+ * top, centred left to right — so the layout inside (columns, heights) is unchanged.
+ */
+export function pageRule(pageSize: PageSize, orientation: Orientation): string {
+  if (pageSize === 'A4') return `size: A4 ${orientation}; margin: ${MARGIN_MM}mm;`
+  const a5 = geometry('A5', orientation)
+  const side = (210 - a5.pageW) / 2 + MARGIN_MM
+  const bottom = 297 - a5.pageH + MARGIN_MM
+  return `size: A4 portrait; margin: ${MARGIN_MM}mm ${side}mm ${bottom}mm ${side}mm;`
+}
+
 /** Page content size, columns, column width and height (mm). */
 export function geometry(pageSize: PageSize, orientation: Orientation) {
   const p = PAGE_MM[pageSize]
@@ -259,7 +272,7 @@ export function pickListHtml(orders: PickOrder[], pageSize: PageSize, orientatio
 <html lang="en"><head><meta charset="UTF-8"/><title>Orders</title>
 ${FONT_LINK}
 <style>
-  @page { size: ${pageSize} ${orientation}; margin: ${MARGIN_MM}mm; }
+  @page { ${pageRule(pageSize, orientation)} }
   ${STYLE}
   #src { position: absolute; left: -10000px; top: 0; width: ${g.columnW}mm; }
   .page { display: flex; gap: ${GAP_MM}mm; width: ${g.contentW}mm; height: ${g.columnH}mm; overflow: hidden; break-after: page; }
