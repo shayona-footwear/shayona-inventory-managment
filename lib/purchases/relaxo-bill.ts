@@ -6,6 +6,14 @@
 //   no  HSN    article-colour+range, description      /cartons pack cartons pairs/ctn pairs MRP rate amount …
 // Checks: cartons × pairs/ctn = pairs; "/n" = cartons; Σ cartons and Σ pairs = the bill's Total row.
 // Size "00xx" = a single-size carton (e.g. SF0192G-GFSL0007: every pair is size 7); stored as 7–7.
+//
+// Box lines (first seen 23 Nov 2026, bill 0520432596): Relaxo also bills single pair boxes, packed
+// mixed in a 12-pair carton. The code is the box label's ("A1" + article, colour + 4-digit size), the
+// carton and MRP columns are blank and the Total row has pairs only:
+//   1 64041110 A1SX0247L-BKPC0004, SPARX SHOES 247 L, BLACK PEACH, 0004 /3 A 1 3 666.00 1998.00 179.82 …
+//   no  HSN    A1+article-colour+size, description                   /pairs pack 1 pairs rate amount trade-disc …
+// Stored as article SX0247L, size 4–4, one "carton" per pair (1 pair each; MRP 0 = not printed);
+// each box is received by scanning it on Receive.
 
 export interface BillLine {
   lineNo: number
@@ -23,6 +31,8 @@ export interface BillLine {
   mrp: number
   rate: number
   amount: number
+  /** Single pair boxes, not cartons: cartons = pairs, 1 pair per "carton", MRP not printed (0). */
+  boxes?: boolean
 }
 
 export interface ParsedBill {
@@ -45,7 +55,9 @@ export type BillParseResult = { ok: true; bill: ParsedBill; warnings: string[] }
 
 const LINE_START = /^(\d{1,3}) (\d{8}) [A-Z0-9]+-[A-Z0-9]{4}\d{4},/
 const LINE_RE = /^(\d{1,3}) (\d{8}) ([A-Z0-9]+)-([A-Z0-9]{4})(\d{2})(\d{2}),\s*(.*?)\s*,?\s*\/(\d+)\s+([A-Z])\s+(\d+)\s+(\d+)\s+(\d+)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})/
-const DATE_RE = /^(\d{2})\.(\d{2})\.(\d{4})$/
+// Box line: after the pack letter only "1" (pair per box) and the pairs, then rate and amount (no MRP).
+const BOX_LINE_RE = /^(\d{1,3}) (\d{8}) A1([A-Z0-9]+)-([A-Z0-9]{4})00(\d{2}),\s*(.*?)\s*,?\s*\/(\d+)\s+([A-Z])\s+1\s+(\d+)\s+([\d,]+\.\d{2})\s+([\d,]+\.\d{2})\s+[\d,]+\.\d{2}/
+const DATE_RE =/^(\d{2})\.(\d{2})\.(\d{4})$/
 const num = (s: string) => Number(s.replace(/,/g, ''))
 const isoDate = (s: string | undefined | null) => {
   const m = (s ?? '').trim().replace(/,$/, '').match(DATE_RE)
@@ -88,9 +100,27 @@ export function parseRelaxoBill(pages: string[]): BillParseResult {
     if (!LINE_START.test(lines[i])) continue
     let text = lines[i]
     let m = text.match(LINE_RE)
-    for (let k = 1; !m && k <= 3 && i + k < lines.length; k++) {
+    let b = m ? null : text.match(BOX_LINE_RE)
+    for (let k = 1; !m && !b && k <= 3 && i + k < lines.length; k++) {
       text = `${text} ${lines[i + k]}`
       m = text.match(LINE_RE)
+      b = m ? null : text.match(BOX_LINE_RE)
+    }
+    if (b) {
+      // b: 1 no, 2 HSN, 3 article (after "A1"), 4 colour, 5 size, 6 description, 7 "/n", 8 pack, 9 pairs, 10 rate, 11 amount
+      const lineNo = Number(b[1])
+      if (seen.has(lineNo)) continue
+      seen.add(lineNo)
+      const pairs = Number(b[9]), rate = num(b[10]), amount = num(b[11])
+      if (Math.abs(pairs * rate - amount) > 0.05) errors.push(`Line ${lineNo}: ${pairs} pairs × ₹${rate} ≠ ₹${amount}.`)
+      if (Number(b[7]) !== pairs) warnings.push(`Line ${lineNo}: "/${b[7]}" differs from ${pairs} pairs.`)
+      if (Number(b[5]) <= 0) errors.push(`Line ${lineNo}: size ${b[5]} is not valid.`)
+      items.push({
+        lineNo, hsn: b[2], articleCode: b[3], colourCode: b[4], sizeFrom: size(b[5]), sizeTo: size(b[5]),
+        packLetter: b[8], description: b[6].replace(/\s+/g, ' ').trim(), cartons: pairs, pairsPerCarton: 1, pairs,
+        mrp: 0, rate, amount, boxes: true,
+      })
+      continue
     }
     if (!m) { errors.push(`Line could not be read: "${lines[i].slice(0, 80)}"`); continue }
     const lineNo = Number(m[1])
@@ -111,18 +141,26 @@ export function parseRelaxoBill(pages: string[]): BillParseResult {
   items.sort((a, b) => a.lineNo - b.lineNo)
   items.forEach((l, i) => { if (l.lineNo !== i + 1) warnings.push(`Line numbers jump at ${l.lineNo}.`) })
 
-  // Totals row: "Total <cartons> <pairs> <amount> … <gross>"
-  const totalRow = lines.find((l) => /^Total \d+ \d+ /.test(l))
+  // Totals row: "Total <cartons> <pairs> <amount> … <gross>"; a bill of boxes only: "Total <pairs> <amount> … <gross>".
+  const totalRow = lines.find((l) => /^Total \d+ \d+ /.test(l)) ?? lines.find((l) => /^Total \d+ [\d,]+\.\d{2} /.test(l))
   const t = totalRow?.split(/\s+/) ?? []
-  const totalCartons = t.length ? Number(t[1]) : NaN
-  const totalPairs = t.length ? Number(t[2]) : NaN
+  const pairsOnly = t.length > 2 && t[2].includes('.')
+  const printedCartons = t.length ? (pairsOnly ? 0 : Number(t[1])) : NaN
+  const totalPairs = t.length ? Number(pairsOnly ? t[1] : t[2]) : NaN
   const grossAmount = t.length ? num(t[t.length - 1]) : NaN
-  const sumCartons = items.reduce((n, l) => n + l.cartons, 0)
+  // Boxes have no carton count on the bill; from here on each box counts as one "carton".
+  const boxLines = items.filter((l) => l.boxes)
+  const sumCartons = items.reduce((n, l) => n + (l.boxes ? 0 : l.cartons), 0)
   const sumPairs = items.reduce((n, l) => n + l.pairs, 0)
+  const totalCartons = printedCartons + boxLines.reduce((n, l) => n + l.cartons, 0)
   if (!totalRow) errors.push('Total row not found.')
   else {
-    if (sumCartons !== totalCartons) errors.push(`Lines add up to ${sumCartons} cartons; the bill total says ${totalCartons}.`)
+    if (sumCartons !== printedCartons) errors.push(`Lines add up to ${sumCartons} cartons; the bill total says ${pairsOnly ? 'none' : printedCartons}.`)
     if (sumPairs !== totalPairs) errors.push(`Lines add up to ${sumPairs} pairs; the bill total says ${totalPairs}.`)
+  }
+  if (boxLines.length) {
+    const which = boxLines.length === items.length ? 'All lines are' : `Line${boxLines.length > 1 ? 's' : ''} ${boxLines.map((l) => l.lineNo).join(', ')} ${boxLines.length > 1 ? 'are' : 'is'}`
+    warnings.push(`${which} single pair boxes (no carton or MRP on the bill): receive them by scanning each box.`)
   }
 
   if (errors.length) return { ok: false, errors, warnings }

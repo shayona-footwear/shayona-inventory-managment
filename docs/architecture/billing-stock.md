@@ -40,6 +40,22 @@ moving an order back before "billed" / cancelling it releases its boxes: their m
 reversed (both lines stay in the ledger) and the boxes can be billed again. An order still
 holding boxes cannot be deleted (foreign key), so stock can never silently drift.
 
+## Item-wise discount (owner, 2 Dec 2026; migration 0023)
+
+The Direct Billing screen keeps one **Disc %** for the whole bill (default 30) and every row has its own
+% box that starts at it. A row changed by hand keeps its own %; the others follow the bill's box. A row
+put back to the bill's % follows it again.
+
+- Draft: `direct_bill_drafts."lineDiscounts"` (jsonb) holds only the rows that differ, keyed
+  `ARTICLE|MRP in paise` (`lineDiscKey`). Saved with the retailer / typed lines (same 1 debounced statement).
+- Bill: `bill_lines."lineDiscPct"` is the row's own %; `sale_bills."lineDiscPct"` stays the bill's %.
+  `computeBillTotals` uses `line.disc ?? bill %` per row, so screen, saved amounts, print, PDF and email agree.
+- Edit bill: the admin edit loads each row's % back onto the screen; the scan edit keeps each row's %
+  (a new row gets the bill's).
+- Returns: a returned box is credited at its bill row's % (`credit_note_lines."lineDiscPct"`).
+- Print / PDF / detail card: a Disc column appears only when rows differ; otherwise the bill looks as before.
+- No extra queries on any action.
+
 ## Performance (AGENTS.md)
 
 | Action | Statements | Notes |

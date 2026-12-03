@@ -20,7 +20,7 @@
 import { DEFAULT_UPI_QR } from './bill-default-qr'
 import { DEFAULT_BILL_TEMPLATE, normalizeBillTemplate, templateForBill, type BillTemplate } from './bill-template'
 import { amountsFromLines, rupees, type BillAmounts } from './billing/bill-amounts'
-import { ratePaise } from './billing/bill-totals'
+import { hasItemDiscounts, lineDiscOf, ratePaise } from './billing/bill-totals'
 
 // ─── Public interfaces ────────────────────────────────────────────────────────
 
@@ -46,6 +46,8 @@ export interface MrpLine {
   qty:       number
   /** HSN code (printed on the big bill, A4). */
   hsn?:      string | null
+  /** This row's own discount % (item-wise, owner 2 Dec 2026); absent = lineDiscPct. */
+  disc?:     number | null
 }
 
 export type PageSize  = 'A4' | 'A5'
@@ -216,12 +218,15 @@ function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
   const groups = new Map<string, MrpLine[]>()
   for (const l of o.lines) groups.set(l.artNumber, [...(groups.get(l.artNumber) ?? []), l])
   let n = 0
+  // Rows at different discounts (item-wise, owner 2 Dec 2026): a Disc % column shows each row's.
+  const itemDisc = hasItemDiscounts(o.lines, lineDiscPct)
   const rows = [...groups].map(([art, ls]) => ls.map((l, i) => {
     n++
-    const rate = ratePaise(l.mrp, lineDiscPct) / 100 // exactly the rate the totals use
+    const d = lineDiscOf(l, lineDiscPct)
+    const rate = ratePaise(l.mrp, d) / 100 // exactly the rate the totals use
     return `<tr data-art="${esc(art)}"${i === 0 && n > 1 ? ' class="group"' : ''}>
       <td class="c">${n}</td><td class="art">${i === 0 ? esc(art) : ''}</td>${isA5 ? '' : `<td class="hsn">${esc(l.hsn ?? '')}</td>`}
-      <td class="n">${l.mrp > 0 ? fmt(l.mrp) : '—'}</td><td class="qty">${l.qty}</td>
+      <td class="n">${l.mrp > 0 ? fmt(l.mrp) : '—'}</td>${itemDisc ? `<td class="c">${pctTxt(d)}%</td>` : ''}<td class="qty">${l.qty}</td>
       <td class="n">${fmt(rate)}</td><td class="n">${fmt(rate * l.qty)}</td></tr>`
   }).join('')).join('')
 
@@ -253,14 +258,14 @@ function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
     <div><div class="k">Bill to</div>
       <div class="party-name">${A.walkIn ? '' : 'M/s. '}${esc(v.name)}${t.showHindiName && v.nameHindi ? ` (${esc(v.nameHindi)})` : ''}</div>
       <div class="party-sub">${[v.phone, v.area, v.address].filter(Boolean).map(esc).join(' · ') || '&nbsp;'}</div></div>
-    <div style="text-align:right"><div class="k">Pairs</div><div class="party-name">${A.totalQty}</div></div>
+    <div style="text-align:right"><div class="k">Bill No</div><div class="party-name">${esc(billNo)}</div></div>
   </div>
   </div>
   <table class="lines">
     <thead><tr><th class="c" style="width:${isA5 ? 22 : 30}px">#</th><th style="text-align:left">Article</th>${isA5 ? '' : '<th style="text-align:left;width:62px">HSN</th>'}
-      <th class="n" style="width:${isA5 ? 62 : 80}px">MRP ₹</th><th class="c" style="width:${isA5 ? 34 : 44}px">Qty</th><th class="n" style="width:${isA5 ? 66 : 84}px">Rate ₹</th><th class="n" style="width:${isA5 ? 74 : 96}px">Amount ₹</th></tr></thead>
+      <th class="n" style="width:${isA5 ? 62 : 80}px">MRP ₹</th>${itemDisc ? `<th class="c" style="width:${isA5 ? 38 : 50}px">Disc</th>` : ''}<th class="c" style="width:${isA5 ? 34 : 44}px">Qty</th><th class="n" style="width:${isA5 ? 66 : 84}px">Rate ₹</th><th class="n" style="width:${isA5 ? 74 : 96}px">Amount ₹</th></tr></thead>
     <tbody>${rows}</tbody>
-    <tfoot><tr><td></td><td>Total</td>${isA5 ? '' : '<td></td>'}<td></td><td class="c">${A.totalQty}</td><td class="n">Disc ${lineDiscPct}%</td><td class="n">${fmt(rupees(A.grossPaise))}</td></tr></tfoot>
+    <tfoot><tr><td></td><td>Total</td>${isA5 ? '' : '<td></td>'}<td></td>${itemDisc ? '<td></td>' : ''}<td class="c">${A.totalQty}</td><td class="n">${itemDisc ? '' : `Disc ${lineDiscPct}%`}</td><td class="n">${fmt(rupees(A.grossPaise))}</td></tr></tfoot>
   </table>
   <div class="end">
     <div class="grid">

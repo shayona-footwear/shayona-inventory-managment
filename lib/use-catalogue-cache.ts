@@ -18,7 +18,8 @@ import type { CatalogueData } from '@/app/actions/catalogue'
 import { asSavedCatalogue, isCatalogue, needsDownload, type SavedCatalogue } from '@/lib/catalog/catalogue-copy'
 
 // Change the name when CatalogueData changes shape (public/sw.js keeps this one cache).
-const CACHE_NAME = 'shayona-order-catalogue-v1'
+// v2 (Dec 2026): colours carry their colour code (printed orders).
+const CACHE_NAME = 'shayona-order-catalogue-v2'
 const CACHE_KEY = '/__order-catalogue'
 const EMPTY: CatalogueData = { version: '', vendors: [], articles: [] }
 

@@ -9,6 +9,7 @@ import type { CatalogReviewItem, ArticleUploadResult } from '@/app/actions/artic
 import { ARTICLE_UPLOAD_COLUMNS, articleTemplateCsv } from '@/lib/catalog/article-upload-columns'
 import type { MissingArticle } from '@/lib/catalog/missing-articles'
 import { expandSizeRange } from '@/lib/catalog/sizes'
+import { parseSizeText } from '@/lib/article-utils'
 import { DIVISIONS, SEGMENTS } from '@/lib/catalog/assortments'
 
 const ARTICLE_FILTERS: ColumnFilterDef<Article>[] = [
@@ -98,9 +99,11 @@ export function ArticlesTab({ initialArticles, initialMissingArticles, initialRe
     if (note === null) return
     setReviewBusy(item.id); setReviewMsg(null)
     try {
-      setReviewItems(await setCatalogReviewItemStatus(item.id, status, note))
-    } catch (e) {
-      setReviewMsg(e instanceof Error ? e.message : 'Could not update the review item.')
+      const res = await setCatalogReviewItemStatus(item.id, status, note)
+      if (res.ok) setReviewItems(res.items)
+      else setReviewMsg(res.error)
+    } catch {
+      setReviewMsg('Could not update the review item. Check your connection and try again.')
     } finally { setReviewBusy(null) }
   }
   const [missingArticles, setMissingArticles] = useState(initialMissingArticles)
@@ -124,11 +127,12 @@ export function ArticlesTab({ initialArticles, initialMissingArticles, initialRe
   async function addMissingSize(item: MissingArticle, size: string) {
     setMissingBusy(true); setMissingMsg(null)
     try {
-      const { resolved } = await addSizeToArticleFromScans(item.artCode, item.colorCode, size)
-      setMissingMsg(`Size ${size} added to ${item.artCode} / ${item.colorCode}. ${resolved} waiting scan(s) are now in stock.`)
+      const res = await addSizeToArticleFromScans(item.artCode, item.colorCode, size)
+      if (!res.ok) { setMissingMsg(res.error); return }
+      setMissingMsg(`Size ${size} added to ${item.artCode} / ${item.colorCode}. ${res.resolved} waiting scan(s) are now in stock.`)
       await refreshMasterLists()
-    } catch (e) {
-      setMissingMsg(e instanceof Error ? e.message : 'Could not add the size.')
+    } catch {
+      setMissingMsg('Could not add the size. Check your connection and try again.')
     } finally { setMissingBusy(false) }
   }
 
@@ -282,15 +286,23 @@ export function ArticlesTab({ initialArticles, initialMissingArticles, initialRe
         setFormError('Duplicate color names are not allowed in the same article.')
         return
       }
+      // Same rule as the server (saveArticle), checked here so the admin gets the message at once.
+      const range = expandSizeRange(form.minSize, form.maxSize)
+      if (!parseSizeText(form.customSizes).length && !(range.ok && range.sizes.length)) {
+        setFormError('Enter a valid size range (for example 6–10, or 11–1 for children) or a list of sizes.')
+        return
+      }
     }
-    
+
     setFormError('')
 
     startSave(async () => {
       try {
         let updated: Article[] = []
         if (modalMode === 'add') {
-          for (const c of colors) {
+          // One save per colour. If one fails, the colours already saved leave the form, so
+          // saving again after fixing the problem does not add them twice.
+          for (const [i, c] of colors.entries()) {
             const payload = {
               artName: form.artName,
               artCode: form.artCode,
@@ -303,7 +315,16 @@ export function ArticlesTab({ initialArticles, initialMissingArticles, initialRe
               division: form.division,
               hsn: form.hsn,
             }
-            updated = await saveArticle(payload)
+            const res = await saveArticle(payload)
+            if (!res.ok) {
+              if (i > 0) {
+                updateArticles(updated)
+                setColors(colors.slice(i))
+                setFormError(`${res.error} (${i} colour(s) were already saved and have been removed from this form.)`)
+              } else setFormError(res.error)
+              return
+            }
+            updated = res.articles
           }
         } else if (modalMode === 'edit' && editTarget) {
           const payload = {
@@ -319,12 +340,14 @@ export function ArticlesTab({ initialArticles, initialMissingArticles, initialRe
             division: form.division || null,
             hsn: form.hsn,
           }
-          updated = await saveArticle(payload)
+          const res = await saveArticle(payload)
+          if (!res.ok) { setFormError(res.error); return }
+          updated = res.articles
         }
         updateArticles(updated)
         setModalMode(null)
-      } catch (e) {
-        setFormError(e instanceof Error && e.message ? e.message : 'Failed to save article. Please try again.')
+      } catch {
+        setFormError('Could not save the article. Check your connection and try again.')
       }
     })
   }

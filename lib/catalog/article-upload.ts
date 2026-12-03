@@ -24,7 +24,7 @@ import { bumpCatalogueVersion } from './version'
 export { ARTICLE_UPLOAD_COLUMNS, articleTemplateCsv } from './article-upload-columns'
 
 const DIVISION_BY_SOURCE: Record<string, string> = {
-  SPARX: 'Sparx', PU: 'Flite PU', 'FLITE PU': 'Flite PU', FLITE: 'Flite EVA', EVA: 'Flite EVA', 'FLITE EVA': 'Flite EVA', BAHAMAS: 'Bahamas',
+  SPARX: 'Sparx', PU: 'Flite PU', 'FLITE PU': 'Flite PU', FLITE: 'Flite EVA', EVA: 'Flite EVA', 'FLITE EVA': 'Flite EVA', BAHAMAS: 'Bahamas', OTHER: 'Other',
 }
 
 /** Colour-name key: case, spacing and "D . Pink" style dots do not matter. */

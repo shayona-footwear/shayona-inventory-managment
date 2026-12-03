@@ -11,7 +11,7 @@
 
 import { stampBillLineHsn } from './bill-number'
 import { cleanWalkIn, freezeSaleBill, notInMasterMessage, type TaxType, type WalkIn } from './sale-bill'
-import type { BillRates } from './bill-totals'
+import { cleanLineDiscounts, lineDiscKey, type BillRates } from './bill-totals'
 import { applyAdvance } from '@/lib/payments/payments'
 import { enforceCredit } from '@/lib/payments/credit'
 import type { BillTotalsPaise } from './bill-totals'
@@ -45,6 +45,8 @@ export interface DraftHeader {
   shopkeeperAddress: string | null
   lineDiscPct: number
   manualLines: DraftManualLine[]
+  /** Item-wise discount (owner, 2 Dec 2026): lineDiscKey(article, MRP) → %, only rows that differ from lineDiscPct. */
+  lineDiscounts?: Record<string, number>
 }
 
 export interface DraftSummary {
@@ -63,11 +65,13 @@ export interface DraftDetail extends DraftHeader { id: number; billerName: strin
 function cleanHeader(h: Partial<DraftHeader>): DraftHeader {
   const pct = Number(h.lineDiscPct ?? 30)
   const lines = Array.isArray(h.manualLines) ? h.manualLines : []
+  const lineDiscPct = Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 30
   return {
     shopkeeperName: String(h.shopkeeperName ?? '').trim().slice(0, 200),
     shopkeeperPhone: h.shopkeeperPhone ? String(h.shopkeeperPhone).trim().slice(0, 40) : null,
     shopkeeperAddress: h.shopkeeperAddress ? String(h.shopkeeperAddress).trim().slice(0, 500) : null,
-    lineDiscPct: Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 30,
+    lineDiscPct,
+    lineDiscounts: cleanLineDiscounts(h.lineDiscounts, lineDiscPct),
     manualLines: lines.slice(0, 500).map((l) => {
       // Size and colour of a box added by hand: optional, kept as typed (owner, 28 Nov 2026).
       const size = normalizeArticleValue(String(l.size ?? '')).slice(0, 20)
@@ -172,7 +176,7 @@ export async function loadDraft(db: DbOrTx, draftId: number): Promise<DraftDetai
     FROM bill_scans b WHERE b."draftId" = ${draftId} AND b.status = 'active' ORDER BY b.id`)
   return {
     id: d.id, billerName: d.billerName, shopkeeperName: d.shopkeeperName, shopkeeperPhone: d.shopkeeperPhone,
-    shopkeeperAddress: d.shopkeeperAddress, lineDiscPct: Number(d.lineDiscPct), manualLines: d.manualLines,
+    shopkeeperAddress: d.shopkeeperAddress, lineDiscPct: Number(d.lineDiscPct), lineDiscounts: d.lineDiscounts ?? {}, manualLines: d.manualLines,
     scans: r.rows.map((x) => ({
       id: Number(x.id), clientEventId: String(x.clientEventId), raw: String(x.rawInput), articleCode: String(x.articleCode ?? ''),
       mrp: x.mrp != null ? Number(x.mrp) : null, inStock: Boolean(x.inStock),
@@ -382,23 +386,30 @@ export async function releaseOrderScans(tx: Tx, actor: Actor, orderId: number, r
   return n
 }
 
-/** Group boxes into bill lines (article code + MRP), then add the hand-typed lines. */
-function buildLines(scans: { articleCode: string | null; mrp: string | null }[], manual: DraftManualLine[]): DraftManualLine[] {
-  const m = new Map<string, DraftManualLine>()
+/** A bill row with the discount it is billed at (its own, else the bill's line discount). */
+export type BilledLine = DraftManualLine & { disc: number }
+
+/**
+ * Group boxes into bill lines (article code + MRP), then add the hand-typed lines. Each line gets
+ * its own discount from the draft (item-wise, owner 2 Dec 2026), else the bill's line discount.
+ */
+function buildLines(scans: { articleCode: string | null; mrp: string | null }[], h: Pick<DraftHeader, 'manualLines' | 'lineDiscPct' | 'lineDiscounts'>): BilledLine[] {
+  const m = new Map<string, BilledLine>()
+  const own = h.lineDiscounts ?? {}
   const add = (artNumber: string, mrp: number, qty: number) => {
     const k = `${artNumber}__${mrp.toFixed(2)}`
     const cur = m.get(k)
     if (cur) cur.qty += qty
-    else m.set(k, { artNumber, mrp, qty })
+    else m.set(k, { artNumber, mrp, qty, disc: own[lineDiscKey(artNumber, mrp)] ?? h.lineDiscPct })
   }
   for (const s of scans) add(s.articleCode ?? '', Number(s.mrp ?? 0), 1)
-  for (const l of manual) add(l.artNumber, l.mrp, l.qty)
+  for (const l of h.manualLines) add(l.artNumber, l.mrp, l.qty)
   return [...m.values()]
 }
 
 
 export interface GeneratedBill {
-  id: number; orderNumber: string; billNo: string; lines: DraftManualLine[]; stock: StockOutCounts; billedAt: string
+  id: number; orderNumber: string; billNo: string; lines: BilledLine[]; stock: StockOutCounts; billedAt: string
   taxType: TaxType; totals: BillTotalsPaise; retailerId: string | null
 }
 
@@ -434,14 +445,14 @@ export async function generateDirectBill(
     const pickerId = await assertPickerChoice(tx, bill.pickerId)
     const scans = await tx.select({ articleCode: billScans.articleCode, mrp: billScans.mrp }).from(billScans)
       .where(and(eq(billScans.draftId, draftId), eq(billScans.status, 'active')))
-    const lines = buildLines(scans, h.manualLines)
+    const lines = buildLines(scans, h)
     if (!lines.length) throw new Error('No items on this bill yet.')
     const number = await nextOrderNumber(tx) // ORD-1, ORD-2 … (lib/orders/order-number.ts)
     const [order] = await tx.insert(orders).values({
       orderNumber: number, shopkeeperName: h.shopkeeperName, shopkeeperPhone: h.shopkeeperPhone, shopkeeperAddress: h.shopkeeperAddress,
       retailerId: r?.id ?? null, billerId: actor.id, pickerId, status: 'billed', isEmergency: true, billedAt: sql`now()`,
     }).returning({ id: orders.id, billedAt: orders.billedAt })
-    await tx.insert(billLines).values(lines.map((l) => ({ orderId: order.id, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(h.lineDiscPct) })))
+    await tx.insert(billLines).values(lines.map((l) => ({ orderId: order.id, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(l.disc) })))
     // Official bill number, frozen amounts, ledger entry; HSN on each line — same transaction.
     const frozen = await freezeSaleBill(tx, actor, {
       orderId: order.id, source: 'direct', lines, lineDiscPct: h.lineDiscPct,
@@ -485,14 +496,14 @@ async function billOrderFromDraft(
   const pickerId = await assertPickerChoice(tx, bill.pickerId)
   const scans = await tx.select({ articleCode: billScans.articleCode, mrp: billScans.mrp, raw: billScans.rawInput }).from(billScans)
     .where(and(eq(billScans.draftId, draftId), eq(billScans.status, 'active')))
-  const lines = buildLines(scans, h.manualLines)
+  const lines = buildLines(scans, h)
   if (!lines.length) throw new Error('No items on this bill yet.')
   const [row] = await tx.update(orders).set({
     status: 'billed', isEmergency: true, pickerId, billerId: actor.id, retailerId: o.retailerId,
     packedAt: sql`coalesce(${orders.packedAt}, now())`, billedAt: sql`now()`, updatedAt: sql`now()`,
   }).where(eq(orders.id, orderId)).returning({ billedAt: orders.billedAt })
   await tx.delete(billLines).where(eq(billLines.orderId, orderId))
-  await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(h.lineDiscPct) })))
+  await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(l.disc) })))
   const frozen = await freezeSaleBill(tx, actor, {
     orderId, source: 'direct', lines, lineDiscPct: h.lineDiscPct,
     party: { retailerId: o.retailerId, taxType: bill.taxType ?? o.taxType }, rates: bill.rates,

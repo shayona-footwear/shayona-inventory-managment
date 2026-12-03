@@ -126,9 +126,10 @@ async function sendBills(u: SessionUser, input: { orderIds: number[]; to: string
 
   const [{ template, sender, senderError }, billRows] = await Promise.all([
     loadSettings(),
-    db.execute<{ id: number; orderNumber: string; billNo: string | null; shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null; billedAt: string | null; status: string; retailerId: string | null; amounts: SaleBillAmountRow | null; lines: Array<{ artNumber: string; mrp: string; qty: number; disc: string; hsn: string | null }> }>(sql`
+    db.execute<{ id: number; orderNumber: string; billNo: string | null; shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null; billedAt: string | null; status: string; retailerId: string | null; amounts: SaleBillAmountRow | null; billDisc: string | null; lines: Array<{ artNumber: string; mrp: string; qty: number; disc: string; hsn: string | null }> }>(sql`
       SELECT o.id, o."orderNumber", o."billNo", o."shopkeeperName", o."shopkeeperPhone", o."shopkeeperAddress", o."billedAt", o.status, o."retailerId",
              (SELECT row_to_json(x) FROM (SELECT ${sql.raw(SALE_BILL_AMOUNT_COLUMNS)} FROM sale_bills sb WHERE sb."orderId" = o.id AND sb.status = 'active' LIMIT 1) x) AS amounts,
+             (SELECT sb."lineDiscPct" FROM sale_bills sb WHERE sb."orderId" = o.id AND sb.status = 'active' LIMIT 1) AS "billDisc",
              coalesce(json_agg(json_build_object('artNumber', b."artNumber", 'mrp', b.mrp, 'qty', b.qty, 'disc', b."lineDiscPct",
                'hsn', coalesce(b.hsn, (SELECT a.hsn FROM articles a WHERE a.hsn <> '' AND upper(btrim(a."artCode")) = upper(btrim(b."artNumber")) LIMIT 1))) ORDER BY b.id)
                       FILTER (WHERE b.id IS NOT NULL), '[]') AS lines
@@ -146,8 +147,9 @@ async function sendBills(u: SessionUser, input: { orderIds: number[]; to: string
   if (empty.length) throw new BillEmailError(`No bill lines saved for ${empty.map((b) => b.orderNumber).join(', ')}`)
 
   const prepared = await Promise.all(bills.map(async (b) => {
-    const lines: MrpLine[] = b.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty), hsn: l.hsn }))
-    const disc = Number(b.lines[0]?.disc ?? 30)
+    const lines: MrpLine[] = b.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty), hsn: l.hsn, disc: Number(l.disc) }))
+    // The bill's line discount (each row may have its own: item-wise, 2 Dec 2026).
+    const disc = b.billDisc != null ? Number(b.billDisc) : Number(b.lines[0]?.disc ?? 30)
     const amounts = b.amounts ? amountsFromRow(b.amounts) : amountsFromLines(lines, disc, 'intra_state')
     const pdf = await buildBillPdf({
       vendor: { name: b.shopkeeperName, phone: b.shopkeeperPhone, address: b.shopkeeperAddress },

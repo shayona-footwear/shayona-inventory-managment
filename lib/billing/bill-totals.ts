@@ -5,6 +5,8 @@
  * Same arithmetic as the bill has always printed (lib/bill-html.ts billTotals), without floating
  * point:
  *   rate per pair   = MRP − line discount %, rounded UP to the whole rupee
+ *                       (each line may have its own discount — Direct Billing, owner 2 Dec 2026;
+ *                        a line without one gets the bill's line discount, default 30 %)
  *   gross           = Σ rate × qty                                   (printed "Sub total")
  *   discount        = gross × bill discount %, rounded to the paisa (half up)
  *                       within / outside the state: 4.75 %
@@ -69,7 +71,42 @@ export function defaultDiscountBp(taxType: TaxType): number {
   return taxType === 'untaxed' ? 0 : BILL_RATES_BP.discount
 }
 
-export interface TotalsLine { mrp: number | string; qty: number }
+export interface TotalsLine {
+  mrp: number | string; qty: number
+  /** This line's own discount % (item-wise, Direct Billing, owner 2 Dec 2026). Absent / null = the bill's line discount. */
+  disc?: number | string | null
+}
+
+/** The discount % a line is billed at: its own, else the bill's. */
+export function lineDiscOf(l: { disc?: number | string | null }, billLineDiscPct: number | string): number {
+  return l.disc == null || l.disc === '' ? Number(billLineDiscPct) : Number(l.disc)
+}
+
+/** Key of a bill row for its own discount (Direct Billing drafts): "ARTICLE|MRP in paise". */
+export function lineDiscKey(artNumber: string, mrp: number | string): string {
+  return `${String(artNumber).trim().toUpperCase()}|${toPaise(mrp)}`
+}
+
+/**
+ * Item-wise discounts as typed: keeps rows with a valid 0–100 % (two decimals) that differs from the
+ * bill's line discount; at most 500 rows. Anything else is dropped (the row bills at the bill's %).
+ */
+export function cleanLineDiscounts(raw: unknown, billLineDiscPct: number): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 500)) {
+    const p = Number(v)
+    if (!/^[^|]{1,60}\|\d{1,9}$/.test(k) || v === '' || v == null || !Number.isFinite(p) || p < 0 || p > 100) continue
+    const pct = Math.round(p * 100) / 100
+    if (pct !== Math.round(billLineDiscPct * 100) / 100) out[k] = pct
+  }
+  return out
+}
+
+/** True when some line has a discount other than the bill's (the printed bill then shows a Disc % column). */
+export function hasItemDiscounts(lines: { disc?: number | string | null }[], billLineDiscPct: number | string): boolean {
+  return lines.some((l) => toBp(lineDiscOf(l, billLineDiscPct)) !== toBp(billLineDiscPct))
+}
 
 export interface BillTotalsPaise {
   totalQty: number
@@ -129,7 +166,7 @@ export function computeBillTotals(
   if (!okBp(discountBp)) throw new Error('Bill discount must be between 0 and 100 %.')
   for (const v of [opts.cgstBp, opts.sgstBp, opts.igstBp]) if (v !== undefined && !okBp(v)) throw new Error('GST must be between 0 and 100 %.')
   const totalQty = lines.reduce((s, l) => s + l.qty, 0)
-  const grossPaise = lines.reduce((s, l) => s + ratePaise(l.mrp, lineDiscPct) * l.qty, 0)
+  const grossPaise = lines.reduce((s, l) => s + ratePaise(l.mrp, lineDiscOf(l, lineDiscPct)) * l.qty, 0)
   const discountPaise = pct(grossPaise, discountBp)
   const taxablePaise = grossPaise - discountPaise
   const cgstBp = taxType === 'intra_state' ? opts.cgstBp ?? R.cgst : 0

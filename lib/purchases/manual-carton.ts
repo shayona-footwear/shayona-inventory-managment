@@ -20,7 +20,7 @@ import { normalizeArticleValue } from '@/lib/article-utils'
 import { expandSizeRange } from '@/lib/catalog/sizes'
 import { lineChoices } from './assortment-match'
 import { NeedsAssortment, settleLineAssortment } from './assortment-entry'
-import { outcomeFor, postReceivedCartons, refreshBillStatus, type ReceiveOutcome } from './store'
+import { NO_STOCK_REASON, outcomeFor, postReceivedCartons, refreshBillStatus, type ReceiveOutcome } from './store'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NORM = (col: unknown) => sql`upper(regexp_replace(btrim(${col}), '\\s+', ' ', 'g'))`
@@ -102,6 +102,7 @@ export async function manualCartonOptions(db: DbOrTx, rawBox: string): Promise<M
         FROM purchase_bill_lines l JOIN purchase_bills b ON b.id = l."billId"
         LEFT JOIN carton_assortments a ON a.id = l."assortmentId"
        WHERE b.status IN ('expected', 'partial') AND l."articleCode" = ${art} AND l."colourCode" = ${col}
+         AND l."pairsPerCarton" <> 1 -- single boxes are scanned on Receive itself
          AND l.cartons > (SELECT count(*) FROM carton_receipts c WHERE c."billLineId" = l.id AND c.status = 'active')
        ORDER BY b."expectedOn", b.id, l."lineNo"
        LIMIT 30`),
@@ -142,6 +143,8 @@ export type ManualReceiveInput = {
   addArticle?: boolean
   /** Or create one (when the master has none that fits). */
   newAssortment?: { segment: string; sizes: AssortmentSize[] } | null
+  /** false = tick the carton off on the bill without adding its pairs to stock (admin / supervisor). */
+  addStock?: boolean
 }
 
 export type ManualReceiveOutcome = ReceiveOutcome | { status: 'needs_assortment'; message: string }
@@ -174,13 +177,15 @@ export async function receiveManualCarton(db: Db, actor: Actor, input: ManualRec
     const line = lr.rows[0]
     if (!line || !line.open) throw new Error('That invoice line is not open any more. Reload and try again.')
     if (line.articleCode !== box.articleCode || line.colourCode !== box.colourCode) throw new Error('The box is a different article or colour from that invoice line.')
+    if (Number(line.pairsPerCarton) === 1) throw new Error('That invoice line is single pair boxes: scan each box on Receive.')
     if (Number(line.received) >= Number(line.cartons)) throw new Error(`All ${line.cartons} cartons of that invoice line are already received.`)
     const range = expandSizeRange(line.sizeFrom, line.sizeTo)
     const sizes = range.ok ? range.sizes : [line.sizeFrom]
     if (!sizes.includes(box.size)) throw new Error(`The box is size ${box.size}, which is not in this carton's range ${line.sizeFrom}–${line.sizeTo}. Choose the right range.`)
 
     // Carton contents: the assortment the receiver confirmed (chosen or typed), else the line's own.
-    if (line.sizeFrom !== line.sizeTo) {
+    const addStock = input.addStock !== false
+    if (line.sizeFrom !== line.sizeTo && addStock) {
       const answer = input.assortmentId || input.newAssortment
         ? { assortmentId: input.assortmentId ?? null, addArticle: input.addArticle, newAssortment: input.newAssortment ?? null }
         : { assortmentId: line.assortmentId != null ? Number(line.assortmentId) : null }
@@ -206,9 +211,10 @@ export async function receiveManualCarton(db: Db, actor: Actor, input: ManualRec
     if (!ins.rows[0]) return { status: 'duplicate', label, message: 'Already received (saved twice at the same moment).' } as const
     const receiptId = Number(ins.rows[0].id)
     await refreshBillStatus(tx, Number(line.billId))
-    await postReceivedCartons(tx, actor, [receiptId])
-    await audit(tx, { actor, action: 'carton.received_manual', entityType: 'carton_receipt', entityId: receiptId, after: { label, billId: line.billId, lineId: line.id, box: box.raw, mfg: box.mfg } })
-    return outcomeFor(tx, receiptId, label, warnings)
+    if (addStock) await postReceivedCartons(tx, actor, [receiptId])
+    await audit(tx, { actor, action: 'carton.received_manual', entityType: 'carton_receipt', entityId: receiptId, after: { label, billId: line.billId, lineId: line.id, box: box.raw, mfg: box.mfg, stockAdded: addStock } })
+    const out = await outcomeFor(tx, receiptId, label, warnings)
+    return out.status === 'received' && out.match === 'matched' && !addStock ? { ...out, pendingReason: NO_STOCK_REASON } : out
   })
 }
 

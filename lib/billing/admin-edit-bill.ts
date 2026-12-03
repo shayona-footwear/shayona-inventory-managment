@@ -29,7 +29,7 @@ import { createDraft, loadDraft, postOrderScans, releaseOrderScans, type DraftDe
 import { readBoxLabel } from './box-label'
 import { handRemainder, reattachAmounts, rebuildBillLines, type EditLine } from './bill-edit'
 import { cancelSaleBill, cleanWalkIn, freezeSaleBill, isTaxType, notInMasterMessage, type BillParty, type TaxType, type WalkIn } from './sale-bill'
-import type { BillRates, BillTotalsPaise } from './bill-totals'
+import { cleanLineDiscounts, lineDiscKey, type BillRates, type BillTotalsPaise } from './bill-totals'
 
 const J = (v: unknown) => JSON.stringify(v)
 const sameMrp = (a: number, b: number) => Math.abs(a - b) < 0.005
@@ -91,7 +91,7 @@ export async function openAdminBillEdit(db: DbOrTx, actor: Actor, orderId: numbe
     orderNumber: string; status: string; pickerId: string | null; shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null
     billNo: string | null; billDate: string | null; taxType: TaxType | null; retailerId: string | null; customerName: string; customerPhone: string; paidMode: 'cash' | 'upi' | null
     lineDiscPct: string | null; discountPct: string | null; cgstPct: string | null; sgstPct: string | null; igstPct: string | null; hasDiscount: boolean
-    lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null }[]
+    lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null; disc: string | number | null }[]
     boxes: { raw: string; articleCode: string; mrp: string | number | null; stockSource: string | null }[]
     openDraftId: number | null
     typed: DraftManualLine[] | null
@@ -101,7 +101,7 @@ export async function openAdminBillEdit(db: DbOrTx, actor: Actor, orderId: numbe
       b."lineDiscPct", b."discountPct", b."cgstPct", b."sgstPct", b."igstPct",
       EXISTS (SELECT 1 FROM party_ledger_entries e WHERE e."saleBillId" = b.id AND e.kind = 'discount'
               AND NOT EXISTS (SELECT 1 FROM party_ledger_entries x WHERE x."reversalOfId" = e.id)) AS "hasDiscount",
-      coalesce((SELECT json_agg(json_build_object('artNumber', l."artNumber", 'mrp', l.mrp, 'qty', l.qty, 'hsn', l.hsn) ORDER BY l.id)
+      coalesce((SELECT json_agg(json_build_object('artNumber', l."artNumber", 'mrp', l.mrp, 'qty', l.qty, 'hsn', l.hsn, 'disc', l."lineDiscPct") ORDER BY l.id)
                 FROM bill_lines l WHERE l."orderId" = o.id), '[]') AS lines,
       coalesce((SELECT json_agg(json_build_object('raw', s."rawInput", 'articleCode', s."articleCode", 'mrp', s.mrp, 'stockSource', s."stockSource") ORDER BY s.id)
                 FROM bill_scans s WHERE s."orderId" = o.id AND s.status = 'active'), '[]') AS boxes,
@@ -124,6 +124,8 @@ export async function openAdminBillEdit(db: DbOrTx, actor: Actor, orderId: numbe
   }))
   const walkIn = r.retailerId ? null : { name: r.customerName, phone: r.customerPhone, paidMode: r.paidMode ?? 'cash', discountPct: Number(r.discountPct ?? 0) }
   const lineDiscPct = Number(r.lineDiscPct ?? 30)
+  // Item-wise discounts on the bill (rows billed at another % than the bill's), back onto the screen.
+  const lineDiscounts = cleanLineDiscounts(Object.fromEntries(r.lines.filter((l) => l.disc != null).map((l) => [lineDiscKey(l.artNumber, Number(l.mrp)), Number(l.disc)])), lineDiscPct)
   const bill: BillEditInfo = {
     orderId, orderNumber: r.orderNumber, billNo: r.billNo, billDate: r.billDate, retailerId: r.retailerId,
     shopkeeperName: walkIn ? walkIn.name : r.shopkeeperName, shopkeeperPhone: walkIn ? (walkIn.phone || null) : r.shopkeeperPhone, shopkeeperAddress: walkIn ? null : r.shopkeeperAddress,
@@ -136,12 +138,12 @@ export async function openAdminBillEdit(db: DbOrTx, actor: Actor, orderId: numbe
   const boxes = onBill.map((b) => ({ dedupeKey: b.raw, articleCode: b.articleCode, mrp: b.mrp }))
   const header: Partial<DraftHeader> = {
     shopkeeperName: bill.shopkeeperName, shopkeeperPhone: bill.shopkeeperPhone, shopkeeperAddress: bill.shopkeeperAddress,
-    lineDiscPct, manualLines: handLines(handRemainder(lines, boxes), Array.isArray(r.typed) ? r.typed : []),
+    lineDiscPct, lineDiscounts, manualLines: handLines(handRemainder(lines, boxes), Array.isArray(r.typed) ? r.typed : []),
   }
   const draftId = await createDraft(db, actor, header, orderId)
   return {
     draft: { id: draftId, billerName: actor.name, shopkeeperName: header.shopkeeperName!, shopkeeperPhone: header.shopkeeperPhone ?? null,
-      shopkeeperAddress: header.shopkeeperAddress ?? null, lineDiscPct, manualLines: header.manualLines!, scans: [] },
+      shopkeeperAddress: header.shopkeeperAddress ?? null, lineDiscPct, lineDiscounts, manualLines: header.manualLines!, scans: [] },
     onBill, bill, resumed: false,
   }
 }
@@ -232,8 +234,10 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
     if (cur.hasDiscount) throw new Error('This bill has an early-payment discount entered against it. Ask the accountant to undo the discount first.')
 
     // ── The party ──
+    const lineDiscPct = Math.min(100, Math.max(0, Number(header.lineDiscPct ?? cur.lineDiscPct) || 0))
     const h = {
-      lineDiscPct: Math.min(100, Math.max(0, Number(header.lineDiscPct ?? cur.lineDiscPct) || 0)),
+      lineDiscPct,
+      lineDiscounts: cleanLineDiscounts(header.lineDiscounts, lineDiscPct),
       manualLines: Array.isArray(header.manualLines) ? header.manualLines : [],
       shopkeeperName: String(header.shopkeeperName ?? d.shopkeeperName ?? '').trim().slice(0, 200),
     }
@@ -265,12 +269,14 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
       .where(and(eq(billScans.draftId, draftId), eq(billScans.status, 'active')))).map((b) => ({ dedupeKey: b.dedupeKey, articleCode: b.articleCode ?? '', mrp: b.mrp == null ? null : Number(b.mrp) }))
     const kept = cur.boxes.filter((b) => !removeKeys.includes(b.dedupeKey)).map((b) => ({ dedupeKey: b.dedupeKey, articleCode: b.articleCode, mrp: b.mrp == null ? null : Number(b.mrp) }))
 
-    const lines = rebuildBillLines(
+    const rebuilt = rebuildBillLines(
       cur.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty), hsn: l.hsn })),
       h.manualLines.map((m) => ({ artNumber: normalizeArticleValue(String(m.artNumber ?? '')).slice(0, 60), mrp: Math.max(0, Math.round(Number(m.mrp) * 100) / 100 || 0), qty: Math.max(0, Math.floor(Number(m.qty) || 0)) }))
         .filter((m) => m.artNumber && m.qty > 0),
       [...kept, ...added],
     )
+    // Each row at its own discount (item-wise, owner 2 Dec 2026), else the bill's.
+    const lines = rebuilt.map((l) => ({ ...l, disc: h.lineDiscounts[lineDiscKey(l.artNumber, l.mrp)] ?? h.lineDiscPct }))
     if (!lines.length) throw new Error('Every item would be off this bill. Cancel the bill instead.')
     const handBefore = handRemainder(cur.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty) })), cur.boxes.map((b) => ({ ...b, mrp: b.mrp == null ? null : Number(b.mrp) })))
       .reduce((t, l) => t + l.qty, 0)
@@ -291,7 +297,7 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
 
     // Lines (names and HSN kept; new lines get theirs from the article).
     await tx.delete(billLines).where(eq(billLines.orderId, orderId))
-    await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, hsn: l.hsn ?? null, lineDiscPct: String(h.lineDiscPct) })))
+    await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, hsn: l.hsn ?? null, lineDiscPct: String(l.disc) })))
     await stampBillLineHsn(tx, orderId)
 
     // Amounts: old bill cancelled (its ledger entry reversed, money freed), new one frozen with the same date.
@@ -324,7 +330,7 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
 
     // The edit's draft is closed with what was saved (the next edit reads the hand pairs' size and colour from it).
     await tx.update(directBillDrafts).set({
-      status: 'billed', closedAt: sql`now()`, updatedAt: sql`now()`, lineDiscPct: String(h.lineDiscPct), manualLines: h.manualLines,
+      status: 'billed', closedAt: sql`now()`, updatedAt: sql`now()`, lineDiscPct: String(h.lineDiscPct), lineDiscounts: h.lineDiscounts, manualLines: h.manualLines,
       shopkeeperName: shop.shopkeeperName, shopkeeperPhone: shop.shopkeeperPhone, shopkeeperAddress: shop.shopkeeperAddress,
     }).where(eq(directBillDrafts.id, draftId))
     await audit(tx, {

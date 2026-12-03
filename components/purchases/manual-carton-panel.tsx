@@ -32,9 +32,11 @@ type Props = {
   onStartCamera: () => void
   onResult: (raw: string, out: ReceiveOutcome) => void
   onClose: () => void
+  /** false = tick the carton off without adding its pairs to stock. */
+  addStock?: boolean
 }
 
-export function ManualCartonPanel({ registerBoxHandler, cameraActive, onStartCamera, onResult, onClose }: Props) {
+export function ManualCartonPanel({ registerBoxHandler, cameraActive, onStartCamera, onResult, onClose, addStock = true }: Props) {
   const [typed, setTyped] = useState('')
   const [box, setBox] = useState<ManualBox | null>(null)
   const [lines, setLines] = useState<ManualLine[]>([])
@@ -87,7 +89,7 @@ export function ManualCartonPanel({ registerBoxHandler, cameraActive, onStartCam
     setBusy(true); setError('')
     try {
       const out = await receiveManualCartonAction({
-        rawBox: box.raw, clientEventId: uuid(), lineId: line.lineId,
+        rawBox: box.raw, clientEventId: uuid(), lineId: line.lineId, addStock,
         assortmentId: typeof choice === 'number' ? choice : null,
         // "Only for" other articles: choosing it means "use it for this article too".
         addArticle: typeof choice === 'number' && line.options.find((o) => o.id === choice)?.covers === false,

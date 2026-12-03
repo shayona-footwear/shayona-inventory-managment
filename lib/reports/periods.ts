@@ -2,11 +2,11 @@
 // Pure: safe on server and client. Dates are YYYY-MM-DD business dates in India time.
 // "This year" is the Indian financial year, 1 April – 31 March (owner).
 
-export const PERIODS = ['today', 'week', 'month', 'lastMonth', 'year', 'custom'] as const
+export const PERIODS = ['today', 'week', 'lastWeek', 'month', 'lastMonth', 'year', 'custom'] as const
 export type Period = (typeof PERIODS)[number]
 
 export const PERIOD_LABEL: Record<Period, string> = {
-  today: 'Today', week: 'This week', month: 'This month', lastMonth: 'Last month', year: 'This year (Apr–Mar)', custom: 'Pick dates',
+  today: 'Today', week: 'This week', lastWeek: 'Last week', month: 'This month', lastMonth: 'Last month', year: 'This year (Apr–Mar)', custom: 'Pick dates',
 }
 
 export interface DateRange { from: string; to: string }
@@ -53,7 +53,7 @@ function monthBack(s: string, months = 1): string {
 /**
  * The dates of a period button and what it is compared with.
  * today → the same weekday last week (the shop is shut on Sundays, so "yesterday" misleads);
- * this week (Mon–today) → the same days last week; this month (1st–today) → the same days of
+ * this week (Mon–today) → the same days last week; last week (Mon–Sun) → the week before; this month (1st–today) → the same days of
  * last month; last month → the month before; this year → the same dates of last year;
  * picked dates → the same number of days just before.
  */
@@ -66,6 +66,10 @@ export function periodRange(period: Period, today: string, custom?: Partial<Date
     case 'week': {
       const dow = (toDate(today).getUTCDay() + 6) % 7 // Monday = 0
       from = addDays(today, -dow); to = today; prevFrom = addDays(from, -7); prevTo = addDays(to, -7); break
+    }
+    case 'lastWeek': { // Monday–Sunday before this week, compared with the week before it
+      const dow = (toDate(today).getUTCDay() + 6) % 7
+      from = addDays(today, -dow - 7); to = addDays(from, 6); prevFrom = addDays(from, -7); prevTo = addDays(to, -7); break
     }
     case 'month':
       from = ymd(y, m, 1); to = today; prevFrom = monthBack(from); prevTo = monthBack(today); break

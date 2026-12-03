@@ -18,8 +18,20 @@ describe('compact order print (owner, 24 Nov 2026)', () => {
   test('as many columns as fit the paper', () => {
     assert.deepEqual(
       [columnsFor('A5', 'portrait'), columnsFor('A5', 'landscape'), columnsFor('A4', 'portrait'), columnsFor('A4', 'landscape')],
-      [2, 3, 3, 4],
+      [1, 2, 2, 3], // ≥ 90 mm: room for the picker's writing box on every line (27 Nov 2026)
     )
+    assert.match(pickListHtml([order], 'A5', 'portrait', { autoPrint: false }), /<td class="w"><\/td><td class="t"><\/td>/)
+  })
+
+  test('Name / Code toggle: one or the other, never both; no code → the name (1 Dec 2026)', () => {
+    const named = { ...order, items: order.items.map((i) => ({ ...i, colorNumber: i.colorNumber === 'BKDG' ? 'BLACK D.GREY' : i.colorNumber === 'NBCP' ? 'NAVY PINK' : 'BROWN', colourCode: i.colorNumber === 'NBCP' ? null : i.colorNumber })) }
+    const byName = pickListHtml([named], 'A5', 'portrait', { autoPrint: false })
+    assert.match(byName, /<td class="c">BLACK D.GREY<\/td>/)
+    assert.doesNotMatch(byName, />BKDG</)
+    const byCode = pickListHtml([named], 'A5', 'portrait', { autoPrint: false, colour: 'code' })
+    assert.match(byCode, /<td class="a">SS-810<\/td><td class="c">BKDG<\/td><td class="s">6\/2 7\/3<\/td>/)
+    assert.doesNotMatch(byCode, /BLACK D.GREY/)
+    assert.match(byCode, /<td class="c">NAVY PINK<\/td>/) // code pending → name
     assert.equal(geometry('A5', 'portrait').columnH, 199)
   })
 
@@ -34,7 +46,9 @@ describe('compact order print (owner, 24 Nov 2026)', () => {
     assert.match(html, /<b>10 pairs<\/b>/)
     assert.match(html, /SM: Asha/)
     assert.match(html, /PATEL &lt;FOOTWEAR&gt;/) // names are escaped
-    assert.match(html, /ORD-7 · 24\/11 09:05/)
+    assert.match(html, /<b>10 pairs<\/b> · ORD-7 · 24\/11 09:05<\/span>/) // order no. and date on the total line
+    assert.match(html, /<div class="m">Udhna, Surat<\/div>/)
+    assert.doesNotMatch(pickListHtml([{ ...order, address: '' }], 'A5', 'portrait'), /<div class="m">/) // no address → no line
     assert.doesNotMatch(html, /window\.print\(\)/)
   })
 

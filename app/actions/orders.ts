@@ -271,7 +271,9 @@ export async function unassignOrder(orderId: number): Promise<{ orderId: number 
 // ── Bill lines ────────────────────────────────────────────────────────────────
 
 export interface PrintableBill {
-  lines: { artNumber: string; mrp: number; qty: number; hsn: string | null }[]
+  /** disc: the row's own discount % (item-wise, 2 Dec 2026). */
+  lines: { artNumber: string; mrp: number; qty: number; hsn: string | null; disc: number }[]
+  /** The bill's line discount (sale_bills; else the first row's for old bills). */
   lineDiscPct: number | null
   /** Saved amounts (sale_bills); null for a bill made before migration 0017 that is not backfilled yet. */
   amounts: BillAmounts | null
@@ -287,8 +289,9 @@ export async function getBillsForPrint(orderIds: number[]): Promise<Record<numbe
   await requireRole('biller', 'admin', 'accountant')
   const ids = [...new Set((Array.isArray(orderIds) ? orderIds : []).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 100)
   if (!ids.length) return {}
-  const rows = (await db.execute<{ id: number; lines: Array<{ artNumber: string; mrp: string; qty: number; disc: string; hsn: string | null }>; amounts: SaleBillAmountRow | null; unpaid: string | null }>(sql`
+  const rows = (await db.execute<{ id: number; lines: Array<{ artNumber: string; mrp: string; qty: number; disc: string; hsn: string | null }>; amounts: SaleBillAmountRow | null; unpaid: string | null; billDisc: string | null }>(sql`
     SELECT o.id,
+      (SELECT sb."lineDiscPct" FROM sale_bills sb WHERE sb."orderId" = o.id AND sb.status = 'active' LIMIT 1) AS "billDisc",
       coalesce((SELECT json_agg(json_build_object('artNumber', b."artNumber", 'mrp', b.mrp, 'qty', b.qty, 'disc', b."lineDiscPct",
           'hsn', coalesce(b.hsn, (SELECT a.hsn FROM articles a WHERE a.hsn <> '' AND upper(btrim(a."artCode")) = upper(btrim(b."artNumber")) LIMIT 1))) ORDER BY b.id)
         FROM bill_lines b WHERE b."orderId" = o.id), '[]') AS lines,
@@ -300,8 +303,8 @@ export async function getBillsForPrint(orderIds: number[]): Promise<Record<numbe
   const out: Record<number, PrintableBill> = {}
   for (const r of rows) {
     out[Number(r.id)] = {
-      lines: r.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty), hsn: l.hsn || null })),
-      lineDiscPct: r.lines[0] ? Number(r.lines[0].disc) : null,
+      lines: r.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty), hsn: l.hsn || null, disc: Number(l.disc) })),
+      lineDiscPct: r.billDisc != null ? Number(r.billDisc) : r.lines[0] ? Number(r.lines[0].disc) : null,
       amounts: r.amounts ? amountsFromRow(r.amounts) : null,
       unpaidPaise: r.unpaid == null ? null : Number(r.unpaid),
     }
@@ -322,6 +325,7 @@ export async function getBillLines(orderId: number) {
     mrp:         parseFloat(r.mrp),
     qty:         Number(r.qty),
     lineDiscPct: parseFloat(r.lineDiscPct),
+    disc:        parseFloat(r.lineDiscPct), // the row's own discount (item-wise)
     hsn:         r.hsn || null,
   }))
 }
@@ -414,7 +418,9 @@ export async function getBillerQueue() {
       pickerId: orders.pickerId,
       isEmergency: orders.isEmergency,
       // Pairs on the bill (owner, 24 Nov 2026: shown on every bill in the list). Billed orders only.
-      billedPairs: sql<number | null>`CASE WHEN ${orders.status} = 'billed' THEN (SELECT coalesce(sum(bl.qty), 0)::int FROM bill_lines bl WHERE bl."orderId" = ${orders.id}) END`,
+      // "orders".id spelled out: in a one-table select Drizzle writes ${orders.id} as a bare "id", which
+      // inside the subquery means bill_lines.id — every bill then showed 0 pairs (2 Dec 2026).
+      billedPairs: sql<number | null>`CASE WHEN ${orders.status} = 'billed' THEN (SELECT coalesce(sum(bl.qty), 0)::int FROM bill_lines bl WHERE bl."orderId" = "orders".id) END`,
       // The bill type to start from: the order's retailer, else the exact name match (as billing does).
       taxType: sql<TaxType | null>`(SELECT x."taxType" FROM retailers x
         WHERE x.id = ${orders.retailerId} OR (${orders.retailerId} IS NULL AND lower(btrim(x."partyName")) = lower(btrim(${orders.shopkeeperName})))

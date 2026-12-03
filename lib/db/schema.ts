@@ -627,6 +627,8 @@ export const directBillDrafts = pgTable('direct_bill_drafts', {
   shopkeeperAddress: text('shopkeeperAddress'),
   lineDiscPct:       numeric('lineDiscPct', { precision: 5, scale: 2 }).notNull().default('30'),
   manualLines:       jsonb('manualLines').$type<DraftManualLine[]>().notNull().default([]),
+  /** Item-wise discount (migration 0023): "ARTICLE|mrpPaise" → %, only rows that differ from lineDiscPct. */
+  lineDiscounts:     jsonb('lineDiscounts').$type<Record<string, number>>().notNull().default({}),
   orderId:           integer('orderId').references(() => orders.id, { onDelete: 'set null' }),
   createdAt:         timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
   updatedAt:         timestamp('updatedAt', { withTimezone: true }).notNull().defaultNow(),

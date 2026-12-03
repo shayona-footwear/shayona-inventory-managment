@@ -1,9 +1,10 @@
 // Printed orders (pick lists), compact (owner, 24 Nov 2026: "as space saving as possible").
 //
-// Layout of one order: header in two lines (name + Hindi name; address · order · date), one line per
-// colour with the article named once and a tick box, then total · salesman · picked-by. No box around
-// orders — a rule above each. Arial 10 px, 5 mm margins. Columns: as many as fit at ≥ 62 mm
-// (A5 portrait 2, A5 landscape 3, A4 portrait 3, A4 landscape 4).
+// Layout of one order: name + Hindi name, the address below it (when known), one line per colour with
+// the article named once and a tick box, then pairs · order no. · date, salesman, picked-by (order no.
+// and date moved down to the total on 27 Nov 2026 — a line less per order). No box around
+// orders — a rule above each. Arial 11.5 px (10 px until 27 Nov 2026), 5 mm margins. Columns: as many as fit at ≥ 90 mm
+// (A5 portrait 1, A5 landscape 2, A4 portrait 2, A4 landscape 3); each line has a box to write in.
 //
 // Placing orders on the pages (second version, same day — measured on mixed order lengths):
 //   the print window draws every order once at the column width, MEASURES its header, lines and
@@ -14,7 +15,11 @@
 //   minimum or one column more in every test. The same measuring + placing, run for all four paper
 //   choices, tells the screen how many pages each needs BEFORE printing (estimatePickListPages).
 
-export interface PickLine { artNumber: string; colorNumber: string | null; sizeNumber: string | null; quantityOrdered: number }
+export interface PickLine {
+  artNumber: string; colorNumber: string | null; sizeNumber: string | null; quantityOrdered: number
+  /** Colour code from the article master (BKOL); printed instead of the name when the preview is set to Code. */
+  colourCode?: string | null
+}
 export interface PickOrder {
   orderNumber: string
   shopkeeperName: string
@@ -32,7 +37,9 @@ export type Orientation = 'portrait' | 'landscape'
 
 const PAGE_MM: Record<PageSize, { w: number; h: number }> = { A4: { w: 210, h: 297 }, A5: { w: 148, h: 210 } }
 export const MARGIN_MM = 5
-export const MIN_COLUMN_MM = 62
+// 62 mm until 27 Nov 2026; the writing box per line needs ~90 mm (A5 upright 1 column, A5 sideways
+// and A4 upright 2, A4 sideways 3).
+export const MIN_COLUMN_MM = 90
 const GAP_MM = 4
 export const FORMATS: ReadonlyArray<{ pageSize: PageSize; orientation: Orientation }> = [
   { pageSize: 'A4', orientation: 'portrait' }, { pageSize: 'A4', orientation: 'landscape' },
@@ -102,9 +109,20 @@ export function setLabel(sizes: Map<string, number>, sets: readonly PrintSet[] |
   return best ? `${best.name} - ${best.k}` : null
 }
 
+/**
+ * How a colour is printed (owner, 1 Dec 2026: a Name / Code toggle in the preview, never both).
+ * 'code' prints the master's colour code; a colour without one ("code pending") prints its name.
+ */
+export type ColourMode = 'name' | 'code'
+
 /** One order as HTML (head = .h + .m, one <tr> per colour, foot = .f). */
-function orderBlock(o: PickOrder, i: number): string {
+function orderBlock(o: PickOrder, i: number, mode: ColourMode = 'name'): string {
   const arts = new Map<string, Map<string, Map<string, number>>>()
+  const codes = new Map<string, string>() // "art|colour" → code
+  if (mode === 'code') for (const it of o.items) {
+    const cc = it.colourCode?.trim()
+    if (cc && !codes.has(`${it.artNumber}|${it.colorNumber ?? ''}`)) codes.set(`${it.artNumber}|${it.colorNumber ?? ''}`, cc)
+  }
   for (const it of o.items) {
     const colours = arts.get(it.artNumber) ?? new Map<string, Map<string, number>>()
     const sizes = colours.get(it.colorNumber ?? '') ?? new Map<string, number>()
@@ -123,39 +141,45 @@ function orderBlock(o: PickOrder, i: number): string {
     for (const [colour, sizes] of colours) {
       const set = setLabel(sizes, o.sets)
       const s = set ? esc(set) : [...sizes].sort(([a], [b]) => sizeOrder(a, b)).map(([sz, q]) => `${esc(sz)}/${q}`).join(' ')
-      rows += `<tr><td class="n">${++n}</td><td class="a">${first ? esc(art) : ''}</td><td class="c">${esc(colour || '—')}</td><td class="s">${s}</td><td class="t"></td></tr>`
+      rows += `<tr><td class="n">${++n}</td><td class="a">${first ? esc(art) : ''}</td><td class="c">${esc(codes.get(`${art}|${colour}`) ?? (colour || '—'))}</td><td class="s">${s}</td><td class="w"></td><td class="t"></td></tr>`
       first = false
     }
   }
   return `<section class="o" data-i="${i}" data-name="${esc(o.shopkeeperName)}" data-no="${esc(o.orderNumber)}">
 <div class="h"><b>${esc(o.shopkeeperName)}</b>${o.hindiName && o.hindiName !== o.shopkeeperName ? `<span class="hi">${esc(o.hindiName)}</span>` : ''}</div>
-<div class="m">${o.address ? `${esc(o.address)} · ` : ''}${esc(o.orderNumber)} · ${date}</div>
+${o.address ? `<div class="m">${esc(o.address)}</div>` : ''}
 <table>${rows}</table>
-<div class="f"><b>${total} pairs</b><span>SM: ${esc(o.salesman || '—')}</span><span>Picked: ____</span></div>
+<div class="f"><span><b>${total} pairs</b> · ${esc(o.orderNumber)} · ${date}</span><span>SM: ${esc(o.salesman || '—')}</span><span>Picked: ____</span></div>
 </section>`
 }
 
+// Text about 15 % bigger than the first version (owner, 27 Nov 2026: "slightly increase the size").
+// Pickers pick from the paper: they tick each line and write the pairs and MRP beside it ("4-290").
+// So every line has an empty writing box (td.w, a fifth of the column, at least 18 mm) before the tick, and rows are ~6 mm tall —
+// room for handwriting without running into the next line.
 const STYLE = `
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { background: #fff; color: #000; }
-  body { font: 10px/1.25 Arial, Helvetica, sans-serif; }
+  body { font: 11.5px/1.25 Arial, Helvetica, sans-serif; }
   .o { border-top: 1.2px solid #000; padding: 2px 0 4px; }
-  .h { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; line-height: 1.2; }
+  .h { display: flex; justify-content: space-between; gap: 6px; font-size: 12.5px; line-height: 1.2; }
   .h b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .hi { font-family: 'Noto Sans Devanagari', Mangal, Arial, sans-serif; font-size: 10.5px; white-space: nowrap; }
-  .k .h .km { font-size: 8.5px; color: #333; white-space: nowrap; }
-  .m { font-size: 8.5px; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 1px; }
+  .hi { font-family: 'Noto Sans Devanagari', Mangal, Arial, sans-serif; font-size: 12px; white-space: nowrap; }
+  .k .h .km { font-size: 9.5px; color: #333; white-space: nowrap; }
+  .m { font-size: 9.5px; color: #333; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 1px; }
   table { width: 100%; border-collapse: collapse; }
-  td { padding: 0.5px 3px 0.5px 0; vertical-align: top; }
-  td.n { width: 1%; padding-right: 2px; text-align: right; color: #555; font-size: 8.5px; font-variant-numeric: tabular-nums; }
+  td { padding: 4px 3px 4px 0; vertical-align: top; }
+  td.n { width: 1%; padding-right: 2px; text-align: right; color: #555; font-size: 9.5px; font-variant-numeric: tabular-nums; }
   td.a { font-weight: bold; white-space: nowrap; width: 1%; }
   td.c { white-space: nowrap; width: 1%; }
   td.s { font-weight: bold; font-variant-numeric: tabular-nums; }
-  td.t { width: 9px; padding: 0; }
-  td.t::after { content: ''; display: inline-block; width: 7px; height: 7px; border: 1px solid #000; margin-top: 2px; }
-  tr + tr td { border-top: 0.5px dotted #bbb; }
-  .f { display: flex; justify-content: space-between; gap: 6px; font-size: 9px; border-top: 0.5px solid #888; margin-top: 1px; padding-top: 1px; }
-  .f b { font-size: 10px; }
+  td.w { width: 20%; min-width: 18mm; padding: 0; border-left: 0.6px solid #999; border-right: 0.6px solid #999; }
+  td.t { width: 15px; padding: 0 0 0 4px; vertical-align: middle; }
+  td.t::after { content: ''; display: block; width: 10px; height: 10px; border: 1px solid #000; }
+  tr + tr td { border-top: 0.5px dotted #999; }
+  tr + tr td.w { border-top: 0.6px solid #999; }
+  .f { display: flex; justify-content: space-between; gap: 6px; font-size: 10.5px; border-top: 0.5px solid #888; margin-top: 1px; padding-top: 1px; }
+  .f b { font-size: 11.5px; }
 `
 const FONT_LINK = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;700&display=swap"/>'
 
@@ -231,7 +255,7 @@ const sampleContd = (w: number) =>
   `<section class="o k" id="kc" style="width:${w}mm"><div class="h"><b>SAMPLE</b><span class="km">ORD-1 · contd.</span></div><table><tr><td class="a">X</td></tr></table></section>`
 
 /** The whole print window: draws, measures, places, then prints itself. */
-export function pickListHtml(orders: PickOrder[], pageSize: PageSize, orientation: Orientation, opts: { autoPrint?: boolean } = {}): string {
+export function pickListHtml(orders: PickOrder[], pageSize: PageSize, orientation: Orientation, opts: { autoPrint?: boolean; colour?: ColourMode } = {}): string {
   const g = geometry(pageSize, orientation)
   const script = `
 (function () {
@@ -253,7 +277,7 @@ export function pickListHtml(orders: PickOrder[], pageSize: PageSize, orientatio
         if (!it.last) node.removeChild(node.querySelector('.f'));
         if (!it.first) {
           node.className += ' k';
-          node.removeChild(node.querySelector('.m'));
+          var m = node.querySelector('.m'); if (m) node.removeChild(m);
           var h = node.querySelector('.h'); var hi = h.querySelector('.hi'); if (hi) h.removeChild(hi);
           var km = document.createElement('span'); km.className = 'km'; km.textContent = node.getAttribute('data-no') + ' · contd.'; h.appendChild(km);
         }
@@ -261,8 +285,18 @@ export function pickListHtml(orders: PickOrder[], pageSize: PageSize, orientatio
       }
     }
     src.parentNode.removeChild(src); sample.parentNode.removeChild(sample);
-    document.title = 'Orders · ' + Math.ceil(cols.length / ${g.columns}) + ' page(s)';
+    var pages = Math.ceil(cols.length / ${g.columns});
+    document.title = 'Orders · ' + pages + ' page(s)';
+    fit(); window.addEventListener('resize', fit);
+    // In the preview frame: tell the screen the pages are placed (Print is enabled then).
+    if (window.parent !== window) window.parent.postMessage({ pickList: 'ready', pages: pages }, '*');
     ${opts.autoPrint === false ? '' : 'window.print();'}
+  }
+  // Screen only: shrink the sheets to the window width (phones). Print is never zoomed.
+  function fit() {
+    var out = document.getElementById('out'); if (!out || !out.firstChild) return;
+    var w = out.firstChild.offsetWidth + 24;
+    document.documentElement.style.setProperty('--fit', String(Math.min(1, window.innerWidth / w)));
   }
   var done = false; function go() { if (!done) { done = true; layout(); } }
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(go);
@@ -278,9 +312,13 @@ ${FONT_LINK}
   .page { display: flex; gap: ${GAP_MM}mm; width: ${g.contentW}mm; height: ${g.columnH}mm; overflow: hidden; break-after: page; }
   .page:last-child { break-after: auto; }
   .col { width: ${g.columnW}mm; flex: none; }
-  @media screen { #out { margin: ${MARGIN_MM}mm auto; width: ${g.contentW}mm; } .page { outline: 1px dashed #ccc; margin-bottom: 6mm; } }
+  @media screen {
+    html, body { background: #d4d4d4; }
+    #out { zoom: var(--fit, 1); padding: 12px 0; }
+    .page { box-sizing: content-box; width: ${g.contentW}mm; height: ${g.pageH - MARGIN_MM * 2}mm; padding: ${MARGIN_MM}mm; margin: 0 auto 12px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+  }
 </style></head><body>
-<div id="src">${orders.map(orderBlock).join('\n')}</div>
+<div id="src">${orders.map((o, i) => orderBlock(o, i, opts.colour)).join('\n')}</div>
 ${sampleContd(g.columnW)}
 <div id="out"></div>
 <script>${script}</script>
@@ -294,14 +332,14 @@ export interface FormatEstimate { pageSize: PageSize; orientation: Orientation; 
  * every column width and placing them as the print does. Best = least paper (an A5 page is half an
  * A4 sheet), then fewer pages. One hidden frame; no network or database.
  */
-export async function estimatePickListPages(orders: PickOrder[]): Promise<FormatEstimate[]> {
+export async function estimatePickListPages(orders: PickOrder[], colour: ColourMode = 'name'): Promise<FormatEstimate[]> {
   if (!orders.length) return []
   const geos = FORMATS.map((f) => ({ ...f, g: geometry(f.pageSize, f.orientation) }))
   const frame = document.createElement('iframe')
   frame.setAttribute('aria-hidden', 'true')
   frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:1600px;height:1200px;border:0;visibility:hidden'
   frame.srcdoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"/>${FONT_LINK}<style>${STYLE} .w{position:absolute;left:0;top:0}</style></head><body>${
-    geos.map((x, n) => `<div class="w" id="w${n}" style="width:${x.g.columnW}mm">${orders.map(orderBlock).join('')}${sampleContd(x.g.columnW).replace('id="kc"', `id="kc${n}"`)}</div>`).join('')
+    geos.map((x, n) => `<div class="w" id="w${n}" style="width:${x.g.columnW}mm">${orders.map((o, i) => orderBlock(o, i, colour)).join('')}${sampleContd(x.g.columnW).replace('id="kc"', `id="kc${n}"`)}</div>`).join('')
   }</body></html>`
   document.body.appendChild(frame)
   try {

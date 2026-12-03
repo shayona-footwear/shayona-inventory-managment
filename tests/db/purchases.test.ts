@@ -157,6 +157,44 @@ describe('purchases: expected stock, carton receiving (integration)', { skip: !h
     await assert.rejects(voidCartonReceipt(h.db, admin, first, 'again'), /already undone/)
     assert.equal(await mismatches(), 0)
   })
+
+  // Owner, 27 Nov 2026: Relaxo bills single pair boxes (mixed 12-pair cartons); each box is scanned on Receive.
+  test('a bill of single pair boxes: each scanned box is received (+1 pair); a carton label never matches it', async () => {
+    const boxBill: ParsedBill = { ...bill, refNo: '0520999997/1200', invoiceNo: 'RV0000000011', totalCartons: 2, totalPairs: 2,
+      lines: [{ ...bill.lines[0], lineNo: 1, sizeFrom: '6', sizeTo: '6', cartons: 2, pairsPerCarton: 1, pairs: 2, mrp: 0, rate: 333, amount: 666, boxes: true }] }
+    const s = await saveBill(h.db, admin, boxBill, { name: 'boxes.pdf', sha256: 'd'.repeat(64) }, 'Flite PU')
+    assert.equal(s.status, 'saved')
+    const box6a = 'A1PUG105G-BRBR0006-0726R10MA0-339.50-1010-Z76BD-1006101797'
+    const box6b = 'A1PUG105G-BRBR0006-0726R10MA0-339.50-1010-Z76BE-1006101796'
+    const c6 = await bal('6', 'carton')
+    const r = await receive(box6a)
+    assert.ok(r.status === 'received' && r.match === 'matched' && r.posted && r.postedPairs === 1 && r.lineCartons === 2 && r.warnings.length === 0, JSON.stringify(r))
+    assert.equal(await bal('6', 'carton'), c6 + 1)
+    assert.equal((await receive(box6a)).status, 'duplicate')
+    assert.equal((await receive(BOX_8)).status, 'rejected') // size 8 is not on any box line
+    const ctn = await receive(carton('PUG105G', 'BRBR', '0006', '1000000020'))
+    assert.ok(ctn.status === 'received' && ctn.match === 'unexpected', JSON.stringify(ctn))
+    // Received without adding stock: ticked off on the bill, no pairs.
+    const r2 = await receiveCarton(h.db, admin, { rawInput: box6b, clientEventId: randomUUID(), addStock: false })
+    assert.ok(r2.status === 'received' && r2.match === 'matched' && !r2.posted && /NOT added/.test(r2.pendingReason ?? ''), JSON.stringify(r2))
+    assert.equal(await bal('6', 'carton'), c6 + 1)
+    assert.equal((await listBills(h.db)).find((x) => x.refNo === '0520999997/1200')?.status, 'received')
+    assert.equal(await mismatches(), 0)
+  })
+
+  test('"Add pairs to stock" off: a multi-size carton is ticked off at once (no assortment step) and adds nothing', async () => {
+    const b2: ParsedBill = { ...bill, refNo: '0520999996/1062', invoiceNo: 'RV0000000012', totalCartons: 1, totalPairs: 30, lines: [{ ...bill.lines[0], cartons: 1, pairs: 30 }] }
+    const saved = await saveBill(h.db, admin, b2, { name: 'b2.pdf', sha256: 'e'.repeat(64) }, 'Flite PU')
+    assert.equal(saved.status, 'saved')
+    const b2Id = saved.status === 'saved' ? saved.id : null
+    const before = await Promise.all(['6', '7', '10'].map((s) => bal(s, 'carton')))
+    const r = await receiveCarton(h.db, admin, { rawInput: carton('PUG105G', 'BRBR', '0610', '1000000030'), clientEventId: randomUUID(), billId: b2Id, addStock: false })
+    assert.ok(r.status === 'received' && r.match === 'matched' && !r.posted && r.refNo === '0520999996/1062', JSON.stringify(r))
+    assert.deepEqual(await Promise.all(['6', '7', '10'].map((s) => bal(s, 'carton'))), before)
+    const posted = await h.db.execute<{ postedAt: string | null }>(sql`SELECT "postedAt" FROM carton_receipts WHERE "billId" = (SELECT id FROM purchase_bills WHERE "refNo" = '0520999996/1062')`)
+    assert.deepEqual(posted.rows.map((x) => x.postedAt), [null])
+    assert.equal(await mismatches(), 0)
+  })
 })
 
 describe('bill mail start date (app setting)', { skip: !harnessEnabled() && 'set TEST_DB_ENV_FILE=.env.local to run' }, () => {
