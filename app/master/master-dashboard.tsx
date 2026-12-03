@@ -3,7 +3,8 @@
 import { useState, useTransition, useEffect, useRef, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { RolePill, fmt, PageHeader } from '../orders/_components/shared'
-import { updateUserRole } from '@/app/actions/users'
+import { Check, Pencil, X } from 'lucide-react'
+import { updateUserName, updateUserRole } from '@/app/actions/users'
 import type { AppRole } from '@/app/actions/users'
 import { VendorsTab } from './vendors-tab'
 import type { Vendor } from './vendors-tab'
@@ -210,8 +211,59 @@ function RoleSelector({ userId, currentRoles, onChange, disabled }: RoleSelector
     </div>
   )
 }
+/** Name with a pencil: admins rename people here (Google gives the first name; it is never overwritten). */
+function NameEditor({ userId, name, onSaved }: { userId: string; name: string | null; onSaved: (userId: string, name: string) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(name ?? '')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, startSaving] = useTransition()
+
+  function open() { setValue(name ?? ''); setError(null); setEditing(true) }
+  function save() {
+    const next = value.replace(/\s+/g, ' ').trim()
+    if (!next) { setError('Enter a name.'); return }
+    if (next === (name ?? '')) { setEditing(false); return }
+    startSaving(async () => {
+      try {
+        const saved = await updateUserName(userId, next)
+        onSaved(userId, saved)
+        setEditing(false)
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not save the name.')
+      }
+    })
+  }
+
+  if (!editing) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        <span>{name ?? '—'}</span>
+        <button type="button" onClick={open} aria-label={`Change name of ${name ?? 'this user'}`} title="Change name"
+          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+          <Pencil className="h-3.5 w-3.5" />
+        </button>
+      </span>
+    )
+  }
+  return (
+    <span className="inline-flex flex-col gap-1">
+      <span className="inline-flex items-center gap-1">
+        <input autoFocus value={value} maxLength={60} disabled={saving} aria-label="Name"
+          onChange={e => { setValue(e.target.value); setError(null) }}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); save() } if (e.key === 'Escape') { e.preventDefault(); setEditing(false) } }}
+          className="h-8 w-44 rounded-md border border-border bg-background px-2 text-sm font-normal text-foreground" />
+        <button type="button" onClick={save} disabled={saving} aria-label="Save name" title="Save"
+          className="rounded p-1.5 text-emerald-600 hover:bg-muted disabled:opacity-50"><Check className="h-4 w-4" /></button>
+        <button type="button" onClick={() => setEditing(false)} disabled={saving} aria-label="Cancel" title="Cancel"
+          className="rounded p-1.5 text-muted-foreground hover:bg-muted disabled:opacity-50"><X className="h-4 w-4" /></button>
+      </span>
+      {error && <span className="text-xs font-normal text-red-500">{error}</span>}
+    </span>
+  )
+}
+
 interface Props {
-  users: { id: string; name: string | null; email: string; role: string | null; createdAt: Date }[]
+  users:{ id: string; name: string | null; email: string; role: string | null; createdAt: Date }[]
   currentUserId: string
   vendors: Vendor[]
   articles: Article[]
@@ -235,7 +287,13 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
   const [articleList, setArticleList] = useState<Article[]>(initialArticles)
   const [setList, setSetList] = useState<OrderSet[]>(initialSets)
 
-  const filteredUsers = applyColumnFilters(users, USER_FILTERS, userFilters)
+  // Names just changed here show at once, before the page data refreshes.
+  const [renamed, setRenamed] = useState<Record<string, string>>({})
+  const userRows = users.map(u => (renamed[u.id] ? { ...u, name: renamed[u.id] } : u))
+  const filteredUsers = applyColumnFilters(userRows, USER_FILTERS, userFilters)
+  function handleNameSaved(userId: string, name: string) {
+    setRenamed(prev => ({ ...prev, [userId]: name }))
+  }
 
   function handleRoleChange(userId: string, role: string) {
     startTransition(async () => {
@@ -327,7 +385,7 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <p className="font-medium text-sm text-foreground">{u.name ?? '—'}</p>
+                        <p className="font-medium text-sm text-foreground"><NameEditor userId={u.id} name={u.name} onSaved={handleNameSaved} /></p>
                         {u.id === currentUserId && (
                           <span className="text-[10px] border-l-2 border-blue-400 pl-1.5 pr-1 py-px font-medium text-blue-500 dark:text-blue-400 tracking-wide">YOU</span>
                         )}
@@ -368,7 +426,7 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
                     {filteredUsers.map(u => (
                       <tr key={u.id} data-list-row className="hover:bg-muted/30 transition-colors">
                         <td className="px-4 py-3 font-medium">
-                          {u.name ?? '—'}
+                          <NameEditor userId={u.id} name={u.name} onSaved={handleNameSaved} />
                           {u.id === currentUserId && (
                             <span className="ml-2 text-[10px] border-l-2 border-blue-400 pl-1.5 pr-1 py-px font-medium text-blue-500 dark:text-blue-400 tracking-wide">YOU</span>
                           )}
