@@ -113,4 +113,13 @@ describe('inventory screen: stock, value, movements, corrections (integration)',
     const mism = await h.db.execute<{ n: number }>(sql`SELECT count(*)::int n FROM stock_balance_mismatches`)
     assert.equal(Number(mism.rows[0].n), 0)
   })
+
+  test('search "204": whole-word matches (name or code) come before 2040, 2042', async () => {
+    for (const [name, code] of [['AB-2040', 'AB2040G'], ['AC-2042', 'AC2042G'], ['ZZ-204', 'ZZ0204G'], ['QQ-9', 'QQ204L']]) {
+      const id = Number((await h.db.execute<{ id: number }>(sql`INSERT INTO articles ("artName","artCode",color,"colorCode") VALUES (${name},${code},'Black','BKBK') RETURNING id`)).rows[0].id)
+      await h.db.execute(sql`INSERT INTO article_sizes ("articleId","sizeLabel","sortOrder") VALUES (${id},'8',1)`)
+    }
+    const { rows } = await listStock(h.db, { search: '204', inStockOnly: false })
+    assert.deepEqual(rows.map((r) => r.artName), ['QQ-9', 'ZZ-204', 'AB-2040', 'AC-2042'])
+  })
 })

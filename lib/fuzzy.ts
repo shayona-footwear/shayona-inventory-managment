@@ -2,16 +2,18 @@
  * Lightweight fuzzy search using Levenshtein distance.
  *
  * Strategy:
- *  1. Exact substring match  → always passes (score 0)
- *  2. Token-level prefix match → passes (score 1)
+ *  1. Substring match → always passes (0 whole text, 1 whole word, 2 starts-with, 3 word-start, 4 inside)
+ *  2. Token-level match → passes (5 whole token, 6 token prefix)
  *  3. Levenshtein distance on each query token vs each field token
  *     — allowed distance scales with token length (1 error per 4 chars)
- *     — if any token pair is within tolerance → passes (score 2+)
+ *     — if any token pair is within tolerance → passes (score 7+)
  *  4. No match → filtered out
  *
  * Returns a numeric score: lower = better match.
  * Returns Infinity when there is no match at all.
  */
+
+import { wordMatch } from './search/word-match'
 
 /** Compute Levenshtein distance between two strings (iterative, O(m*n)). */
 export function levenshtein(a: string, b: string): number {
@@ -55,14 +57,11 @@ export function fuzzyScore(haystack: string, query: string): number {
   const q = query.toLowerCase().trim()
   if (!q) return 0
 
-  // 1. Exact substring — best possible match
-  if (h.includes(q)) {
-    // Rank: starts-with < word-start < substring
-    if (h === q) return 0
-    if (h.startsWith(q)) return 1
-    if (h.split(/[\s_-]+/).some(w => w.startsWith(q))) return 2
-    return 3
-  }
+  // 1. Exact substring — best possible match.
+  // Rank: whole text < whole word (204 in "SS-204", not in "SS-2040") < starts-with < word-start < inside
+  if (h === q) return 0
+  const m = wordMatch(h, q)
+  if (m) return m === 'word' ? 1 : m === 'start' ? 2 : m === 'wordStart' ? 3 : 4
 
   // 2. Split both into tokens and do fuzzy token matching
   const hTokens = h.split(/[\s_\-/]+/).filter(Boolean)
@@ -74,22 +73,23 @@ export function fuzzyScore(haystack: string, query: string): number {
     let bestForToken = Infinity
 
     for (const ht of hTokens) {
-      // Token prefix
+      // Whole token, then token prefix
+      if (ht === qt) { bestForToken = Math.min(bestForToken, 5); continue }
       if (ht.startsWith(qt)) {
-        bestForToken = Math.min(bestForToken, 4)
+        bestForToken = Math.min(bestForToken, 6)
         continue
       }
       // Levenshtein
       const dist = levenshtein(qt, ht)
       if (dist <= tolerance(qt.length)) {
-        bestForToken = Math.min(bestForToken, 5 + dist)
+        bestForToken = Math.min(bestForToken, 7 + dist)
       }
     }
 
     // Also try against the full haystack string (handles no-space article codes like "FL02")
     const distFull = levenshtein(qt, h.slice(0, qt.length + 3))
     if (distFull <= tolerance(qt.length)) {
-      bestForToken = Math.min(bestForToken, 5 + distFull)
+      bestForToken = Math.min(bestForToken, 7 + distFull)
     }
 
     if (bestForToken === Infinity) return Infinity // this token had no match at all

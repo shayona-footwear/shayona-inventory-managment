@@ -18,6 +18,7 @@ import { divisionForArticleCode } from '@/lib/qr-config'
 import { listMissingArticles, type MissingArticle } from '@/lib/catalog/missing-articles'
 import { applyArticleUpload, csvToCells, parseArticleSheet, planArticleUpload, summarise, xlsxToCells, type UploadSummary } from '@/lib/catalog/article-upload'
 import { bumpCatalogueVersion } from '@/lib/catalog/version'
+import { fuzzyScore } from '@/lib/fuzzy'
 
 export type Article = typeof articles.$inferSelect
 
@@ -167,9 +168,14 @@ export async function searchArticleNames(query: string): Promise<string[]> {
   await requirePermission('articles.view')
   const q = normalizeArticleValue(query)
   if (!q) return []
+  // Rank before cutting to 20, so "204" lists SS-204 before SS-2040 (one query, ≤ 300 short names).
   const rows = await db.selectDistinct({ artName: articles.artName }).from(articles)
-    .where(sql`upper(${articles.artName}) LIKE ${`%${q}%`} AND ${articles.active}`).orderBy(asc(articles.artName)).limit(20)
-  return rows.map((row) => row.artName)
+    .where(sql`upper(${articles.artName}) LIKE ${`%${q}%`} AND ${articles.active}`).orderBy(asc(articles.artName)).limit(300)
+  return rows
+    .map((row) => ({ name: row.artName, score: fuzzyScore(row.artName, q) }))
+    .sort((a, b) => a.score - b.score || a.name.localeCompare(b.name, undefined, { numeric: true }))
+    .slice(0, 20)
+    .map((x) => x.name)
 }
 
 /**
