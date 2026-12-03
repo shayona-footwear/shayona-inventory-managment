@@ -25,7 +25,8 @@ describe('compact order print (owner, 24 Nov 2026)', () => {
 
   test('one numbered line per colour, sizes in order, article named once, total and salesman', () => {
     const html = pickListHtml([order], 'A5', 'portrait', { autoPrint: false })
-    assert.match(html, /size: A5 portrait/)
+    // A5 prints at the top of an A4 sheet (owner, 3 Dec 2026): A4 paper, A5's printable area at the top, centred.
+    assert.match(html, /size: A4 portrait; margin: 5mm 36mm 92mm 36mm;/)
     assert.equal((html.match(/<tr><td class="n">/g) ?? []).length, 3) // BKDG, NBCP, BRBR (the hidden "contd." sample is not a line)
     assert.match(html, /<td class="n">1<\/td><td class="a">SS-810<\/td><td class="c">BKDG<\/td><td class="s">6\/2 7\/3<\/td>/)
     assert.match(html, /<td class="n">2<\/td><td class="a"><\/td><td class="c">NBCP<\/td>/) // article not repeated

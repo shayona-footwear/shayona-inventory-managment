@@ -120,7 +120,10 @@ function css(isA5: boolean): string {
   @media screen { html, body { background: #e9e9e9; } body { padding: 12px 0; } }
   body { font-family: Arial, 'Helvetica Neue', Helvetica, sans-serif; font-size: ${base}px; color: #111; line-height: 1.35;
          -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  @page { size: ${isA5 ? 'A5' : 'A4'} portrait; margin: ${isA5 ? '6mm' : '9mm'}; }
+  /* A5 is printed at the TOP of an A4 sheet (owner, 3 Dec 2026: on A4 paper the A5 page came out in the
+     middle). The printable area is exactly A5's (148×210 mm less 6 mm margins); the rest of the sheet is
+     margin: 87 mm below, 31 mm each side. */
+  @page { size: A4 portrait; margin: ${isA5 ? '6mm 37mm 93mm 37mm' : '9mm'}; }
   .bill { break-after: page; }
   .bill:last-child { break-after: auto; }
   /* On screen the page box has the printed width, so the script measures what will print. */
