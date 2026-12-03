@@ -21,7 +21,6 @@ import { addArticleToAssortment } from '@/lib/catalog/assortment-store'
 import { expandSizeRange } from '@/lib/catalog/sizes'
 import { coverRankSql, lineChoices, proposeLineAssortments, type AssortmentChoice } from './assortment-match'
 import { NeedsAssortment, settleLineAssortment, type AssortmentAnswer } from './assortment-entry'
-import { transportOf, type BillTransport } from './safexpress'
 
 export const DAYS_TO_ARRIVE = 5
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -83,8 +82,6 @@ export interface BillRow {
   receivedPairs: number
   pendingStock: number
   grossAmount: number | null
-  /** Safexpress tracking, latest answer (all null until first checked). */
-  transport: BillTransport
 }
 
 /** Bills newest first (open ones, or all). One query. */
@@ -92,7 +89,6 @@ export async function listBills(db: DbOrTx, opts: { open?: boolean; limit?: numb
   const r = await db.execute<Record<string, unknown>>(sql`
     SELECT b.id, b."refNo", b."invoiceNo", b."docType", b."billDate"::text, b."expectedOn"::text, b.division, b.status,
            b."totalCartons", b."totalPairs", b."grossAmount",
-           b."transportWaybill", b."transportStatus", b."transportNote", b."transportAt", b."transportEta"::text, b."transportCheckedAt",
            (b.status IN ('expected', 'partial') AND b."expectedOn" < ${TODAY_IST}) AS overdue,
            coalesce(rc.cartons, 0)::int AS "receivedCartons", coalesce(rc.pairs, 0)::int AS "receivedPairs", coalesce(rc.pending, 0)::int AS "pendingStock"
     FROM purchase_bills b
@@ -108,7 +104,6 @@ export async function listBills(db: DbOrTx, opts: { open?: boolean; limit?: numb
     expectedOn: String(x.expectedOn), division: String(x.division ?? ''), status: String(x.status), overdue: Boolean(x.overdue),
     totalCartons: Number(x.totalCartons), totalPairs: Number(x.totalPairs), receivedCartons: Number(x.receivedCartons),
     receivedPairs: Number(x.receivedPairs), pendingStock: Number(x.pendingStock), grossAmount: x.grossAmount != null ? Number(x.grossAmount) : null,
-    transport: transportOf(x),
   }))
 }
 
@@ -222,7 +217,6 @@ async function listBillsById(db: DbOrTx, billId: number) {
   const r = await db.execute<Record<string, unknown>>(sql`
     SELECT b.id, b."refNo", b."invoiceNo", b."docType", b."billDate"::text, b."expectedOn"::text, b.division, b.status,
            b."totalCartons", b."totalPairs", b."grossAmount", b."soNo", b."poNo", b."fileName", b."uploadedByName",
-           b."transportWaybill", b."transportStatus", b."transportNote", b."transportAt", b."transportEta"::text, b."transportCheckedAt",
            (b.status IN ('expected', 'partial') AND b."expectedOn" < ${TODAY_IST}) AS overdue,
            (SELECT count(*) FROM carton_receipts c WHERE c."billId" = b.id AND c.status = 'active')::int AS "receivedCartons",
            (SELECT coalesce(sum(l."pairsPerCarton"), 0) FROM carton_receipts c JOIN purchase_bill_lines l ON l.id = c."billLineId" WHERE c."billId" = b.id AND c.status = 'active')::int AS "receivedPairs",
@@ -233,7 +227,6 @@ async function listBillsById(db: DbOrTx, billId: number) {
     expectedOn: String(x.expectedOn), division: String(x.division ?? ''), status: String(x.status), overdue: Boolean(x.overdue),
     totalCartons: Number(x.totalCartons), totalPairs: Number(x.totalPairs), receivedCartons: Number(x.receivedCartons),
     receivedPairs: Number(x.receivedPairs), pendingStock: Number(x.pendingStock), grossAmount: x.grossAmount != null ? Number(x.grossAmount) : null,
-    transport: transportOf(x),
     soNo: (x.soNo as string) ?? null, poNo: (x.poNo as string) ?? null, fileName: (x.fileName as string) ?? null, uploadedByName: String(x.uploadedByName ?? ''),
   }))
 }

@@ -146,23 +146,3 @@ for step 1; 1 transaction (~12–16 statements) to receive.
 
 All scanners (warehouse, Direct Billing, order billing, receive) start the camera only when
 "Scan with camera" is tapped.
-
-## Transport: where the goods are (Safexpress), 2 Dec 2026
-
-Relaxo sends every bill through Safexpress. The Bills list shows, per open bill, what Safexpress
-last said: Booked / In transit (latest hub) / In Surat / Out for delivery / Delivered, with
-Safexpress's expected delivery date; the bill window adds the waybill (the "GR No" on Relaxo's
-dispatch sheet). Filter "Transport" picks e.g. all bills "In Surat".
-
-- **Lookup**: by the bill's RV invoice number (already read from the proforma PDF), on the service
-  behind safexpress.com's public tracking (`lib/purchases/safexpress.ts`). ~0.35 s per bill, no login.
-  The newer service on that page takes 20–47 s by invoice and mostly times out — not used.
-  Undocumented: if Safexpress changes it, "Check transport" shows an error; nothing else is affected.
-- **When**: "Check transport" on the Bills tab, and once when Purchases opens if nobody checked for
-  2 hours. No polling. Asks only open bills of the last 30 days not yet delivered (max 80), 6 at a
-  time, 12 s limit each. A delivered bill is never asked again.
-- **Cost per check**: 1 read + 1 write (all answers in one UPDATE), POST /api/purchases/transport.
-  Measured on dev: 31 bills in 1.8 s.
-- **Kept**: latest answer only, on purchase_bills (migration 0024: transportWaybill, transportStatus,
-  transportNote, transportAt, transportEta, transportCheckedAt). A bill Safexpress does not answer
-  for keeps its previous status. Stock and receiving never depend on these columns.
