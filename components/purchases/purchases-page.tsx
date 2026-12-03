@@ -141,7 +141,7 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
           </TabsContent>
           <TabsContent value="receive">
             {tab === 'receive' && (canReceive
-              ? <ReceiveTab onReceived={refreshSoon} onOpenBill={setOpenBill} />
+              ? <ReceiveTab canManage={canManage} onReceived={refreshSoon} onOpenBill={setOpenBill} />
               : <p className="text-center py-10 text-sm text-muted-foreground">Receiving cartons needs the warehouse, supervisor or admin role.</p>)}
           </TabsContent>
           <TabsContent value="expected">
@@ -434,12 +434,14 @@ function BillDialog({ billId, canManage, onClose, onChanged }: { billId: number;
                       <span className="text-[11px] text-muted-foreground w-5">{l.lineNo}</span>
                       <span className="font-medium">{l.articleName ?? l.articleCode}</span>
                       <span className="text-muted-foreground font-mono text-xs">{l.articleCode} {l.colourCode} · {l.sizeFrom === l.sizeTo ? `size ${l.sizeTo}` : `${l.sizeFrom}–${l.sizeTo}`}{l.packLetter ? ` ${l.packLetter}` : ''}</span>
-                      <span className="text-xs text-muted-foreground">· {l.pairsPerCarton}/ctn · MRP ₹{l.mrp}</span>
-                      <span className={`ml-auto text-xs tabular-nums font-semibold ${complete ? 'text-green-700 dark:text-green-400' : ''}`}>{l.receivedCartons}/{l.cartons} ctn</span>
+                      <span className="text-xs text-muted-foreground">{l.pairsPerCarton === 1 ? '· single pair boxes · MRP not on bill' : `· ${l.pairsPerCarton}/ctn · MRP ₹${l.mrp}`}</span>
+                      <span className={`ml-auto text-xs tabular-nums font-semibold ${complete ? 'text-green-700 dark:text-green-400' : ''}`}>{l.receivedCartons}/{l.cartons} {l.pairsPerCarton === 1 ? 'boxes' : 'ctn'}</span>
                     </div>
                     <div className="pl-7 mt-1 text-[11px] text-muted-foreground space-y-0.5">
                       {!l.articleName && <p className="text-amber-700 dark:text-amber-400">Article not in the article master — cartons are checked against the bill; stock comes from scanning their boxes.</p>}
-                      {l.sizeFrom === l.sizeTo ? (
+                      {l.pairsPerCarton === 1 ? (
+                        <p>Scan each pair box on Receive (they come mixed in cartons){l.receivedCartons ? ` · ${l.postedCartons} of ${l.receivedCartons} received box(es) added stock` : ''}</p>
+                      ) : l.sizeFrom === l.sizeTo ? (
                         <p>Single-size carton: {l.pairsPerCarton} pairs of size {l.sizeTo}{l.receivedCartons ? ` · ${l.postedCartons} of ${l.receivedCartons} received carton(s) added stock` : ''}</p>
                       ) : l.assortment ? (
                         <p>Proposed assortment: {l.assortment.segment} v{l.assortment.version} · <span className="font-mono">{formatSizes(l.assortment.sizes)}</span> (each carton is confirmed at receiving){l.receivedCartons ? ` · ${l.postedCartons} of ${l.receivedCartons} received carton(s) added stock` : ''}</p>
@@ -535,8 +537,13 @@ interface LogItem { id: string; raw: string; at: number; pending: boolean; out?:
 interface Ask { id: string; raw: string; ask: ConfirmCarton }
 const PENDING_KEY = 'shayona.receive.waitingCartons'
 
-function ReceiveTab({ onReceived, onOpenBill }: { onReceived: () => void; onOpenBill: (id: number) => void }) {
+function ReceiveTab({ canManage, onReceived, onOpenBill }: { canManage: boolean; onReceived: () => void; onOpenBill: (id: number) => void }) {
   const [openBills, setOpenBills] = useState<BillRow[]>([])
+  // Owner, 27 Nov 2026: receive cartons without adding their pairs to stock (admin / supervisor).
+  // On by default and back on whenever this tab opens again; never remembered.
+  const [addStock, setAddStock] = useState(true)
+  const addStockRef = useRef(true)
+  useEffect(() => { addStockRef.current = addStock }, [addStock])
   const [billId, setBillId] = useState<number | ''>('')
   const [log, setLog] = useState<LogItem[]>([])
   const [manualOpen, setManualOpen] = useState(false)
@@ -563,7 +570,7 @@ function ReceiveTab({ onReceived, onOpenBill }: { onReceived: () => void; onOpen
   const [restoring, setRestoring] = useState<Record<string, string>>({})
   const request = useCallback((raw: string, id: string) => {
     setLog((l) => [{ id, raw, at: Date.now(), pending: true }, ...l].slice(0, 100))
-    receiveCartonAction({ rawInput: raw, clientEventId: id, billId: billRef.current || null })
+    receiveCartonAction({ rawInput: raw, clientEventId: id, billId: billRef.current || null, addStock: addStockRef.current })
       .then((out) => {
         setRestoring((r) => { if (!(id in r)) return r; const n = { ...r }; delete n[id]; return n })
         if (out.status === 'confirm') {
@@ -605,7 +612,7 @@ function ReceiveTab({ onReceived, onOpenBill }: { onReceived: () => void; onOpen
     if (!current) return
     setAskBusy(true); setAskError('')
     try {
-      const out = await receiveCartonAction({ rawInput: current.raw, clientEventId: current.id, billId: billRef.current || null, answer: a })
+      const out = await receiveCartonAction({ rawInput: current.raw, clientEventId: current.id, billId: billRef.current || null, answer: a, addStock: addStockRef.current })
       if (out.status === 'confirm') { setAsks((q) => [{ ...q[0], ask: out }, ...q.slice(1)]); setAskError('The bill changed meanwhile — check again.'); return }
       settle(current.id, out)
       setAsks((q) => q.slice(1))
@@ -665,6 +672,17 @@ function ReceiveTab({ onReceived, onOpenBill }: { onReceived: () => void; onOpen
           </button>
         )}
       </div>
+      {canManage && (
+        <label className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${addStock ? 'border-border' : 'border-amber-400 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-200'}`}>
+          <input type="checkbox" checked={addStock} onChange={(e) => { setAddStock(e.target.checked); focusScan() }} className="mt-0.5 h-4 w-4" />
+          <span>
+            <span className="font-semibold">Add pairs to stock</span>
+            {addStock
+              ? <span className="text-muted-foreground"> — each received carton adds its pairs to inventory.</span>
+              : <span> — OFF: cartons are only ticked off on the bill; their pairs are NOT added to inventory (and never added later).</span>}
+          </span>
+        </label>
+      )}
       <form onSubmit={(e) => { e.preventDefault(); submitScan() }}>
         <label htmlFor="receive-scan" className="sr-only">Scan carton</label>
         <div className={`flex h-12 items-center gap-2.5 rounded-xl border-2 bg-background px-3 transition-colors ${scanFocused ? 'border-primary' : 'border-border'}`}>
@@ -686,7 +704,7 @@ function ReceiveTab({ onReceived, onOpenBill }: { onReceived: () => void; onOpen
         </div>
       </form>
       <p className="text-[11px] text-muted-foreground">
-        {manualOpen ? 'Manual entry: scan one pair box from the carton (scanner or camera).' : 'Scan the outer carton label with the barcode scanner, or use the camera. Label damaged? Use Manual entry.'}
+        {manualOpen ? 'Manual entry: scan one pair box from the carton (scanner or camera).' : 'Scan the outer carton label with the barcode scanner, or use the camera — or each pair box, for bills of single boxes. Label damaged? Use Manual entry.'}
       </p>
       {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
       <div className={`relative overflow-hidden rounded-xl border border-border bg-black ${active ? '' : 'hidden'}`}>
@@ -694,7 +712,7 @@ function ReceiveTab({ onReceived, onOpenBill }: { onReceived: () => void; onOpen
       </div>
       {manualOpen && (
         <ManualCartonPanel registerBoxHandler={registerBoxHandler} cameraActive={active} onStartCamera={start}
-          onResult={addManualResult} onClose={() => setManualOpen(false)} />
+          onResult={addManualResult} onClose={() => setManualOpen(false)} addStock={addStock} />
       )}
 
       {current && <ConfirmCartonCard key={current.id} ask={current.ask} waiting={asks.length - 1} busy={askBusy} error={askError} onAnswer={answer} />}

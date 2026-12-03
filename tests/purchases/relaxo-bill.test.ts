@@ -88,6 +88,39 @@ describe('Relaxo bill reader', () => {
     assert.deepEqual(r.bill.lines.map((l) => [l.sizeFrom, l.sizeTo, l.pairsPerCarton]), [['7', '7', 24], ['8', '10', 24]])
   })
 
+  test('bill of single pair boxes (A1 + box code, no carton count, no MRP, pairs-only total)', () => {
+    // Shape of bill 0520432596 (23 Nov 2026): descriptions wrap, one line ends ", /5", line 6 on page 2.
+    const p1 = [
+      'PERFORMA INVOICE', 'RELAXO FOOTWEARS LIMITED', '12345678', 'RV0626000003', '23.11.2026', '502200001,', '23.11.2026,', '0520432596/1200',
+      '1 64041110 A1SX0247L-BKPC0004, SPARX SHOES 247 L, BLACK', 'PEACH, 0004 /3', 'A 1 3 666.00 1998.00 179.82', '9.00 %',
+      '0.00 0.00 1818.18 0.00 0.00 90.91', '5.00 %', '0.00 1909.09',
+      '2 64041110 A1SX0247L-BKPC0005, SPARX SHOES 247 L, BLACK', 'PEACH, 0005 /4', 'A 1 4 632.65 2530.60 227.75',
+      '3 64041110 A1SX0247L-BKPC0005, SPARX SHOES 247 L, BLACK', 'PEACH, 0005 , /5', 'A 1 5 666.00 3330.00 299.70',
+      '4 64041110 A1SX0247L-TUPC0004, SPARX SHOES 247 L,', 'T.PURPLE/PEACH, 0004 /9', 'A 1 9 666.00 5994.00 539.46',
+      '5 64041110 A1SX0247L-TUPC0005, SPARX SHOES 247 L,', 'T.PURPLE/PEACH, 0005 /2', 'A 1 2 666.00 1332.00 119.88 0.00 0.00 1212.12 0.00 0.00 60.61 0.00 1272.73',
+    ].join('\n')
+    const p2 = [
+      'PERFORMA INVOICE', '9.00 % 5.00 %',
+      '6 64041110 A1SX0247L-TUPC0005, SPARX SHOES 247 L,', 'T.PURPLE/PEACH, 0005 , /1', 'A 1 1 666.00 666.00 59.94',
+      'Total 24 15,850.60 1,426.55 0.00 0.00 14424.05 0 0 721.21 0.00 15145.26',
+    ].join('\n')
+    const r = parseRelaxoBill([p1, p2])
+    assert.ok(r.ok, JSON.stringify(r))
+    if (!r.ok) return
+    assert.deepEqual([r.bill.totalCartons, r.bill.totalPairs, r.bill.grossAmount], [24, 24, 15145.26])
+    assert.deepEqual(r.bill.lines.map((l) => [l.articleCode, l.colourCode, l.sizeFrom, l.sizeTo, l.cartons, l.pairsPerCarton, l.pairs, l.mrp, l.rate, l.boxes]), [
+      ['SX0247L', 'BKPC', '4', '4', 3, 1, 3, 0, 666, true],
+      ['SX0247L', 'BKPC', '5', '5', 4, 1, 4, 0, 632.65, true],
+      ['SX0247L', 'BKPC', '5', '5', 5, 1, 5, 0, 666, true],
+      ['SX0247L', 'TUPC', '4', '4', 9, 1, 9, 0, 666, true],
+      ['SX0247L', 'TUPC', '5', '5', 2, 1, 2, 0, 666, true],
+      ['SX0247L', 'TUPC', '5', '5', 1, 1, 1, 0, 666, true],
+    ])
+    assert.equal(r.bill.lines[3].description, 'SPARX SHOES 247 L, T.PURPLE/PEACH, 0005'.replace('0005', '0004'))
+    assert.equal(divisionForArticleCode(r.bill.lines[0].articleCode), 'Sparx')
+    assert.match(r.warnings.join(), /All lines are single pair boxes/)
+  })
+
   test('refuses a bill whose lines do not add up to its total', () => {
     const r = parseRelaxoBill([page1, page2.replace('Total 5 186', 'Total 6 186')])
     assert.equal(r.ok, false)

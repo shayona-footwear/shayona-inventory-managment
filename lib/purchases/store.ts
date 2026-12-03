@@ -361,22 +361,29 @@ export type ReceiveOutcome =
  * Single-size and unexpected cartons are recorded at once. One transaction per call (the confirm
  * step only reads); a retried clientEventId returns the original result.
  */
-export async function receiveCarton(db: Db, actor: Actor, input: { rawInput: string; clientEventId: string; billId?: number | null; answer?: AssortmentAnswer | null }): Promise<ReceiveOutcome> {
+export async function receiveCarton(db: Db, actor: Actor, input: { rawInput: string; clientEventId: string; billId?: number | null; answer?: AssortmentAnswer | null; addStock?: boolean }): Promise<ReceiveOutcome> {
   if (!UUID_RE.test(input.clientEventId)) throw new Error('Invalid request.')
+  // Owner, 27 Nov 2026: "receive without adding stock" — the carton is ticked off on the bill but its
+  // pairs are not posted (already counted, or stock comes from scanning its boxes). Never posted later.
+  const addStock = input.addStock !== false
   const raw = String(input.rawInput ?? '').trim()
   const p = parseQr(raw)
-  if (p.kind !== 'carton') return { status: 'rejected', message: p.kind === 'box' ? 'This is a box label. Scan the outer carton label.' : 'Not a carton label.' }
-  if (p.status === 'invalid' || p.status === 'unrecognised') return { status: 'rejected', message: p.issues.find((i) => i.severity === 'error')?.message ?? 'Carton label not readable.' }
+  // A pair box is received only against a bill line of single boxes (Relaxo bills them since Nov 2026).
+  const isBox = p.kind === 'box'
+  if (!isBox && p.kind !== 'carton') return { status: 'rejected', message: 'Not a carton label.' }
+  if (p.status === 'invalid' || p.status === 'unrecognised') return { status: 'rejected', message: p.issues.find((i) => i.severity === 'error')?.message ?? (isBox ? 'Box label not readable.' : 'Carton label not readable.') }
   const art = normalizeArticleValue(p.fields.articleCode?.value ?? '')
   const col = normalizeArticleValue(p.fields.colourCode?.value ?? '')
-  const from = p.fields.sizeFrom?.value ?? ''
-  const to = p.fields.sizeTo?.value ?? ''
-  const pack = (p.fields.packCode?.value ?? '').toUpperCase()
+  const from = (isBox ? p.fields.size?.value : p.fields.sizeFrom?.value) ?? ''
+  const to = (isBox ? p.fields.size?.value : p.fields.sizeTo?.value) ?? ''
+  const pack = isBox ? '' : (p.fields.packCode?.value ?? '').toUpperCase()
   const mrp = p.fields.mrp?.value ?? null
-  if (!art || !col || !from || !to) return { status: 'rejected', message: 'The carton label is missing the article, colour or size range.' }
-  const key = p.dedupeKey ?? `raw:${p.payload}`
-  const label = `${art} ${col} ${from}–${to}${pack ? ` ${pack}` : ''}`
+  if (!art || !col || !from || !to) return { status: 'rejected', message: isBox ? 'The box label is missing the article, colour or size.' : 'The carton label is missing the article, colour or size range.' }
   const warnings: string[] = []
+  // A box without a unique number cannot be told apart from its twin: each scan counts (the line caps it).
+  if (isBox && !p.dedupeKey) warnings.push('This box label has no unique number — scanning the same box twice counts it twice.')
+  const key = p.dedupeKey ?? (isBox ? `raw:${p.payload}:${input.clientEventId}` : `raw:${p.payload}`)
+  const label = isBox ? `Box ${art} ${col} size ${from}` : `${art} ${col} ${from}–${to}${pack ? ` ${pack}` : ''}`
 
   return db.transaction(async (tx) => {
     const replay = await tx.execute<{ id: number; match: string; billId: number | null }>(sql`SELECT id, match, "billId" FROM carton_receipts WHERE "clientEventId" = ${input.clientEventId}::uuid`)
@@ -391,6 +398,11 @@ export async function receiveCarton(db: Db, actor: Actor, input: { rawInput: str
       if (h.match === 'stocktake') return { status: 'duplicate', label, message: `Already counted in stocktake by ${h.userName || 'someone'} at ${at} — it is in stock. Undo it in the Warehouse Scanner first if it belongs to a bill.` } as const
       return { status: 'duplicate', label, message: `Already received${h.refNo ? ` on bill ${h.refNo}` : ''} by ${h.userName || 'someone'} at ${at}.` } as const
     }
+    if (isBox && p.dedupeKey) {
+      // A box counted in the godown stocktake is already in stock.
+      const counted = await tx.execute<{ userName: string }>(sql`SELECT "userName" FROM scan_events WHERE "dedupeKey" = ${p.dedupeKey} AND status = 'active' LIMIT 1`)
+      if (counted.rows[0]) return { status: 'duplicate', label, message: `Already scanned in the Warehouse Scanner by ${counted.rows[0].userName || 'someone'} — it is in stock.` } as const
+    }
     // Oldest open line that still expects a carton like this one; lock it so two receivers cannot over-receive.
     const cand = await tx.execute<{ id: number; billId: number; refNo: string; mrp: string; cartons: number; received: number; lineNo: number; division: string; pairsPerCarton: number; assortmentId: number | null }>(sql`
       SELECT l.id, l."billId", b."refNo", l.mrp, l.cartons, l."lineNo", b.division, l."pairsPerCarton", l."assortmentId",
@@ -398,17 +410,22 @@ export async function receiveCarton(db: Db, actor: Actor, input: { rawInput: str
       FROM purchase_bill_lines l JOIN purchase_bills b ON b.id = l."billId"
       WHERE b.status IN ('expected', 'partial') AND l."articleCode" = ${art} AND l."colourCode" = ${col}
         AND l."sizeFrom" = ${from} AND l."sizeTo" = ${to} ${pack ? sql`AND l."packLetter" = ${pack}` : sql``}
+        AND ${isBox ? sql`l."pairsPerCarton" = 1` : sql`l."pairsPerCarton" <> 1`}
         AND l.cartons > (SELECT count(*) FROM carton_receipts c WHERE c."billLineId" = l.id AND c.status = 'active')
       ORDER BY (b.id = ${input.billId ?? -1}) DESC, (${mrp}::numeric IS NOT NULL AND l.mrp = ${mrp}::numeric) DESC, b."expectedOn", b.id, l."lineNo"
       LIMIT 1
       FOR UPDATE OF l`)
     const line = cand.rows[0]
+    // Boxes are never recorded as unexpected: a stray box is not a carton.
+    if (isBox && !line) return { status: 'rejected', message: `${label}: no open bill lists this as a single box (or all are received). Scan the outer carton label.` } as const
     // Owner's guess (19 Nov 2026): "A" = regular stock; another letter (e.g. "B") may be factory seconds.
     if (pack && pack !== 'A') warnings.push(`Pack letter "${pack}" (not A) — possibly factory seconds; check the carton.`)
-    if (line && mrp != null && Number(line.mrp) !== mrp) warnings.push(`Label MRP ₹${mrp} differs from the bill's ₹${Number(line.mrp)}.`)
+    // MRP 0 = not printed on the bill (single boxes).
+    if (line && mrp != null && Number(line.mrp) > 0 && Number(line.mrp) !== mrp) warnings.push(`Label MRP ₹${mrp} differs from the bill's ₹${Number(line.mrp)}.`)
     if (line && input.billId && Number(line.billId) !== input.billId) warnings.push(`Not on the chosen bill — matched to bill ${line.refNo}.`)
-    // Multi-size carton: the receiver confirms (or chooses / enters) its assortment first.
-    if (line && from !== to) {
+    // Multi-size carton: the receiver confirms (or chooses / enters) its assortment first — only when its
+    // pairs go into stock (the assortment decides the sizes); received without stock it is just ticked off.
+    if (line && from !== to && addStock) {
       if (!input.answer) {
         const ch = (await lineChoices(tx, { lineIds: [Number(line.id)] })).get(Number(line.id))
         const range = expandSizeRange(from, to)
@@ -439,16 +456,20 @@ export async function receiveCarton(db: Db, actor: Actor, input: { rawInput: str
     const receiptId = Number(ins.rows[0].id)
     if (line) {
       await refreshBillStatus(tx, Number(line.billId))
-      await postReceivedCartons(tx, actor, [receiptId])
+      if (addStock) await postReceivedCartons(tx, actor, [receiptId])
     }
-    await audit(tx, { actor, action: 'carton.received', entityType: 'carton_receipt', entityId: receiptId, after: { label, match: line ? 'matched' : 'unexpected', billId: line?.billId ?? null } })
-    return outcomeFor(tx, receiptId, label, warnings)
+    await audit(tx, { actor, action: 'carton.received', entityType: 'carton_receipt', entityId: receiptId, after: { label, match: line ? 'matched' : 'unexpected', billId: line?.billId ?? null, box: isBox || undefined, stockAdded: line ? addStock : undefined } })
+    const out = await outcomeFor(tx, receiptId, label, warnings)
+    return out.status === 'received' && out.match === 'matched' && !addStock ? { ...out, pendingReason: NO_STOCK_REASON } : out
   })
 }
+
+export const NO_STOCK_REASON = 'Ticked off on the bill. Pairs NOT added to stock ("Add pairs to stock" was off).'
 
 export async function outcomeFor(tx: DbOrTx, receiptId: number, label: string, warnings: string[]): Promise<ReceiveOutcome> {
   const r = await tx.execute<Record<string, unknown>>(sql`
     SELECT c.id, c.match, c."billId", b."refNo", l."lineNo", l.cartons, c."postedAt", c."postedPairs", l."assortmentId", (l."sizeFrom" = l."sizeTo") AS single,
+           (l."pairsPerCarton" = 1) AS box,
            (SELECT count(*) FROM carton_receipts x WHERE x."billLineId" = c."billLineId" AND x.status = 'active')::int AS received
     FROM carton_receipts c LEFT JOIN purchase_bills b ON b.id = c."billId" LEFT JOIN purchase_bill_lines l ON l.id = c."billLineId"
     WHERE c.id = ${receiptId}`)
@@ -458,7 +479,9 @@ export async function outcomeFor(tx: DbOrTx, receiptId: number, label: string, w
   return {
     status: 'received', receiptId, match: 'matched', refNo: String(x.refNo), billId: Number(x.billId), lineNo: Number(x.lineNo),
     lineReceived: Number(x.received), lineCartons: Number(x.cartons), posted, postedPairs: Number(x.postedPairs ?? 0), warnings, label,
-    pendingReason: posted ? null : x.assortmentId == null && x.single !== true
+    pendingReason: posted ? null : x.box === true
+      ? 'Ticked off on the bill. This article, colour or size is not in the article master, so the pair was not added to stock. Add it to the master, then undo this box on the bill and scan it again.'
+      : x.assortmentId == null && x.single !== true
       ? 'Checked against the bill. No carton assortment for this line, so stock comes from scanning its boxes.'
       : 'Checked against the bill. Article or size not in the article master, so stock comes from scanning its boxes.',
   }

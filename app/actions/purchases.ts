@@ -2,7 +2,8 @@
 
 import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
-import { requirePermission } from '@/lib/authz'
+import { AuthError, requirePermission } from '@/lib/authz'
+import { hasPermission } from '@/lib/permissions'
 import * as store from '@/lib/purchases/store'
 import { manualCartonOptions, receiveManualCarton, type ManualOptions, type ManualReceiveInput, type ManualReceiveOutcome } from '@/lib/purchases/manual-carton'
 import { SETTING_BILL_MAIL_START, getSetting, setSetting } from '@/lib/settings'
@@ -44,10 +45,16 @@ export async function getOpenBills(): Promise<store.BillRow[]> {
  * Receive a scanned carton. First call (no answer): a multi-size carton comes back as 'confirm'
  * with its proposed assortment (reads only). Second call with the answer: saved and posted.
  */
-export async function receiveCartonAction(input: { rawInput: string; clientEventId: string; billId?: number | null; answer?: AssortmentAnswer | null }): Promise<store.ReceiveOutcome> {
+export async function receiveCartonAction(input: { rawInput: string; clientEventId: string; billId?: number | null; answer?: AssortmentAnswer | null; addStock?: boolean }): Promise<store.ReceiveOutcome> {
   const u = await requirePermission('purchases.receive')
+  noStockAllowed(u.roles, input.addStock)
   const out = await store.receiveCarton(db, actorOf(u), input)
   return out
+}
+
+/** Receiving without adding stock changes inventory: admin / supervisor only (purchases.manage too). */
+function noStockAllowed(roles: Parameters<typeof hasPermission>[0], addStock: boolean | undefined) {
+  if (addStock === false && !hasPermission(roles, 'purchases.manage')) throw new AuthError('FORBIDDEN')
 }
 
 /** Manual carton entry, step 1: read a pair box from the carton; list the invoice lines it fits. 2 reads. */
@@ -59,6 +66,7 @@ export async function manualCartonOptionsAction(rawBox: string): Promise<ManualO
 /** Manual carton entry, step 2: receive the carton against the chosen invoice line. 1 transaction. */
 export async function receiveManualCartonAction(input: ManualReceiveInput): Promise<ManualReceiveOutcome> {
   const u = await requirePermission('purchases.receive')
+  noStockAllowed(u.roles, input.addStock)
   return receiveManualCarton(db, actorOf(u), input)
 }
 
