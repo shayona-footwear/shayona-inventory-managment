@@ -1174,11 +1174,11 @@ Why is it cancelled?`)
                   className="w-full text-left rounded-xl border border-border bg-card p-4 hover:bg-muted/30 transition-colors cursor-pointer"
                 >
                   <div className="flex items-start justify-between gap-2 mb-3">
-                    <div>
+                    <div className="min-w-0">
                       <button type="button" data-row-open onClick={e => { e.stopPropagation(); handleViewOrder(order) }} className="rounded text-left font-medium text-sm hover:underline">{order.shopkeeperName}</button>
                       <p className="font-mono text-xs text-muted-foreground mt-0.5">{order.orderNumber}</p>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       {order.isEmergency && <DirectBillBadge />}
                       <StatusPill status={order.status} />
                     </div>
@@ -1379,16 +1379,17 @@ Why is it cancelled?`)
                               <button type="button" data-row-open onClick={e => { e.stopPropagation(); setPreviewOrder(order) }} className="min-w-0 truncate rounded text-left text-sm font-medium text-foreground leading-snug hover:underline">{order.shopkeeperName}</button>
                               {order.isEmergency && <DirectBillBadge />}
                             </div>
-                            <div className="flex items-center gap-2 mt-0.5">
-                              {order.billNo && <span className="text-[11px] font-bold text-foreground">{`Bill ${order.billNo}`}</span>}
-                              <span className="font-mono text-[11px] text-muted-foreground">{order.orderNumber}</span>
-                              <span className="text-[11px] text-muted-foreground">·</span>
-                              <span className="text-[11px] text-muted-foreground">{fmt(order.billedAt)}</span>
+                            {/* Each piece stays whole; on a narrow phone the date drops to its own line. */}
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+                              {order.billNo && <span className="whitespace-nowrap font-bold text-foreground">{`Bill ${order.billNo}`}</span>}
+                              <span className="whitespace-nowrap font-mono">{order.orderNumber}</span>
+                              <span className="whitespace-nowrap">{fmt(order.billedAt)}</span>
                             </div>
                           </div>
 
-                          {/* Right side */}
+                          {/* Right side: pairs over paid on a phone (frees width for the party name), side by side from sm. */}
                           <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-2">
                             {loading && (
                               <svg className="w-3.5 h-3.5 text-muted-foreground animate-spin" fill="none" viewBox="0 0 24 24">
                                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
@@ -1396,12 +1397,13 @@ Why is it cancelled?`)
                               </svg>
                             )}
                             {!loading && pairs !== null && (
-                              <span className="inline-flex items-center rounded-full bg-blue-100 dark:bg-blue-900/30 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-blue-700 dark:text-blue-400">
+                              <span className="inline-flex items-center whitespace-nowrap rounded-full bg-blue-100 dark:bg-blue-900/30 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-blue-700 dark:text-blue-400">
                                 {`${pairs} ${pairs === 1 ? 'pair' : 'pairs'}`}
                               </span>
                             )}
                             {/* No status label: every bill in Receipts is billed (owner, 24 Nov 2026). Paid / part-paid / unpaid instead. */}
                             {!loading && <PaidBadge total={order.billTotalPaise} unpaid={order.unpaidPaise} />}
+                            </div>
                             {/* Chevron hint */}
                             <svg className="w-3.5 h-3.5 text-muted-foreground/50 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
@@ -2602,7 +2604,7 @@ Why is it cancelled?`)
 /** Small mark for a bill made without the picker (Direct bill). */
 function DirectBillBadge() {
   return (
-    <span title="Direct bill (no picker)" className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+    <span title="Direct bill (no picker)" className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
       ⚡ Direct
     </span>
   )
