@@ -695,6 +695,13 @@ export const purchaseBills = pgTable('purchase_bills', {
   receivedAt:     timestamp('receivedAt', { withTimezone: true }),
   cancelledAt:    timestamp('cancelledAt', { withTimezone: true }),
   cancelReason:   text('cancelReason'),
+  // Safexpress tracking, latest answer only (migration 0024, lib/purchases/safexpress.ts).
+  transportWaybill:   text('transportWaybill'),
+  transportStatus:    text('transportStatus'),
+  transportNote:      text('transportNote'),
+  transportAt:        timestamp('transportAt', { withTimezone: true }),
+  transportEta:       text('transportEta'),
+  transportCheckedAt: timestamp('transportCheckedAt', { withTimezone: true }),
 }, (t) => [
   uniqueIndex('purchase_bills_ref_unique').on(t.refNo),
   uniqueIndex('purchase_bills_file_unique').on(t.fileSha256),
