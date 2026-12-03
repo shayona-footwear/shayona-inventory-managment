@@ -1,27 +1,26 @@
 'use client'
 
 // Reports (owner, 27 Nov 2026; design: redesign canvas "Reports → Sales"). Tabs are added one at a
-// time as they are built; Sales is first. Every figure comes from the amounts saved on the bills.
-// A period or filter change is ONE request (GET /api/reports?view=sales); the old figures stay on
-// screen, dimmed, until the new ones arrive. docs/architecture/reports.md.
+// time as they are built: Sales (admin, accountant), Pickers (admin, accountant, supervisor; 1 Dec).
+// Every figure comes from the amounts saved on the bills. A period or filter change is ONE request
+// (GET /api/reports); the old figures stay on screen, dimmed, until the new ones arrive.
+// docs/architecture/reports.md.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { PageHeader } from '@/app/orders/_components/shared'
 import { PageNav } from '@/components/page-nav'
-import { PERIODS, PERIOD_LABEL, periodRange, rangeText, type Period, type PeriodRange } from '@/lib/reports/periods'
+import { useHashTab } from '@/lib/use-hash-tab'
+import { periodRange, rangeText, type Period, type PeriodRange } from '@/lib/reports/periods'
 import type { RetailerRow, SalesReport } from '@/lib/reports/sales'
+import type { PickerReport } from '@/lib/reports/pickers'
 import { KIND_LABEL, divisionLabel } from '@/lib/reports/sales-labels'
+import { PeriodBar, card, getJson, inputCls, n, rs } from './shared'
+import { PickersTab } from './pickers-tab'
 
 const OTHER_DIVISION = '__other' // same value as lib/reports/sales.ts (server-only module)
 const WHO_FIXED: Array<[string, string]> = [['shop', 'Retailer shop'], ['direct', 'Direct bills'], ['walkin', 'Walk-in'], ['none', 'No salesman']]
 
-const inputCls = 'h-9 rounded-lg border border-border bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring'
-const card = 'rounded-xl border border-border bg-card'
-
-/** Whole rupees, Indian grouping: ₹18,42,560. */
-const rs = (paise: number) => `${paise < 0 ? '−' : ''}₹${Math.round(Math.abs(paise) / 100).toLocaleString('en-IN')}`
-const n = (v: number) => v.toLocaleString('en-IN')
 const pctOf = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0)
 const shareText = (part: number, whole: number) => (whole > 0 ? `${pctOf(part, whole).toFixed(1)}%` : '—')
 
@@ -37,22 +36,37 @@ function query(r: PeriodRange, who: string, division: string) {
   return new URLSearchParams({ from: r.from, to: r.to, pfrom: r.prevFrom, pto: r.prevTo, who, division }).toString()
 }
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, { cache: 'no-store', signal })
-  const j = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error((j as { error?: string }).error || 'Could not load. Check the connection.')
-  return j as T
-}
+interface SalesProps { initial: SalesReport; initialRange: PeriodRange; salesmen: Array<{ id: string; name: string }>; divisions: string[] }
+const TAB_LABEL: Record<string, string> = { sales: 'Sales', pickers: 'Pickers' }
 
-export function ReportsPage({ today, initial, initialRange, salesmen, divisions }: {
-  today: string; initial: SalesReport; initialRange: PeriodRange; salesmen: Array<{ id: string; name: string }>; divisions: string[]
+export function ReportsPage({ today, sales, pickers, canEditRate }: {
+  today: string; sales: SalesProps | null; pickers: { initial: PickerReport | null } | null; canEditRate: boolean
 }) {
+  const tabs = useMemo(() => [...(sales ? ['sales'] : []), ...(pickers ? ['pickers'] : [])], [sales, pickers])
+  const [tab, setTab] = useHashTab(tabs, tabs[0] ?? 'sales')
   return (
     <div className="mx-auto max-w-7xl px-3 py-4 sm:px-4 sm:py-6 pb-28 md:pb-8">
       {/* Print only the report itself, not the menus (Print / PDF button). */}
       <style>{`@media print { body * { visibility: hidden !important } #report-print, #report-print * { visibility: visible !important }
         #report-print { position: absolute; left: 0; top: 0; width: 100% } .no-print { display: none !important } }`}</style>
-      <SalesTab today={today} initial={initial} initialRange={initialRange} salesmen={salesmen} divisions={divisions} />
+      <div id="report-print" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <PageHeader title="Reports" subtitle="Every figure comes from saved bills — the same amounts printed on the bill. Cancelled bills are left out." />
+          <div className="no-print"><PageNav /></div>
+        </div>
+        {tabs.length > 1 && (
+          <div role="tablist" aria-label="Reports" className="no-print flex gap-1 overflow-x-auto rounded-xl border border-border bg-muted/40 p-1">
+            {tabs.map((t) => (
+              <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+                className={`h-9 shrink-0 rounded-lg px-4 text-sm font-semibold ${tab === t ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+                {TAB_LABEL[t]}
+              </button>
+            ))}
+          </div>
+        )}
+        {tab === 'sales' && sales && <SalesTab today={today} {...sales} />}
+        {tab === 'pickers' && pickers && <PickersTab today={today} initial={pickers.initial} canEditRate={canEditRate} />}
+      </div>
     </div>
   )
 }
@@ -98,39 +112,10 @@ function SalesTab({ today, initial, initialRange, salesmen, divisions }: {
   const [cancelOpen, setCancelOpen] = useState(false)
 
   return (
-    <div id="report-print" className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <PageHeader title="Reports" subtitle="Every figure comes from saved bills — the same amounts printed on the bill. Cancelled bills are left out." />
-        <div className="no-print flex items-center gap-2">
-          <button type="button" onClick={() => window.print()} className="h-10 rounded-xl border border-border bg-card px-3 text-sm font-semibold hover:bg-muted">Print / PDF</button>
-          <a href={`/api/reports?view=sales-xlsx&${query(shown, who, division)}`} className="inline-flex h-10 items-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">Download Excel</a>
-          <PageNav />
-        </div>
-      </div>
-
-      <div role="tablist" aria-label="Reports" className="no-print flex gap-1 overflow-x-auto rounded-xl border border-border bg-muted/40 p-1">
-        <button type="button" role="tab" aria-selected="true" className="h-9 shrink-0 rounded-lg bg-background px-4 text-sm font-semibold text-foreground shadow-sm">Sales</button>
-      </div>
-
+    <div className="space-y-4">
       {/* Period and filters */}
       <div className="no-print flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="Period" className="flex flex-wrap gap-1.5">
-          {PERIODS.map((p) => (
-            <button key={p} type="button" aria-pressed={period === p} onClick={() => setPeriod(p)}
-              className={`h-9 rounded-full border px-3 text-sm ${period === p ? 'border-primary bg-primary/10 font-semibold text-primary' : 'border-border bg-card hover:bg-muted'}`}>
-              {PERIOD_LABEL[p]}
-            </button>
-          ))}
-        </div>
-        {period === 'custom' && (
-          <div className="flex items-center gap-1.5 text-sm">
-            <label className="sr-only" htmlFor="rep-from">From</label>
-            <input id="rep-from" type="date" value={custom.from} max={today} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} className={inputCls} />
-            <span className="text-muted-foreground">to</span>
-            <label className="sr-only" htmlFor="rep-to">To</label>
-            <input id="rep-to" type="date" value={custom.to} max={today} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} className={inputCls} />
-          </div>
-        )}
+        <PeriodBar period={period} onPeriod={setPeriod} custom={custom} onCustom={setCustom} today={today} idPrefix="sales" />
         <span className="flex-1" />
         <label className="flex items-center gap-1.5 text-sm text-muted-foreground">Salesman
           <select value={who} onChange={(e) => setWho(e.target.value)} className={inputCls}>
@@ -146,6 +131,8 @@ function SalesTab({ today, initial, initialRange, salesmen, divisions }: {
             <option value={OTHER_DIVISION}>Other</option>
           </select>
         </label>
+        <button type="button" onClick={() => window.print()} className="h-9 rounded-lg border border-border bg-card px-3 text-sm font-semibold hover:bg-muted">Print / PDF</button>
+        <a href={`/api/reports?view=sales-xlsx&${query(shown, who, division)}`} className="inline-flex h-9 items-center rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90">Download Excel</a>
       </div>
       <p className="text-sm text-muted-foreground" aria-live="polite">
         {rangeText(shown.from, shown.to)} · compared with {shown.compareText}

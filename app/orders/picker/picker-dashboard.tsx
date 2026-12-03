@@ -3,6 +3,7 @@ import { useState, useTransition, useMemo, useEffect, useRef } from 'react'
 import { useListKeys } from '@/lib/shortcuts/list'
 import { StatusPill, fmt } from '../_components/shared'
 import { PageNav } from '@/components/page-nav'
+import { MyWorkCard } from '@/components/orders/my-work-card'
 import {
   getOrderWithItems,
   bulkSaveAndPackOrder,
@@ -555,6 +556,9 @@ export function PickerDashboard({ queue: initialQueue, currentPickerId, embedded
             <PageNav />
           </div>
         )}
+
+        {/* The picker's own pay this week / month (owner, 1 Dec 2026); hidden for non-pickers */}
+        <MyWorkCard />
 
         {/* My orders only (owner, 23 Nov 2026) */}
         <div className="grid grid-cols-2 gap-2 sm:gap-3 mb-3">

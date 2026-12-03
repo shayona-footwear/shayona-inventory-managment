@@ -1,21 +1,36 @@
 import { requirePageUser } from '@/lib/authz'
+import { hasPermission } from '@/lib/permissions'
 import { db, withDbRetry } from '@/lib/db'
 import { istToday, periodRange } from '@/lib/reports/periods'
 import { salesReport, salesmanChoices } from '@/lib/reports/sales'
+import { pickerReport } from '@/lib/reports/pickers'
 import { DIVISIONS } from '@/lib/catalog/assortments'
 import { ReportsPage } from '@/components/reports/reports-page'
 
 export const metadata = {
   title: 'Reports - Shayona Inventory',
-  description: 'Sales for any period, compared with the period before',
+  description: 'Sales and picker pay for any period',
 }
 
-// First paint: 2 queries in parallel (this month's Sales report with its comparison, salesman list).
-// Every later period / filter change is 1 query through GET /api/reports.
+// First paint loads only the first tab the user may see: Sales = 2 queries in parallel (report with
+// its comparison, salesman list); Pickers (supervisor) = 1 query. The other tab loads when opened.
 export default async function Reports() {
-  await requirePageUser({ permission: 'reports.sales' })
+  const u = await requirePageUser({ permission: 'reports.view' })
+  const canSales = hasPermission(u.roles, 'reports.sales')
+  const canPickers = hasPermission(u.roles, 'reports.pickers')
   const today = istToday()
-  const range = periodRange('month', today)
-  const [initial, salesmen] = await Promise.all([withDbRetry(() => salesReport(db, range)), withDbRetry(() => salesmanChoices(db))])
-  return <ReportsPage today={today} initial={initial} initialRange={range} salesmen={salesmen} divisions={[...DIVISIONS]} />
+  const month = periodRange('month', today)
+  const [initial, salesmen, pickers] = await Promise.all([
+    canSales ? withDbRetry(() => salesReport(db, month)) : null,
+    canSales ? withDbRetry(() => salesmanChoices(db)) : null,
+    !canSales && canPickers ? withDbRetry(() => pickerReport(db, month)) : null,
+  ])
+  return (
+    <ReportsPage
+      today={today}
+      sales={canSales && initial ? { initial, initialRange: month, salesmen: salesmen ?? [], divisions: [...DIVISIONS] } : null}
+      pickers={canPickers ? { initial: pickers } : null}
+      canEditRate={hasPermission(u.roles, 'reports.pickers.rate')}
+    />
+  )
 }

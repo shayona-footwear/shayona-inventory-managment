@@ -29,6 +29,12 @@ describe('report periods', () => {
     assert.deepEqual([periodRange('week', '2026-11-29').from], ['2026-11-23']) // Sunday belongs to the week before it
   })
 
+  test('last week = Monday to Sunday before this week (picker pay)', () => {
+    const r = periodRange('lastWeek', today)
+    assert.deepEqual([r.from, r.to, r.prevFrom, r.prevTo], ['2026-11-16', '2026-11-22', '2026-11-09', '2026-11-15'])
+    assert.equal(periodRange('lastWeek', '2026-11-23').from, '2026-11-16') // on a Monday
+  })
+
   test('last month = the whole month, compared with the month before; January wraps the year', () => {
     const r = periodRange('lastMonth', today)
     assert.deepEqual([r.from, r.to, r.prevFrom, r.prevTo], ['2026-10-01', '2026-10-31', '2026-09-01', '2026-09-30'])

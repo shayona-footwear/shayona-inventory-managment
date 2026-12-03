@@ -1,6 +1,6 @@
 # Reports (`/reports`)
 
-Status: **Sales tab built on development, 27 Nov 2026.** Design: the redesign canvas, row "Reports —
+Status: **Sales tab built on development 27 Nov 2026 (c66493a); Pickers tab + picker "My work" 1 Dec 2026.** Design: the redesign canvas, row "Reports —
 one page, four tabs" (Sales, Money in, Purchases, Orders & staff, plus the salesman's phone view).
 
 ## Owner decisions (27 Nov 2026)
@@ -16,9 +16,44 @@ one page, four tabs" (Sales, Money in, Purchases, Orders & staff, plus the sales
 Stock insights (top sellers, reorder, cut sizes, old and dead stock) stay in Inventory → Overview, and
 who owes what stays in Payments. Reports links to them; it does not copy them.
 
-Permissions: `reports.sales` (admin, accountant). The other tabs get their own permission when built
-(`reports.money`, `reports.purchases`, `reports.orders`, `reports.own`). The menu link and Home tile
-use `reports.sales` until then.
+Permissions: `reports.view` (admin, accountant, supervisor) opens the page, the menu link and the Home
+tile; each tab has its own: `reports.sales` (admin, accountant), `reports.pickers` (admin,
+accountant, supervisor), `reports.pickers.rate` (admin: change the picker rate). Later tabs get
+their own (`reports.money`, `reports.purchases`, `reports.orders`, `reports.own`).
+
+## Pickers tab (owner, 1 Dec 2026)
+
+Pickers are paid per pair (₹0.25 to start). Owner answers: pay on **billed pairs**; one rate for every
+pair and picker for now, **editable**; seen by admin, accountant and supervisor; each picker sees
+his **own** figures on his phone.
+
+- **Pairs** = `totalQty` on the ACTIVE bill of an order or direct bill; the picker is
+  `orders.pickerId` (every bill must name one since 23–27 Nov). Cancelled bills earn nothing; an
+  edited bill earns its final pairs; a box returned later on a credit note still counts.
+- **Pay** = pairs × the rate on the bill's date. The rate is a list of steps in `app_settings`
+  (`pickers.commission`: `{ steps: [{ from, paise }] }`, default ₹0.25 from 2000-01-01).
+  "Change rate" (admin) adds a step from a chosen date and drops later steps; bills before that date
+  keep their rate, so pay already worked out never changes. Locked by an advisory lock, audited
+  (`setting.changed`). No migration.
+- **Sets**: the bill's scanned boxes per article + colour matched to Master → Sets with the pick
+  list's rule (`setLabel`: exactly a set, or a whole multiple). Boxes typed by hand have no size and
+  count as pairs only.
+- **Divisions**: pairs per division from `bill_lines`, same article lookup as Sales.
+- **No picker named**: bills from before a picker had to be named, shown on their own row, no pay.
+- **My work** (picker's Orders screen): this week and this month — bills, pairs, pay — for the
+  signed-in picker only (`view=my-work`, picker role only). Loaded once when the screen opens.
+
+| Action | Queries |
+|---|---|
+| Open the Pickers tab / change period | 1 (`view=pickers`) |
+| Open a picker's bills | 1 (`view=pickers&picker=<id>`) |
+| Download Excel (every picker + every bill) | 1 (`view=pickers-xlsx`) |
+| Change rate | 1 transaction (lock, read, upsert, audit), then the tab reloads (1) |
+| Picker's "My work" card | 1 on open, no polling |
+
+The query reads the period's active bills, their lines, their scanned boxes (grouped by size) and
+the sets list; totals and pay are worked out on the server from that one answer, and only the
+per-picker rows (plus one picker's bills when opened) are sent to the browser.
 
 ## Sales tab — how it counts
 
@@ -70,6 +105,8 @@ propose `CREATE INDEX ON sale_bills ("billDate") WHERE status = 'active'` (needs
 ## Files
 
 `lib/reports/periods.ts` (pure), `lib/reports/sales.ts` (queries), `lib/reports/sales-excel.ts`,
-`lib/reports/sales-labels.ts`, `app/api/reports/route.ts`, `app/reports/page.tsx`,
-`components/reports/reports-page.tsx`. Tests: `tests/reports/periods.test.ts`,
-`tests/db/reports-sales.test.ts` (`TEST_DB_ENV_FILE=.env.local`).
+`lib/reports/sales-labels.ts`, `lib/reports/pickers.ts`, `lib/reports/picker-rate.ts` (pure),
+`lib/reports/pickers-excel.ts`, `app/api/reports/route.ts`, `app/actions/reports.ts`,
+`app/reports/page.tsx`, `components/reports/{reports-page,pickers-tab,shared}.tsx`,
+`components/orders/my-work-card.tsx`. Tests: `tests/reports/periods.test.ts`,
+`tests/db/reports-sales.test.ts`, `tests/db/reports-pickers.test.ts` (`TEST_DB_ENV_FILE=.env.local`).
