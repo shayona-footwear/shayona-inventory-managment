@@ -166,3 +166,7 @@ dispatch sheet). Filter "Transport" picks e.g. all bills "In Surat".
 - **Kept**: latest answer only, on purchase_bills (migration 0024: transportWaybill, transportStatus,
   transportNote, transportAt, transportEta, transportCheckedAt). A bill Safexpress does not answer
   for keeps its previous status. Stock and receiving never depend on these columns.
+- **Not with Safexpress** (owner, 3 Dec 2026): a bill Safexpress still does not know 3+ days after its
+  bill date is shown in red as "Not with Safexpress – ask Relaxo which transport it went with" (Safexpress
+  books every bill within a day). Screen only, no column. Mehta Trans Logistics (used Aug–Oct 2026) is
+  no longer used, so other transporters are not tracked.

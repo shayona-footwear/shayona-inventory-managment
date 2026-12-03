@@ -24,7 +24,7 @@ const BILL_FILTERS: ColumnFilterDef<BillRow>[] = [
   { key: 'division', label: 'Division', kind: 'select', options: DIVISIONS, get: b => b.division },
   { key: 'status', label: 'Status', kind: 'select', options: Object.values(BILL_STATUS_LABEL), get: b => BILL_STATUS_LABEL[b.status] ?? b.status },
   { key: 'overdue', label: 'Overdue', kind: 'select', options: ['Yes', 'No'], get: b => (b.overdue ? 'Yes' : 'No') },
-  { key: 'transport', label: 'Transport', kind: 'select', options: ['Delivered', 'Out for delivery', 'In Surat', 'In transit', 'Booked', 'Not booked yet', 'Not checked'], get: b => transportLabel(b.transport.status) },
+  { key: 'transport', label: 'Transport', kind: 'select', options: ['Delivered', 'Out for delivery', 'In Surat', 'In transit', 'Booked', 'Not booked yet', 'Not with Safexpress', 'Not checked'], get: b => transportLabel(transportStatusOf(b.transport, b.billDate)) },
 ]
 const EXPECTED_FILTERS: ColumnFilterDef<ExpectedStockRow>[] = [
   { key: 'name', label: 'Article', kind: 'text', get: r => r.articleName },
@@ -388,7 +388,7 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded, transport, 
                 {num.format(b.totalPairs)} pairs{b.grossAmount != null ? ` · ${inr.format(b.grossAmount)}` : ''}
                 {b.pendingStock > 0 ? <span> · {b.pendingStock} carton(s) checked only — scan their boxes</span> : null}
               </p>
-              <TransportLine t={b.transport} />
+              <TransportLine t={b.transport} billDate={b.billDate} />
             </div>
             <div className="w-full sm:w-40 shrink-0"><Progress done={b.receivedCartons} total={b.totalCartons} /></div>
           </button>
@@ -414,6 +414,19 @@ const TRANSPORT: Record<string, { label: string; cls: string }> = {
   'IN-TRANSIT': { label: 'In transit', cls: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
   'BOOKED': { label: 'Booked', cls: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
   'NOT_FOUND': { label: 'Not booked yet', cls: 'bg-muted text-muted-foreground' },
+  'NOT_WITH_SAFEX': { label: 'Not with Safexpress', cls: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300' },
+}
+/** Safexpress books a Relaxo bill within a day of its bill date (all 39 bills of 4–30 Nov 2026). */
+const NOT_WITH_SAFEX_DAYS = 3
+/**
+ * Status to show. Still unknown to Safexpress 3+ days after the bill date: probably sent with another
+ * transporter (owner, 3 Dec 2026) — shown as "Not with Safexpress" so someone asks Relaxo.
+ */
+function transportStatusOf(t: BillTransport, billDate: string): string | null {
+  if (t.status !== 'NOT_FOUND') return t.status
+  const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)
+  const days = (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${billDate}T00:00:00Z`)) / 86_400_000
+  return days >= NOT_WITH_SAFEX_DAYS ? 'NOT_WITH_SAFEX' : 'NOT_FOUND'
 }
 function transportLabel(status: string | null): string {
   if (!status) return 'Not checked'
@@ -432,9 +445,10 @@ function transportStale(bills: BillRow[]): boolean {
 }
 
 /** "In transit · Arrived at AHMEDABAD · expected by 07 Dec" (detail: + waybill and when asked). */
-function TransportLine({ t, detail }: { t: BillTransport; detail?: boolean }) {
+function TransportLine({ t, billDate, detail }: { t: BillTransport; billDate: string; detail?: boolean }) {
   if (!t.status) return detail ? <p className="mt-1 text-[11px] text-muted-foreground">Transport: not checked yet — “Check transport” on the Bills list.</p> : null
-  const s = TRANSPORT[t.status] ?? { label: transportLabel(t.status), cls: 'bg-muted text-muted-foreground' }
+  const status = transportStatusOf(t, billDate)!
+  const s = TRANSPORT[status] ?? { label: transportLabel(status), cls: 'bg-muted text-muted-foreground' }
   // "Consignment Arrived at AHMEDABAD" → "Arrived at Ahmedabad" (place names come in capitals).
   const note = t.note?.replace(/^Consignment\s+/i, '').replace(/\s*:-\s*.*$/, '').replace(/\b[A-Z]{3,}\b/g, (w) => w[0] + w.slice(1).toLowerCase()).trim()
   const done = t.status === 'DELIVERED'
@@ -445,6 +459,7 @@ function TransportLine({ t, detail }: { t: BillTransport; detail?: boolean }) {
       {t.at && <span>{done ? tDay.format(new Date(t.at)) : tTime.format(new Date(t.at))}</span>}
       {note && !done && t.status !== 'NOT_FOUND' && <span>· {note}</span>}
       {t.eta && !done && t.status !== 'NOT_FOUND' && <span>· expected by {day(t.eta)}</span>}
+      {status === 'NOT_WITH_SAFEX' && <span>· ask Relaxo which transport it went with</span>}
       {detail && t.waybill && <span>· waybill {t.waybill}</span>}
       {detail && t.checkedAt && <span>· asked {tTime.format(new Date(t.checkedAt))}</span>}
     </p>
@@ -483,7 +498,7 @@ function BillDialog({ billId, canManage, onClose, onChanged }: { billId: number;
               <p className="text-xs text-muted-foreground">
                 {b.docType === 'proforma' ? 'Proforma' : 'Invoice'} {b.invoiceNo} · {day(b.billDate)} · expected {day(b.expectedOn)}{b.soNo ? ` · SO ${b.soNo}` : ''} · uploaded by {b.uploadedByName || '—'}
               </p>
-              <TransportLine t={b.transport} detail />
+              <TransportLine t={b.transport} billDate={b.billDate} detail />
             </div>
           ) : <p className="text-sm text-muted-foreground">{error || 'Loading…'}</p>}
           <button onClick={onClose} disabled={busy} aria-label="Close" className="rounded-lg border border-border px-2 py-1 text-xs hover:bg-muted">✕</button>
