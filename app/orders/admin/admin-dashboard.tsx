@@ -227,11 +227,12 @@ It comes back with the same bill number, date and amount. Its boxes go out of st
       setDetailLoading(false)
     }
 
-    // If billed (or later status), fetch persisted bill items
-    if (['billed', 'dispatched', 'delivered'].includes(order.status)) {
+    // If billed (or later status), fetch persisted bill items; a cancelled bill's items too (owner, 3 Dec 2026)
+    const wasBilled = order.status === 'cancelled' && !!order.billedAt
+    if (['billed', 'dispatched', 'delivered'].includes(order.status) || wasBilled) {
       setDetailBillLinesLoading(true)
       try {
-        const bill = (await getBillsForPrint([order.id]))[order.id]
+        const bill = (await getBillsForPrint([order.id], { cancelled: wasBilled }))[order.id]
         const lines = bill?.lines ?? []
         const disc = bill?.lineDiscPct ?? 30
         setDetailBillLines(lines)
@@ -535,8 +536,8 @@ It comes back with the same bill number, date and amount. Its boxes go out of st
                   })()}
                 </div>
 
-                {/* ── Bill Details ── shown when billed / dispatched / delivered */}
-                {['billed', 'dispatched', 'delivered'].includes(detailOrder.status) && (() => {
+                {/* ── Bill Details ── shown when billed / dispatched / delivered, and for a cancelled bill */}
+                {(['billed', 'dispatched', 'delivered'].includes(detailOrder.status) || (detailOrder.status === 'cancelled' && !!detailOrder.billedAt)) && (() => {
                   if (detailBillLinesLoading) {
                     return (
                       <div className="rounded-xl border border-border bg-card overflow-hidden">
@@ -567,7 +568,14 @@ It comes back with the same bill number, date and amount. Its boxes go out of st
                     )
                   }
 
-                  return detailBill && <BillDetailCard lines={detailBillLines} lineDiscPct={detailBill.lineDiscPct} amounts={detailBill.amounts} unpaidPaise={detailBill.unpaidPaise} />
+                  const card = detailBill && <BillDetailCard lines={detailBillLines} lineDiscPct={detailBill.lineDiscPct} amounts={detailBill.amounts} unpaidPaise={detailBill.unpaidPaise} />
+                  if (detailOrder.status !== 'cancelled') return card
+                  return (
+                    <div className="space-y-1.5">
+                      <p className="text-xs font-medium text-red-600 dark:text-red-400">Cancelled bill — these boxes are back in stock until the bill is restored.</p>
+                      {card}
+                    </div>
+                  )
                 })()}
 
                 {/* Restore a cancelled bill — admins only (the server checks too) */}
