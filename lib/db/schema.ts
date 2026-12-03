@@ -348,6 +348,21 @@ export const orderItemStatusEnum = pgEnum('order_item_status', [
   'out_of_stock',
 ])
 
+/** Tempo drivers who take bills to the shops (migration 0026; Master → Delivery partners). */
+export const deliveryPartners = pgTable('delivery_partners', {
+  id:        serial('id').primaryKey(),
+  name:      text('name').notNull(),
+  phone:     text('phone').notNull().default(''),
+  /** Areas / towns they go to, as typed. Matched to a shop's area, city or address (lib/delivery/match.ts). */
+  areas:     text('areas').array().notNull().default(sql`'{}'::text[]`),
+  notes:     text('notes').notNull().default(''),
+  status:    text('status').$type<'active' | 'inactive'>().notNull().default('active'),
+  createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updatedAt', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('delivery_partners_name_key').on(sql`lower(${t.name})`),
+])
+
 export const orders = pgTable('orders', {
   id:                serial('id').primaryKey(),
   orderNumber:       text('orderNumber').notNull().unique(),
@@ -365,6 +380,8 @@ export const orders = pgTable('orders', {
   articleNotes:      jsonb('articleNotes').$type<ArticleNotes>().notNull().default({}),
   totalBundles:      integer('totalBundles'),
   deliveryAgentName: text('deliveryAgentName'),
+  /** The saved driver who took it (migration 0026); NULL for a typed name. The name stays in deliveryAgentName. */
+  deliveryPartnerId: integer('deliveryPartnerId').references(() => deliveryPartners.id),
   isEmergency:       boolean('isEmergency').notNull().default(false),
   /** Who placed it (migration 0015): staff, or a retailer in the shop. */
   source:            text('source').$type<'staff' | 'retailer'>().notNull().default('staff'),

@@ -11,8 +11,9 @@ import { retailerColumns, toBillingVendor } from '@/lib/retailer-columns'
 import type { SessionUser } from '@/lib/authz'
 import type { BillingVendor } from '@/components/billing-scanner-page'
 import {
-  getAllOrders, getAllSalesmanOrders, getBillerQueue, getOrderStats, getPackedOrders, getPickerQueue, getProcurementSummary,
+  getAllOrders, getAllSalesmanOrders, getBillerQueue, getOrderStats, getPickerQueue, getProcurementSummary,
 } from '@/app/actions/orders'
+import { loadDispatchQueue } from '@/lib/delivery/queue'
 import { getUsersByRole } from '@/app/actions/users'
 import { getSets } from '@/app/actions/sets'
 import { listPickerChoices } from '@/lib/orders/pickers'
@@ -56,18 +57,9 @@ async function loadBiller() {
   return { billerOrders, billingVendors, pickers, catalogueVersion }
 }
 
-async function loadDispatcher() {
-  const [packedOrders, vendorRows] = await Promise.all([
-    getPackedOrders(),
-    db.select({ partyName: vendors.partyName, phone: vendors.phone, address: vendors.address, city: vendors.city }).from(vendors).where(eq(vendors.status, 'active')),
-  ])
-  const vendorMap = new Map(vendorRows.map((v) => [v.partyName, { phone: v.phone || null, address: [v.address, v.city].filter(Boolean).join(', ') || null }]))
-  return {
-    dispatchOrders: packedOrders.map((o) => {
-      const v = vendorMap.get(o.shopkeeperName)
-      return { ...o, shopkeeperPhone: v?.phone ?? null, shopkeeperAddress: v?.address ?? null }
-    }),
-  }
+/** Bills with their shop + delivery partners (2 queries in parallel, lib/delivery/queue.ts). */
+function loadDispatcher() {
+  return loadDispatchQueue()
 }
 
 export async function loadAdminTab(tab: AdminTab) {

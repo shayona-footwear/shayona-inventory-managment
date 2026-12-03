@@ -17,6 +17,8 @@ import { BillTemplateTab } from './bill-template-tab'
 import { BanksTab } from '@/components/master/banks-tab'
 import { SuppliersTab } from './suppliers-tab'
 import { AssortmentsTab } from './assortments-tab'
+import { DeliveryTab } from './delivery-tab'
+import type { DeliveryPartner } from '@/app/actions/delivery'
 import type { Assortment } from '@/lib/catalog/assortment-store'
 import type { Supplier } from '@/app/actions/suppliers'
 import { ROLE_LABELS, ROLES as ALL_ROLES } from '@/lib/permissions'
@@ -272,20 +274,22 @@ interface Props {
   sets: OrderSet[]
   suppliers: Supplier[]
   assortments: Assortment[]
+  deliveryPartners: DeliveryPartner[]
   /** When true, only Vendors and Articles tabs are shown (hides Users tab) — used for accountant role */
   isAccountant?: boolean
 }
 
 const ROLES: AppRole[] = [...ALL_ROLES, 'user']
 /** Section names for the page title (computers hide the tab row; the sidebar lists the sections). */
-const MASTER_TAB_LABEL: Record<string, string> = { users: 'Users', vendors: 'Retailers', suppliers: 'Suppliers', articles: 'Articles', assortments: 'Assortments', sets: 'Sets', bill: 'Bill template', banks: 'Banks' }
+const MASTER_TAB_LABEL: Record<string, string> = { users: 'Users', vendors: 'Retailers', suppliers: 'Suppliers', articles: 'Articles', assortments: 'Assortments', sets: 'Sets', bill: 'Bill template', banks: 'Banks', delivery: 'Delivery partners' }
 
-export function MasterDashboard({ users, currentUserId, vendors: initialVendors, articles: initialArticles, missingArticles, catalogReviewItems, sets: initialSets, suppliers, assortments, isAccountant = false }: Props) {
+export function MasterDashboard({ users, currentUserId, vendors: initialVendors, articles: initialArticles, missingArticles, catalogReviewItems, sets: initialSets, suppliers, assortments, deliveryPartners, isAccountant = false }: Props) {
   const [isPending, startTransition] = useTransition()
   const [userFilters, setUserFilters] = useState<FilterValues>({})
   const [vendorList, setVendorList] = useState<Vendor[]>(initialVendors)
   const [articleList, setArticleList] = useState<Article[]>(initialArticles)
   const [setList, setSetList] = useState<OrderSet[]>(initialSets)
+  const [partnerList, setPartnerList] = useState<DeliveryPartner[]>(deliveryPartners)
 
   // Names just changed here show at once, before the page data refreshes.
   const [renamed, setRenamed] = useState<Record<string, string>>({})
@@ -303,7 +307,7 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
 
   const defaultTab = isAccountant ? 'vendors' : 'users'
   // Tab from the address (#articles) so the sidebar can open it; switching tabs updates the address.
-  const tabIds = isAccountant ? ['vendors', 'suppliers', 'articles', 'assortments', 'banks'] : ['users', 'vendors', 'suppliers', 'articles', 'assortments', 'sets', 'bill', 'banks']
+  const tabIds = isAccountant ? ['vendors', 'suppliers', 'articles', 'assortments', 'delivery', 'banks'] : ['users', 'vendors', 'suppliers', 'articles', 'assortments', 'delivery', 'sets', 'bill', 'banks']
   const [tab, setTab] = useState(defaultTab)
   useEffect(() => {
     const read = () => {
@@ -362,6 +366,7 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
             <TabsTrigger value="suppliers" className="text-xs sm:text-sm">Suppliers ({suppliers.length})</TabsTrigger>
             <TabsTrigger value="articles" className="text-xs sm:text-sm">Articles ({articleList.length})</TabsTrigger>
             <TabsTrigger value="assortments" className="text-xs sm:text-sm">Assortments ({assortments.length})</TabsTrigger>
+            <TabsTrigger value="delivery" className="text-xs sm:text-sm">Delivery partners ({partnerList.length})</TabsTrigger>
             {isAdmin && <TabsTrigger value="sets" className="text-xs sm:text-sm">Sets ({setList.length})</TabsTrigger>}
             {isAdmin && <TabsTrigger value="bill" className="text-xs sm:text-sm">Bill template</TabsTrigger>}
             <TabsTrigger value="banks" className="text-xs sm:text-sm">Banks</TabsTrigger>
@@ -468,6 +473,11 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
 
           <TabsContent value="assortments">
             <AssortmentsTab initialAssortments={assortments} canEdit />
+          </TabsContent>
+
+          {/* ── Delivery partners (admin, accountant): tempo drivers and their areas ── */}
+          <TabsContent value="delivery">
+            <DeliveryTab partners={partnerList} onPartnersChange={setPartnerList} vendors={vendorList} onVendorsChange={setVendorList} />
           </TabsContent>
 
           {/* ── Sets tab (admin only) ── */}

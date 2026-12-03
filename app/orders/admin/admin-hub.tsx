@@ -10,6 +10,7 @@ import { SalesmanDashboard } from '../salesman/salesman-dashboard'
 import { PickerDashboard } from '../picker/picker-dashboard'
 import { BillerDashboard } from '../biller/biller-dashboard'
 import { DispatcherDashboard } from '../dispatcher/dispatcher-dashboard'
+import type { DeliveryDriver, DispatchOrder } from '@/lib/delivery/queue'
 import { ProcurementSummary } from './procurement-summary'
 import type { ProcurementRow } from '@/app/actions/orders'
 import type { CatalogueData } from '@/app/actions/catalogue'
@@ -52,18 +53,6 @@ interface QueueItem {
   pickerId: string | null
 }
 
-interface DispatchOrder {
-  id: number
-  orderNumber: string
-  shopkeeperName: string
-  shopkeeperPhone: string | null
-  shopkeeperAddress: string | null
-  status: string
-  packedAt: Date | null
-  totalBundles: number | null
-  dispatcherId: string | null
-}
-
 interface Picker {
   id: string
   name: string | null
@@ -89,7 +78,7 @@ type TabData = {
   salesman: { salesmanOrders: SalesmanOrder[]; sets: OrderSet[]; pickers_list: { id: string; name: string | null }[]; catalogueVersion: string }
   picker: { pickerQueue: QueueItem[] }
   biller: { billerOrders: any[]; billingVendors: BillingVendor[]; pickers: { id: string; name: string | null }[]; catalogueVersion: string }
-  dispatcher: { dispatchOrders: DispatchOrder[] }
+  dispatcher: { dispatchOrders: DispatchOrder[]; drivers: DeliveryDriver[] }
   procurement: { procurementRows: ProcurementRow[] }
 }
 type TabName = keyof TabData
@@ -382,7 +371,7 @@ export function AdminHub({
         )}
 
         {showDispatcher && activeTab === 'dispatcher' && tabBody('dispatcher', d => (
-          <DispatcherDashboard orders={d.dispatchOrders} currentDispatcherId={adminId} embedded />
+          <DispatcherDashboard orders={d.dispatchOrders} drivers={d.drivers} currentDispatcherId={adminId} embedded />
         ))}
 
         {activeTab === 'procurement' && (

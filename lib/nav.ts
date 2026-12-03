@@ -58,6 +58,7 @@ export function sidebarSections(roles: readonly Role[]): SideSection[] {
       { href: '/master#suppliers', label: 'Suppliers' },
       { href: '/master#articles', label: 'Articles' },
       { href: '/master#assortments', label: 'Assortments' },
+      { href: '/master#delivery', label: 'Delivery partners' },
       ...(isAccountant ? [] : [{ href: '/master#sets', label: 'Sets' }, { href: '/master#bill', label: 'Bill template' }]),
       { href: '/master#banks', label: 'Banks' },
     ],

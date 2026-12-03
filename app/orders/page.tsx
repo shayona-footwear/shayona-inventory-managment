@@ -4,7 +4,8 @@ import { redirect } from 'next/navigation'
 import { db } from '@/lib/db'
 import { vendors } from '@/lib/db/schema'
 import { eq, asc } from 'drizzle-orm'
-import { getSalesmanOrders, getPickerQueue, getBillerQueue, getPackedOrders } from '@/app/actions/orders'
+import { getSalesmanOrders, getPickerQueue, getBillerQueue } from '@/app/actions/orders'
+import { loadDispatchQueue, type DeliveryDriver, type DispatchOrder } from '@/lib/delivery/queue'
 import { loadCatalogue } from '@/app/actions/catalogue'
 import { getSets } from '@/app/actions/sets'
 import { getPickersList } from '@/app/actions/users'
@@ -14,22 +15,6 @@ import type { BillingVendor } from '@/components/billing-scanner-page'
 export const metadata = {
   title: 'Orders & Billing - Shayona Inventory',
   description: 'Orders, picking, billing and dispatch',
-}
-
-async function loadVendorMap() {
-  const rows = await db.select({
-    partyName: vendors.partyName,
-    phone: vendors.phone,
-    address: vendors.address,
-    city: vendors.city,
-  }).from(vendors)
-  return new Map(rows.map(v => [
-    v.partyName,
-    {
-      phone: v.phone || null,
-      address: [v.address, v.city].filter(Boolean).join(', ') || null,
-    },
-  ]))
 }
 
 export default async function OrdersPage() {
@@ -51,7 +36,8 @@ export default async function OrdersPage() {
     let salesmanOrders: any[] = []
     let pickerQueue: any[] = []
     let billerOrders: any[] = []
-    let dispatcherOrders: any[] = []
+    let dispatcherOrders: DispatchOrder[] = []
+    let deliveryDrivers: DeliveryDriver[] = []
 
     const promises: Promise<any>[] = []
 
@@ -65,14 +51,8 @@ export default async function OrdersPage() {
       promises.push(getBillerQueue().then(res => { billerOrders = res }))
     }
     if (orderRoles.includes('dispatcher')) {
-      promises.push(
-        Promise.all([getPackedOrders(), loadVendorMap()]).then(([packed, vendorMap]) => {
-          dispatcherOrders = packed.map(o => {
-            const v = vendorMap.get(o.shopkeeperName)
-            return { ...o, shopkeeperPhone: v?.phone ?? null, shopkeeperAddress: v?.address ?? null }
-          })
-        })
-      )
+      // Bills with their shop + delivery partners (2 queries in parallel, lib/delivery/queue.ts).
+      promises.push(loadDispatchQueue().then(res => { dispatcherOrders = res.dispatchOrders; deliveryDrivers = res.drivers }))
     }
 
     const [catalogue, vendorRows, sets, pickers] = await Promise.all([
@@ -95,6 +75,7 @@ export default async function OrdersPage() {
         billerOrders={billerOrders}
         currentBillerId={me.id}
         dispatcherOrders={dispatcherOrders}
+        deliveryDrivers={deliveryDrivers}
         catalogue={catalogue}
         sets={sets}
         pickers={pickers}

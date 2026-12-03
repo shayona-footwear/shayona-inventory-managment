@@ -4,22 +4,13 @@ import { sizeWithCode } from '@/lib/orders/size-label'
 import { useRef, useState, useTransition } from 'react'
 import { useListKeys } from '@/lib/shortcuts/list'
 import { StatusPill, fmt, PageHeader, StatCard } from '../_components/shared'
-import { markDispatched, markDelivered, getOrderWithItems } from '@/app/actions/orders'
+import { markDelivered, getOrderWithItems } from '@/app/actions/orders'
 import { PageNav } from '@/components/page-nav'
 import { DialogKeys } from '@/components/dialog-keys'
+import { PickupDialog } from '@/components/orders/pickup-dialog'
+import type { DeliveryDriver, DispatchOrder } from '@/lib/delivery/queue'
 
-interface DispatchOrder {
-  id: number; orderNumber: string; shopkeeperName: string; shopkeeperPhone: string | null
-  shopkeeperAddress: string | null; status: string; packedAt: Date | null
-  totalBundles: number | null; dispatcherId: string | null
-}
-interface Props { orders: DispatchOrder[]; currentDispatcherId?: string; embedded?: boolean }
-
-interface PickupModalState {
-  orderId: number
-  orderNumber: string
-  shopkeeperName: string
-}
+interface Props { orders: DispatchOrder[]; drivers?: DeliveryDriver[]; currentDispatcherId?: string; embedded?: boolean }
 
 interface DetailItem {
   id: number
@@ -32,7 +23,7 @@ interface DetailItem {
   status: string
 }
 
-export function DispatcherDashboard({ orders: initialOrders, currentDispatcherId = '', embedded }: Props) {
+export function DispatcherDashboard({ orders: initialOrders, drivers = [], currentDispatcherId = '', embedded }: Props) {
   const [orders, setOrders] = useState(initialOrders)
   const [isPending, startTransition] = useTransition()
   // Keyboard: ↑↓ / j k rows, Enter opens (lib/shortcuts/list.ts).
@@ -40,10 +31,10 @@ export function DispatcherDashboard({ orders: initialOrders, currentDispatcherId
   useListKeys(listRef, { label: 'Dispatch list' })
   const [activeId, setActiveId] = useState<number | null>(null)
 
-  // Pickup confirmation modal state
-  const [pickupModal, setPickupModal] = useState<PickupModalState | null>(null)
-  const [totalBundles, setTotalBundles] = useState('')
-  const [deliveryAgent, setDeliveryAgent] = useState('')
+  // Pick Up: one bill, or the ticked ready bills together, by one driver (components/orders/pickup-dialog.tsx).
+  const [pickupBills, setPickupBills] = useState<DispatchOrder[] | null>(null)
+  const [ticked, setTicked] = useState<Set<number>>(new Set())
+  const [notice, setNotice] = useState('')
 
   // Order detail panel state
   const [detailOrder, setDetailOrder] = useState<DispatchOrder | null>(null)
@@ -76,31 +67,43 @@ export function DispatcherDashboard({ orders: initialOrders, currentDispatcherId
   }
 
   function openPickupModal(order: DispatchOrder) {
-    setTotalBundles('')
-    setDeliveryAgent('')
-    setPickupModal({ orderId: order.id, orderNumber: order.orderNumber, shopkeeperName: order.shopkeeperName })
+    setNotice('')
+    setPickupBills([order])
   }
 
-  function closePickupModal() {
-    setPickupModal(null)
+  function openPickupTogether() {
+    setNotice('')
+    setPickupBills(orders.filter(o => ticked.has(o.id) && o.status === 'billed'))
   }
 
-  function handleConfirmPickup() {
-    if (!pickupModal) return
-    const bundles = parseInt(totalBundles, 10)
-    if (!bundles || bundles < 1) return
-    if (!deliveryAgent.trim()) return
-
-    const { orderId } = pickupModal
-    setPickupModal(null)
-    setActiveId(orderId)
-    startTransition(async () => {
-      await markDispatched(orderId, bundles, deliveryAgent.trim())
-      setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: 'dispatched', totalBundles: bundles, dispatcherId: currentDispatcherId } : o))
-      if (detailOrder?.id === orderId) setDetailOrder(prev => prev ? { ...prev, status: 'dispatched', totalBundles: bundles, dispatcherId: currentDispatcherId } : prev)
-      setActiveId(null)
+  function toggleTick(id: number) {
+    setTicked(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
     })
   }
+
+  function handlePickedUp({ doneIds, skipped, bundles, driverName }: { doneIds: number[]; skipped: number; bundles: Record<number, number>; driverName: string }) {
+    const done = new Set(doneIds)
+    const picked = (o: DispatchOrder): DispatchOrder => ({ ...o, status: 'dispatched', totalBundles: bundles[o.id], dispatcherId: currentDispatcherId, deliveryAgentName: driverName })
+    setOrders(prev => prev.map(o => done.has(o.id) ? picked(o) : o))
+    if (detailOrder && done.has(detailOrder.id)) setDetailOrder(picked(detailOrder))
+    setTicked(prev => new Set([...prev].filter(id => !done.has(id) && !pickupBills?.some(b => b.id === id))))
+    setPickupBills(null)
+    setNotice(skipped
+      ? `${skipped} bill${skipped === 1 ? ' was' : 's were'} already picked up or changed by someone else. Open Orders again to see the latest.`
+      : '')
+  }
+
+  /** A shop's area was set from Pick Up: every bill of that shop shows it (and suggests its drivers). */
+  function handleAreaSet(retailerId: string, area: string) {
+    setOrders(prev => prev.map(o => o.retailerId === retailerId ? { ...o, area } : o))
+  }
+
+  const readyIds = orders.filter(o => o.status === 'billed').map(o => o.id)
+  const tickedReady = readyIds.filter(id => ticked.has(id))
 
   function handleDeliver(orderId: number) {
     setActiveId(orderId)
@@ -111,8 +114,6 @@ export function DispatcherDashboard({ orders: initialOrders, currentDispatcherId
       setActiveId(null)
     })
   }
-
-  const canConfirm = totalBundles.trim() !== '' && parseInt(totalBundles, 10) >= 1 && deliveryAgent.trim() !== ''
 
   // Build consolidated grouping for the detail panel
   const articleGroups = (() => {
@@ -146,6 +147,27 @@ export function DispatcherDashboard({ orders: initialOrders, currentDispatcherId
           <StatCard label="My Bundles" value={counts.myBundlesOut} color="text-orange-600 dark:text-orange-400" />
         </div>
 
+        {notice && <p role="status" className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">{notice}</p>}
+
+        {/* Several ready bills, one driver: tick them, then Pick up together */}
+        {readyIds.length > 1 && (
+          <div className={`mb-3 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${tickedReady.length ? 'sticky top-2 z-20 border-orange-500/50 bg-background shadow-md' : 'border-border'}`}>
+            <span className="text-muted-foreground">
+              {tickedReady.length ? `${tickedReady.length} bill${tickedReady.length === 1 ? '' : 's'} ticked` : 'Tick bills to give them to one driver'}
+            </span>
+            {tickedReady.length > 0 && (
+              <button type="button" onClick={() => setTicked(new Set())} className="rounded-lg px-2 py-1 font-medium text-muted-foreground hover:bg-muted">Clear</button>
+            )}
+            {tickedReady.length < readyIds.length && (
+              <button type="button" onClick={() => setTicked(new Set(readyIds))} className="rounded-lg px-2 py-1 font-medium text-muted-foreground hover:bg-muted">Tick all ready</button>
+            )}
+            <button type="button" onClick={openPickupTogether} disabled={tickedReady.length === 0}
+              className="ml-auto rounded-lg bg-orange-500 px-3 py-1.5 font-semibold text-white hover:bg-orange-600 disabled:opacity-40">
+              Pick up together
+            </button>
+          </div>
+        )}
+
         <div ref={listRef} className="space-y-3">
           {orders.length === 0 && (
             <div className="text-center py-12 text-muted-foreground text-sm">No orders to dispatch 🎉</div>
@@ -158,12 +180,23 @@ export function DispatcherDashboard({ orders: initialOrders, currentDispatcherId
               className="w-full text-left rounded-xl border border-border bg-card p-4 hover:bg-muted/30 transition-colors cursor-pointer"
             >
               <div className="flex items-start justify-between gap-2 mb-3">
-                <div>
-                  <button type="button" data-row-open onClick={e => { e.stopPropagation(); handleViewOrder(order) }} className="rounded text-left font-medium text-sm hover:underline">{order.shopkeeperName}</button>
-                  {order.shopkeeperPhone && (
-                    <span className="text-xs text-primary">{order.shopkeeperPhone}</span>
+                <div className="flex items-start gap-3 min-w-0">
+                  {order.status === 'billed' && readyIds.length > 1 && (
+                    <input type="checkbox" checked={ticked.has(order.id)} onChange={() => toggleTick(order.id)} onClick={e => e.stopPropagation()}
+                      aria-label={`Tick ${order.shopkeeperName} to pick up together`}
+                      className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-border accent-orange-500" />
                   )}
-                  {order.shopkeeperAddress && <p className="text-xs text-muted-foreground mt-0.5">{order.shopkeeperAddress}</p>}
+                  <div className="min-w-0">
+                    <button type="button" data-row-open onClick={e => { e.stopPropagation(); handleViewOrder(order) }} className="rounded text-left font-medium text-sm hover:underline">{order.shopkeeperName}</button>
+                    {order.shopkeeperPhone && (
+                      <span className="ml-2 text-xs text-primary">{order.shopkeeperPhone}</span>
+                    )}
+                    {order.shopkeeperAddress && <p className="text-xs text-muted-foreground mt-0.5">{order.shopkeeperAddress}</p>}
+                    {order.area && <p className="mt-1 flex w-fit rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">{order.area}</p>}
+                    {order.status === 'dispatched' && order.deliveryAgentName && (
+                      <p className="mt-0.5 text-xs text-muted-foreground">Driver: <span className="text-foreground">{order.deliveryAgentName}</span>{order.totalBundles ? ` · ${order.totalBundles} bundles` : ''}</p>
+                    )}
+                  </div>
                 </div>
                 <StatusPill status={order.status} />
               </div>
@@ -404,64 +437,9 @@ export function DispatcherDashboard({ orders: initialOrders, currentDispatcherId
         </div>
       )}
 
-      {/* Pickup confirmation modal */}
-      {pickupModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-          <DialogKeys onClose={closePickupModal} />
-          <div className="w-full max-w-sm rounded-2xl bg-background border border-border p-6 shadow-lg">
-            <h2 className="text-base font-semibold mb-1">Confirm Pick Up</h2>
-            <p className="text-xs text-muted-foreground mb-5">
-              {pickupModal.shopkeeperName}
-            </p>
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium mb-1.5" htmlFor="totalBundles">
-                  Total No. of Bundles <span className="text-red-500">*</span>
-                </label>
-                <input
-                  id="totalBundles"
-                  type="number"
-                  min="1"
-                  value={totalBundles}
-                  onChange={e => setTotalBundles(e.target.value)}
-                  placeholder="e.g. 5"
-                  className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium mb-1.5" htmlFor="deliveryAgent">
-                  Delivery Agent Name <span className="text-red-500">*</span>
-                </label>
-                <input
-                  id="deliveryAgent"
-                  type="text"
-                  value={deliveryAgent}
-                  onChange={e => setDeliveryAgent(e.target.value)}
-                  placeholder="Agent name"
-                  className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-3 mt-6">
-              <button
-                onClick={closePickupModal}
-                className="flex-1 rounded-lg border border-border px-4 py-2 text-sm font-medium hover:bg-muted transition-colors"
-              >
-                Cancel
-              </button>
-              <button data-primary
-                onClick={handleConfirmPickup}
-                disabled={!canConfirm}
-                className="flex-1 rounded-lg bg-orange-500 px-4 py-2 text-sm font-medium text-white hover:bg-orange-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              >
-                Confirm Pick Up
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Pick Up: one bill or the ticked ones, one driver */}
+      {pickupBills && (
+        <PickupDialog bills={pickupBills} drivers={drivers} onClose={() => setPickupBills(null)} onDone={handlePickedUp} onAreaSet={handleAreaSet} />
       )}
     </div>
   )
