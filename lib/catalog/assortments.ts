@@ -11,7 +11,8 @@ import { codeToRange } from './eva'
 import { expandSizeRange, normaliseSizeLabel, sortSizes } from './sizes'
 import type { AssortmentSize } from '../db/schema'
 
-export const DIVISIONS = ['Sparx', 'Flite EVA', 'Flite PU', 'Bahamas'] as const
+// 'Other' = articles of other companies (not Relaxo) — owner, 1 Dec 2026.
+export const DIVISIONS = ['Sparx', 'Flite EVA', 'Flite PU', 'Bahamas', 'Other'] as const
 // Same segments as the article list (Gents, Ladies, Kids); Baby comes from the Flite EVA assortment sheet.
 export const SEGMENTS = ['Gents', 'Ladies', 'Kids', 'Baby'] as const
 /**

@@ -36,8 +36,25 @@ function isUniqueViolation(error: unknown): boolean {
   return false
 }
 
+/**
+ * A problem the user can fix (bad size range, HSN, duplicate code). Production builds hide the
+ * text of any error a server action throws (the screen only shows "React error #441"), so the
+ * actions below return these as { ok: false, error } instead.
+ */
+class ArticleInputError extends Error {}
+
+type ActionFailure = { ok: false; error: string }
+
+/** Known input problems keep their text; anything else is logged on the server and a plain message is shown. */
+function actionFailure(error: unknown, fallback: string): ActionFailure {
+  if (error instanceof AuthError) throw error
+  if (error instanceof ArticleInputError) return { ok: false, error: error.message }
+  console.error(fallback, error)
+  return { ok: false, error: fallback }
+}
+
 function friendlyUniqueError(error: unknown): never {
-  if (isUniqueViolation(error)) throw new Error('An article with this article code and colour code already exists.')
+  if (isUniqueViolation(error)) throw new ArticleInputError('An article with this article code and colour code already exists.')
   throw error
 }
 
@@ -61,7 +78,7 @@ function cleanDivision(v: string | null | undefined): string | null {
   const t = (v ?? '').trim()
   if (!t) return null
   const hit = DIVISIONS.find((d) => d.toLowerCase() === t.toLowerCase())
-  if (!hit) throw new Error(`Division must be one of: ${DIVISIONS.join(', ')}.`)
+  if (!hit) throw new ArticleInputError(`Division must be one of: ${DIVISIONS.join(', ')}.`)
   return hit
 }
 
@@ -70,7 +87,7 @@ function cleanSegment(v: string | null | undefined): string | null {
   const t = (v ?? '').trim()
   if (!t) return null
   const hit = SEGMENTS.find((s) => s.toLowerCase() === t.toLowerCase())
-  if (!hit) throw new Error(`Segment must be one of: ${SEGMENTS.join(', ')}.`)
+  if (!hit) throw new ArticleInputError(`Segment must be one of: ${SEGMENTS.join(', ')}.`)
   return hit
 }
 
@@ -181,14 +198,26 @@ export async function getColoursForName(name: string, artCode = ''): Promise<Arr
 /** HSN: 4–8 digits, or '' when not known. */
 function cleanHsn(value: string): string {
   const v = value.replace(/\s+/g, '')
-  if (v && !/^\d{4,8}$/.test(v)) throw new Error('HSN code must be 4 to 8 digits (e.g. 6402).')
+  if (v && !/^\d{4,8}$/.test(v)) throw new ArticleInputError('HSN code must be 4 to 8 digits (e.g. 6402).')
   return v
 }
 
+type SaveArticleInput = Omit<Article, 'id' | 'reviewStatus' | 'active' | 'source' | 'division' | 'segment' | 'hsn' | 'catalogArticleId' | 'retiredAt' | 'retiredReason'> & { id?: number; customSizes?: string; division?: string | null; segment?: string | null; hsn?: string }
+
 export async function saveArticle(
-  input: Omit<Article, 'id' | 'reviewStatus' | 'active' | 'source' | 'division' | 'segment' | 'hsn' | 'catalogArticleId' | 'retiredAt' | 'retiredReason'> & { id?: number; customSizes?: string; division?: string | null; segment?: string | null; hsn?: string },
-): Promise<Article[]> {
+  input: SaveArticleInput,
+): Promise<{ ok: true; articles: Article[] } | ActionFailure> {
   const u = await requirePermission('articles.edit')
+  try {
+    await saveArticleOnce(u, input)
+  } catch (error) {
+    return actionFailure(error, 'Could not save the article (server or database problem). Try again in a moment.')
+  }
+  revalidatePath('/master'); revalidateShopCatalogue()
+  return { ok: true, articles: await db.select().from(articles).orderBy(asc(articles.artName)) }
+}
+
+async function saveArticleOnce(u: SessionUser, input: SaveArticleInput): Promise<void> {
   const { customSizes, id, ...fields } = input
   const clean = {
     artName: normalizeArticleName(fields.artName),
@@ -212,7 +241,7 @@ export async function saveArticle(
       let resyncSizes = true
       if (id) {
         const [before] = await tx.select().from(articles).where(eq(articles.id, id)).for('update')
-        if (!before) throw new Error('Article not found.')
+        if (!before) throw new ArticleInputError('Article not found. Refresh the page and try again.')
         // A variant supplied in several size ranges (kids 11–13, 1, 2–5) shows only its first and
         // last size here. Unless the admin changed the sizes, keep its SKUs exactly as they are.
         resyncSizes = before.minSize !== clean.minSize || before.maxSize !== clean.maxSize || Boolean((customSizes ?? '').trim())
@@ -224,14 +253,16 @@ export async function saveArticle(
         articleId = inserted.id
         await audit(tx, { actor: actorOf(u), action: 'article.created', entityType: 'article', entityId: articleId, after: clean })
       }
-      if (clean.hsn) {
+      // HSN belongs to the article code: copy it to the code's other colours. Articles without a
+      // code (other companies) share nothing, so only this row (already saved above) gets it.
+      if (clean.hsn && clean.artCode) {
         await tx.update(articles).set({ hsn: clean.hsn })
           .where(sql`${NORM(articles.artCode)} = ${clean.artCode} AND ${articles.hsn} <> ${clean.hsn}`)
       }
       await tx.delete(articleColors).where(eq(articleColors.articleId, articleId))
       if (clean.color) await tx.insert(articleColors).values({ articleId, colorName: clean.color, colorHex: clean.colorCode || null })
       if (resyncSizes) {
-        if (!labels.size) throw new Error('Enter a valid size range (for example 6–10, or 11–1 for children) or a list of sizes.')
+        if (!labels.size) throw new ArticleInputError('Enter a valid size range (for example 6–10, or 11–1 for children) or a list of sizes.')
         await syncSizes(tx, articleId, [...labels])
         // Size ranges recorded from the catalogue that are no longer all in use are switched off
         // (e.g. a wrong 11–13 range removed from a 6–10 article), so the master stays consistent.
@@ -247,9 +278,6 @@ export async function saveArticle(
       await bumpCatalogueVersion(tx)
     })
   } catch (error) { friendlyUniqueError(error) }
-
-  revalidatePath('/master'); revalidateShopCatalogue()
-  return db.select().from(articles).orderBy(asc(articles.artName))
 }
 
 /**
@@ -329,13 +357,24 @@ export async function setMissingArticleReview(articleCode: string, colourCode: s
 }
 
 /** Add a scanned size to an existing article and post the scans that were waiting for it. */
-export async function addSizeToArticleFromScans(articleCode: string, colourCode: string, sizeLabel: string): Promise<{ resolved: number }> {
+export async function addSizeToArticleFromScans(articleCode: string, colourCode: string, sizeLabel: string): Promise<{ ok: true; resolved: number } | ActionFailure> {
   const u = await requirePermission('articles.create_from_scan')
   const code = normalizeArticleValue(articleCode), colour = normalizeArticleValue(colourCode), size = sizeLabel.trim()
-  if (!size) throw new Error('Size is required.')
-  const out = await db.transaction(async (tx) => {
+  if (!size) return { ok: false, error: 'Size is required.' }
+  let out: { resolved: number }
+  try {
+    out = await addSizeOnce(u, code, colour, size)
+  } catch (error) {
+    return actionFailure(error, 'Could not add the size (server or database problem). Try again in a moment.')
+  }
+  revalidatePath('/master'); revalidateShopCatalogue()
+  return { ok: true, resolved: out.resolved }
+}
+
+async function addSizeOnce(u: SessionUser, code: string, colour: string, size: string) {
+  return db.transaction(async (tx) => {
     const [art] = await tx.select().from(articles).where(sql`${NORM(articles.artCode)} = ${code} AND ${NORM(articles.colorCode)} = ${colour} AND ${articles.active}`).limit(1)
-    if (!art) throw new Error('No active article with this code and colour code.')
+    if (!art) throw new ArticleInputError('No active article with this code and colour code.')
     const current = await tx.select({ sizeLabel: articleSizes.sizeLabel }).from(articleSizes).where(and(eq(articleSizes.articleId, art.id), eq(articleSizes.active, true)))
     await syncSizes(tx, art.id, [...current.map((c) => c.sizeLabel), size])
     await audit(tx, { actor: actorOf(u), action: 'article.size_added', entityType: 'article', entityId: art.id, after: { size }, reason: 'Size seen on scanned boxes' })
@@ -343,8 +382,6 @@ export async function addSizeToArticleFromScans(articleCode: string, colourCode:
     await bumpCatalogueVersion(tx)
     return resolved
   })
-  revalidatePath('/master'); revalidateShopCatalogue()
-  return { resolved: out.resolved }
 }
 
 // ── Feature 01: create or link an article from a scanned box (admin only) ───
@@ -561,13 +598,23 @@ export async function getCatalogReviewItems(): Promise<CatalogReviewItem[]> {
 }
 
 /** Admin closes (resolved / dismissed) or re-opens a review item with a note. Data fixes are made in the article editor. */
-export async function setCatalogReviewItemStatus(id: number, status: CatalogReviewStatus, note: string): Promise<CatalogReviewItem[]> {
+export async function setCatalogReviewItemStatus(id: number, status: CatalogReviewStatus, note: string): Promise<{ ok: true; items: CatalogReviewItem[] } | ActionFailure> {
   const u = await requirePermission('articles.review_catalog')
   const text = note.trim()
-  if (status !== 'open' && !text) throw new Error('Add a short note saying what was decided.')
+  if (status !== 'open' && !text) return { ok: false, error: 'Add a short note saying what was decided.' }
+  try {
+    await setReviewStatusOnce(u, id, status, text)
+  } catch (error) {
+    return actionFailure(error, 'Could not update the review item (server or database problem). Try again in a moment.')
+  }
+  revalidatePath('/master'); revalidateShopCatalogue()
+  return { ok: true, items: await getCatalogReviewItems() }
+}
+
+async function setReviewStatusOnce(u: SessionUser, id: number, status: CatalogReviewStatus, text: string) {
   await db.transaction(async (tx) => {
     const [before] = await tx.select().from(catalogReviewItems).where(eq(catalogReviewItems.id, id)).for('update')
-    if (!before) throw new Error('Review item not found.')
+    if (!before) throw new ArticleInputError('Review item not found. Refresh the page and try again.')
     await tx.update(catalogReviewItems).set({
       status, resolution: text || null,
       resolvedAt: status === 'open' ? null : new Date(), resolvedBy: status === 'open' ? null : u.id,
@@ -575,6 +622,4 @@ export async function setCatalogReviewItemStatus(id: number, status: CatalogRevi
     await audit(tx, { actor: actorOf(u), action: `catalog_review.${status}`, entityType: 'catalog_review_item', entityId: id,
       before: { status: before.status, resolution: before.resolution }, after: { status, resolution: text || null }, reason: text || null })
   })
-  revalidatePath('/master'); revalidateShopCatalogue()
-  return getCatalogReviewItems()
 }

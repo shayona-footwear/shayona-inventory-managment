@@ -9,7 +9,7 @@ export const ARTICLE_UPLOAD_COLUMNS = [
   { name: 'colorCode', required: false, example: 'BKBK', help: 'Colour code from the box label. Leave blank if not known: the row is kept with its colour name, and the code is added when the first box of that colour is scanned.' },
   { name: 'minSize', required: true, example: '3', help: 'Smallest size. Children’s runs may wrap: minSize 11, maxSize 5 = 11, 12, 13, 1 … 5.' },
   { name: 'maxSize', required: true, example: '8', help: 'Largest size.' },
-  { name: 'Stock source', required: false, example: 'PU', help: 'Division: Sparx, PU, Flite (EVA) or Bahamas.' },
+  { name: 'Stock source', required: false, example: 'PU', help: 'Division: Sparx, PU, Flite (EVA), Bahamas, or Other (another company).' },
   { name: 'Segment', required: false, example: 'Gents', help: 'Gents, Ladies, Kids or Baby. Fills the segment of articles already in the master when theirs is blank (a different segment is listed, not changed).' },
 ] as const
 
