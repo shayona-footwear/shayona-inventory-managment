@@ -7,6 +7,7 @@ import { SalesmanDashboard } from '../salesman/salesman-dashboard'
 import { PickerDashboard } from '../picker/picker-dashboard'
 import { BillerDashboard } from '../biller/biller-dashboard'
 import { DispatcherDashboard } from '../dispatcher/dispatcher-dashboard'
+import type { DeliveryDriver, DispatchOrder } from '@/lib/delivery/queue'
 import type { CatalogueData } from '@/app/actions/catalogue'
 import type { BillingVendor } from '@/components/billing-scanner-page'
 import type { OrderSet } from '@/app/actions/sets'
@@ -20,7 +21,8 @@ interface Props {
   currentPickerId: string
   billerOrders: any[]
   currentBillerId: string
-  dispatcherOrders: any[]
+  dispatcherOrders: DispatchOrder[]
+  deliveryDrivers?: DeliveryDriver[]
   catalogue: CatalogueData
   sets: OrderSet[]
   pickers: { id: string; name: string | null }[]
@@ -109,6 +111,7 @@ export function MultiRoleOrdersHub({
   billerOrders,
   currentBillerId,
   dispatcherOrders,
+  deliveryDrivers = [],
   catalogue,
   sets,
   pickers,
@@ -182,7 +185,7 @@ export function MultiRoleOrdersHub({
         )}
 
         {hasDispatcher && activeTab === 'dispatcher' && (
-          <DispatcherDashboard orders={dispatcherOrders} embedded />
+          <DispatcherDashboard orders={dispatcherOrders} drivers={deliveryDrivers} currentDispatcherId={currentBillerId} embedded />
         )}
       </div>
     </div>

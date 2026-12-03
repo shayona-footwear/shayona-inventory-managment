@@ -59,6 +59,10 @@ export const PERMISSIONS = {
   'purchases.mail_start': ['admin'], // turn reading bills from mail on/off (start date)
   'settings.bill': ['admin'], // Master → Bill template (shop, bank, QR, terms printed on bills)
   'suppliers.edit': ['admin', 'accountant'],
+  // Delivery partners (owner, 4 Dec 2026): Master → Delivery partners. The dispatcher may also set a
+  // shop's area from Pick Up, so the next bill to that shop suggests its drivers.
+  'delivery.edit': ['admin', 'accountant'],
+  'delivery.set_area': ['admin', 'accountant', 'dispatcher'],
   'sets.view': STAFF,
   'orders.view': ['admin', 'accountant', 'salesman', 'picker', 'biller', 'dispatcher'],
   'sets.edit': ['admin'],

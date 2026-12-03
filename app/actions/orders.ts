@@ -9,7 +9,6 @@ import { requireAnyRole } from '@/lib/authz'
 import type { Role } from '@/lib/permissions'
 import type { Tx } from '@/lib/db/types'
 import { releaseOrderScans } from '@/lib/billing/bill-stock'
-import { discardOpenOrderDrafts } from '@/lib/billing/admin-edit-bill'
 import { cancelSaleBill, type TaxType } from '@/lib/billing/sale-bill'
 import { audit } from '@/lib/audit'
 import { loadBillsForPrint, type PrintableBill } from '@/lib/billing/bill-print-data'
@@ -463,41 +462,8 @@ export async function sendBackToEdit(orderId: number) {
 
 // ── Dispatcher actions ────────────────────────────────────────────────────────
 
-/** Returns all orders ready for dispatch (status = billed or dispatched) */
-export async function getPackedOrders() {
-  await requireRole('dispatcher', 'admin', 'accountant')
-  return db
-    .select({
-      id: orders.id,
-      orderNumber: orders.orderNumber,
-      shopkeeperName: orders.shopkeeperName,
-      status: orders.status,
-      packedAt: orders.packedAt,
-      totalBundles: orders.totalBundles,
-      dispatcherId: orders.dispatcherId,
-    })
-    .from(orders)
-    .where(inArray(orders.status, ['billed', 'dispatched']))
-    .orderBy(desc(orders.packedAt))
-}
-
-export async function markDispatched(orderId: number, totalBundles: number, deliveryAgentName: string) {
-  const u = await requireRole('dispatcher', 'admin')
-  await db.update(orders)
-    .set({
-      status: 'dispatched',
-      dispatcherId: u.id,
-      dispatchedAt: sql`now()`,
-      updatedAt: sql`now()`,
-      totalBundles,
-      deliveryAgentName,
-    })
-    .where(eq(orders.id, orderId))
-  // A dispatched bill can no longer be edited: an admin edit left open frees its boxes (1 statement).
-  await discardOpenOrderDrafts(db, orderId, 'bill dispatched')
-  revalidatePath('/orders')
-  revalidatePath('/orders/admin')
-}
+// The queue is read by lib/delivery/queue.ts (bills with their shop + delivery partners) and Pick Up
+// is pickUpBills in app/actions/delivery.ts (one or several bills, one driver).
 
 export async function markDelivered(orderId: number) {
   await requireRole('dispatcher', 'admin')
