@@ -85,3 +85,17 @@ test('order screens add the code only where a size appears for two codes', () =>
   ]
   assert.deepEqual(items.map(i => sizeWithCode(i, items)), ['11 (SS0101C)', '11 (SS0101S)', '6', '7'])
 })
+
+test('colour code (printed orders, 1 Dec 2026): a code-pending copy first still gets the real code', () => {
+  const colours = new Map<number, ColourRow[]>([
+    [1, [{ id: 10, articleId: 1, colorName: 'White Black', colorHex: null }]], // code pending ('')
+    [2, [{ id: 20, articleId: 2, colorName: 'WHITE  BLACK', colorHex: null }]],
+    [3, [{ id: 30, articleId: 3, colorName: 'Navy S. Blue', colorHex: null }]],
+  ])
+  const d = groupArticles([
+    { id: 1, artName: 'FL-370', artCode: 'FL0370G', colorCode: '' },
+    { id: 2, artName: 'FL-370', artCode: 'FL0370G', colorCode: 'whbk' },
+    { id: 3, artName: 'FL-370', artCode: 'FL0370G', colorCode: null },
+  ], colours, new Map()).get('FL-370')!
+  assert.deepEqual(d.colors.map(c => [c.colorName, c.colorCode]), [['White Black', 'WHBK'], ['Navy S. Blue', '']])
+})

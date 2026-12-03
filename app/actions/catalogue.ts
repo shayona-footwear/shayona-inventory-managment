@@ -106,7 +106,7 @@ export async function getArticleDetailByName(artName: string): Promise<ArticleDe
 
   // All article rows for this artName (one per color)
   const artRows = await db
-    .select({ id: articles.id, artName: articles.artName, artCode: articles.artCode })
+    .select({ id: articles.id, artName: articles.artName, artCode: articles.artCode, colorCode: articles.colorCode })
     .from(articles)
     .where(and(eq(articles.artName, artName), eq(articles.active, true)))
     .orderBy(asc(articles.artCode), asc(articles.id))
@@ -185,7 +185,7 @@ export async function loadCatalogue(): Promise<CatalogueData> {
   // All vendors (active) and all article data in parallel
   const [vendorRows, artRows, colorRows, sizeRows] = await Promise.all([
     getVendors(),
-    db.select({ id: articles.id, artName: articles.artName, artCode: articles.artCode }).from(articles).where(eq(articles.active, true)).orderBy(asc(articles.artName), asc(articles.artCode), asc(articles.id)),
+    db.select({ id: articles.id, artName: articles.artName, artCode: articles.artCode, colorCode: articles.colorCode }).from(articles).where(eq(articles.active, true)).orderBy(asc(articles.artName), asc(articles.artCode), asc(articles.id)),
     db.select({ id: articleColors.id, articleId: articleColors.articleId, colorName: articleColors.colorName, colorHex: articleColors.colorHex }).from(articleColors).orderBy(asc(articleColors.articleId), asc(articleColors.id)),
     db.select({ id: articleSizes.id, articleId: articleSizes.articleId, sizeLabel: articleSizes.sizeLabel, sortOrder: articleSizes.sortOrder }).from(articleSizes).where(eq(articleSizes.active, true)).orderBy(asc(articleSizes.articleId), asc(articleSizes.sortOrder)),
   ])

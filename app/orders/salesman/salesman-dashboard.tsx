@@ -1,9 +1,9 @@
 'use client'
 
 import { sizeWithCode } from '@/lib/orders/size-label'
-import { columnsFor, pickListHtml } from '@/lib/orders/pick-list-print'
+import type { PickOrder } from '@/lib/orders/pick-list-print'
 import { mergeMatrix, matrixPairs } from '@/lib/orders/order-lines'
-import { PaperEstimate } from '@/components/orders/paper-estimate'
+import { PickListPreview } from '@/components/orders/pick-list-preview'
 import { useState, useTransition, useRef, useEffect, useMemo, useId, useCallback, forwardRef, useImperativeHandle, Fragment } from 'react'
 import { useAutoRefresh } from '@/lib/use-auto-refresh'
 import { StatusPill, ChangeTag, fmt, PageHeader, StatButton, SegTabs, SidePanel, isInProgress, type SegTab } from '../_components/shared'
@@ -914,9 +914,8 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   const [printSelectedIds, setPrintSelectedIds] = useState<Set<number>>(new Set())
   const [printItemsMap, setPrintItemsMap] = useState<Record<number, DetailItem[]>>({})
   const [printLoadingIds, setPrintLoadingIds] = useState<Set<number>>(new Set())
-  const [printConfigOpen, setPrintConfigOpen] = useState(false)
-  const [printPageSize, setPrintPageSize] = useState<'A4' | 'A5'>('A5')
-  const [printOrientation, setPrintOrientation] = useState<'portrait' | 'landscape'>('portrait')
+  // Print → preview first, printed from the preview (owner, 27 Nov 2026), like a bill.
+  const [printPreviewOpen, setPrintPreviewOpen] = useState(false)
 
   // Printing no longer assigns pickers (owner, 27 Nov 2026): pickers claim orders on their phone or are
   // assigned from the order's row; when an order has none, the biller names the picker when billing.
@@ -1613,33 +1612,25 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     }
   }
 
-  // ── Print the selected orders, compact (owner, 24 Nov 2026): lib/orders/pick-list-print.ts ──
+  // ── The selected orders as printed, compact (owner, 24 Nov 2026): lib/orders/pick-list-print.ts ──
   // Newspaper columns (as many as fit the paper), one line per colour, two-line header. Measured on 30
   // orders: A5 portrait 16 → 4 pages, A4 portrait 11 → 2. The order's own salesman is printed.
-  async function handlePrintOrders(
-    selectedOrders: ExistingOrder[],
-    pageSize: 'A4' | 'A5',
-    orientation: 'portrait' | 'landscape',
-  ) {
-    const addresses = selectedOrders.map(o => o.shopkeeperAddress || vendorAddressMap.get(o.shopkeeperName.toUpperCase()) || '')
-    const hindiNames = await Promise.all(selectedOrders.map(o => transliterateToHindi(o.shopkeeperName)))
-    const html = pickListHtml(selectedOrders.map((o, i) => ({
+  // Shown in <PickListPreview> and printed from there (no pop-up window).
+  // Colour code from the catalogue on this screen: the preview prints name OR code (toggle; owner,
+  // 1 Dec 2026). No code in the master → the name is printed either way.
+  function pickOrdersFor(selectedOrders: ExistingOrder[]): PickOrder[] {
+    const norm = (s: string | null | undefined) => (s ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+    const codeOf = (art: string, colour: string | null) =>
+      artCatalogueMap.get(art)?.colors.find(c => norm(c.colorName) === norm(colour))?.colorCode || null
+    return selectedOrders.map(o => ({
       orderNumber: o.orderNumber,
       shopkeeperName: o.shopkeeperName,
-      hindiName: hindiNames[i],
-      address: addresses[i],
+      address: o.shopkeeperAddress || vendorAddressMap.get(o.shopkeeperName.toUpperCase()) || '',
       orderedAt: o.orderedAt,
       salesman: o.salesmanName ?? userName,
       sets,
-      items: (printItemsMap[o.id] ?? []).map(it => ({ artNumber: it.artNumber, colorNumber: it.colorNumber ?? null, sizeNumber: it.sizeNumber ?? null, quantityOrdered: it.quantityOrdered })),
-    })), pageSize, orientation)
-    const mm = { A4: { w: 210, h: 297 }, A5: { w: 148, h: 210 } }[pageSize]
-    const [pageW, pageH] = orientation === 'landscape' ? [mm.h, mm.w] : [mm.w, mm.h]
-    const w = window.open('', '_blank', `width=${Math.round(pageW * 3.7795) + 40},height=${Math.min(Math.round(pageH * 3.7795) + 80, screen.availHeight - 60)}`)
-    if (w) {
-      w.document.write(html)
-      w.document.close()
-    }
+      items: (printItemsMap[o.id] ?? []).map(it => ({ artNumber: it.artNumber, colorNumber: it.colorNumber ?? null, sizeNumber: it.sizeNumber ?? null, quantityOrdered: it.quantityOrdered, colourCode: codeOf(it.artNumber, it.colorNumber ?? null) })),
+    }))
   }
 
   // ── Open detail view for an order ──
@@ -2701,7 +2692,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
               <button
                 type="button"
                 disabled={!canPrint}
-                onClick={() => setPrintConfigOpen(true)}
+                onClick={() => setPrintPreviewOpen(true)}
                 className={`flex items-center justify-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   selectedOrders.length === 0 ? 'w-full sm:w-auto sm:ml-auto' : 'shrink-0'
                 }`}
@@ -2716,137 +2707,14 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
         )
       })()}
 
-      {/* ── Print config modal ── */}
-      {printConfigOpen && (() => {
-        const assignedOrders = orders.filter(o => o.status === 'assigned' || o.status === 'pending')
-        const selectedOrders = assignedOrders.filter(o => printSelectedIds.has(o.id))
-        return (
-          <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm"
-            onClick={e => { if (e.target === e.currentTarget) setPrintConfigOpen(false) }}
-          >
-            <DialogKeys onClose={() => setPrintConfigOpen(false)} />
-            <div className="w-full sm:max-w-sm bg-card rounded-t-2xl sm:rounded-2xl border border-border shadow-2xl overflow-hidden">
-
-              {/* Modal header */}
-              <div className="flex items-center justify-between px-4 py-4 border-b border-border">
-                <div className="flex items-center gap-2">
-                  <svg className="w-4 h-4 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                  </svg>
-                  <h2 className="text-sm font-semibold text-foreground">Print Settings</h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPrintConfigOpen(false)}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-                  aria-label="Close"
-                >
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-
-              {/* Pages per paper for these orders, before printing; least paper preselected (owner, 24 Nov 2026). */}
-              <PaperEstimate ordersKey={selectedOrders.map(o => o.id).join(',')} pageSize={printPageSize} orientation={printOrientation}
-                onPick={(s, o) => { setPrintPageSize(s); setPrintOrientation(o) }}
-                orders={selectedOrders.map(o => ({ orderNumber: o.orderNumber, shopkeeperName: o.shopkeeperName, orderedAt: o.orderedAt, salesman: o.salesmanName ?? userName,
-                  address: o.shopkeeperAddress || vendorAddressMap.get(o.shopkeeperName.toUpperCase()) || '', sets,
-                  items: (printItemsMap[o.id] ?? []).map(it => ({ artNumber: it.artNumber, colorNumber: it.colorNumber ?? null, sizeNumber: it.sizeNumber ?? null, quantityOrdered: it.quantityOrdered })) }))} />
-
-              <div className="px-4 py-4 space-y-4">
-
-                {/* Page size */}
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Page Size</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {([
-                      { value: 'A4',     label: 'A4',     sub: '210 × 297 mm' },
-                      { value: 'A5',     label: 'A5',     sub: '148 × 210 mm' },
-                    ] as const).map(({ value, label, sub }) => (
-                      <button key={value} type="button"
-                        onClick={() => setPrintPageSize(value)}
-                        className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                          printPageSize === value
-                            ? 'border-primary bg-primary/8 ring-1 ring-primary'
-                            : 'border-border bg-background hover:bg-muted'
-                        }`}>
-                        {/* Paper icon */}
-                        <span className={`flex h-8 w-6 shrink-0 items-center justify-center rounded-sm border-2 ${
-                          printPageSize === value ? 'border-primary bg-primary/10' : 'border-muted-foreground/40 bg-muted/40'
-                        }`}>
-                          <svg className={`w-2.5 h-3 ${printPageSize === value ? 'text-primary' : 'text-muted-foreground'}`} fill="currentColor" viewBox="0 0 8 10">
-                            <rect x="1" y="1" width="6" height="8" rx="0.5"/>
-                          </svg>
-                        </span>
-                        <div>
-                          <p className={`text-sm font-semibold leading-tight ${printPageSize === value ? 'text-foreground' : 'text-muted-foreground'}`}>{label}</p>
-                          <p className="text-[10px] text-muted-foreground mt-0.5">{sub}</p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Orientation */}
-                <div className="space-y-2">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Orientation</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {([
-                      { value: 'portrait',  label: 'Portrait',  sub: `${columnsFor(printPageSize, 'portrait')} columns`,  w: 24, h: 32 },
-                      { value: 'landscape', label: 'Landscape', sub: `${columnsFor(printPageSize, 'landscape')} columns`, w: 32, h: 24 },
-                    ] as const).map(({ value, label, sub, w, h }) => (
-                      <button key={value} type="button"
-                        onClick={() => setPrintOrientation(value)}
-                        className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                          printOrientation === value
-                            ? 'border-primary bg-primary/8 ring-1 ring-primary'
-                            : 'border-border bg-background hover:bg-muted'
-                        }`}>
-                        {/* Page shape icon */}
-                        <span className={`shrink-0 rounded-sm border-2 ${
-                          printOrientation === value ? 'border-primary bg-primary/10' : 'border-muted-foreground/40 bg-muted/40'
-                        }`} style={{ width: w, height: h }} />
-                        <div>
-                          <p className={`text-sm font-semibold leading-tight ${printOrientation === value ? 'text-foreground' : 'text-muted-foreground'}`}>{label}</p>
-                          <p className="text-[10px] text-muted-foreground mt-0.5">{sub}</p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Selected orders summary */}
-                <div className="rounded-lg bg-muted/40 border border-border px-3 py-2.5 flex items-center justify-between text-xs text-muted-foreground">
-                  <span><span className="font-semibold text-foreground">{selectedOrders.length}</span> order{selectedOrders.length !== 1 ? 's' : ''} will be printed</span>
-                  <span className="font-mono text-[11px]">{printPageSize} · {printOrientation === 'portrait' ? '↕' : '↔'}</span>
-                </div>
-              </div>
-
-              {/* Modal footer */}
-              <div className="flex gap-2 px-4 pb-4 pt-0">
-                <button type="button"
-                  onClick={() => setPrintConfigOpen(false)}
-                  className="flex-1 rounded-xl border border-border px-4 py-2.5 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  Cancel
-                </button>
-                <button type="button"
-                  onClick={() => {
-                    setPrintConfigOpen(false)
-                    handlePrintOrders(selectedOrders, printPageSize, printOrientation)
-                  }}
-                  className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap">
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                  </svg>
-                  Print
-                </button>
-              </div>
-            </div>
-          </div>
-        )
-      })()}
+      {/* ── Print preview: the pages as they print; Print from here (owner, 27 Nov 2026) ── */}
+      {printPreviewOpen && (
+        <PickListPreview
+          orders={pickOrdersFor(orders.filter(o => (o.status === 'assigned' || o.status === 'pending') && printSelectedIds.has(o.id)))}
+          hindiFor={transliterateToHindi}
+          onClose={() => setPrintPreviewOpen(false)}
+        />
+      )}
 
       {/* ── ⚡ Direct bill of one order: the Direct Billing screen, full screen (owner, 27 Nov 2026) ── */}
       {directOrder && (

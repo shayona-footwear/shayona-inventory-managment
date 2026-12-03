@@ -9,7 +9,8 @@
 export interface ArticleDetail {
   id: number        // id of first article row for this artName (stable key)
   artNumber: string // the artName
-  colors: { id: number; articleId: number; colorName: string; colorHex: string | null }[]
+  /** colorCode: the colour's code in the master (BKOL); '' while "code pending". Printed beside the name. */
+  colors: { id: number; articleId: number; colorName: string; colorHex: string | null; colorCode?: string }[]
   /**
    * Sizes per colour (articleId = the colour's representative variant). When one colour of this name
    * spans several article codes (SS-101 Black: SS0101C 11–13, 1 · SS0101G 6–10 · SS0101S 11–12),
@@ -23,7 +24,7 @@ export type SizeRow = { id: number; articleId: number; sizeLabel: string; sortOr
 
 /** Shared by the bulk catalogue and the single-article loader. Pure (no queries). */
 export function groupArticles(
-  artRows: { id: number; artName: string; artCode: string }[],
+  artRows: { id: number; artName: string; artCode: string; colorCode?: string | null }[],
   colorsByArt: Map<number, ColourRow[]>,
   sizesByArt: Map<number, SizeRow[]>,
 ): Map<string, ArticleDetail> {
@@ -44,11 +45,17 @@ for (const row of artRows) {
     groups.set(`#${row.id}`, { rep: row.id, variants: [{ id: row.id, artCode: row.artCode }] })
     continue
   }
+  const code = (row.colorCode ?? '').trim().toUpperCase()
   for (const c of colours) {
     const key = normalizedLabel(c.colorName)
     const g = groups.get(key)
-    if (!g) { groups.set(key, { rep: c.articleId, variants: [{ id: row.id, artCode: row.artCode }] }); detail.colors.push(c) }
-    else if (!g.variants.some(v => v.id === row.id)) g.variants.push({ id: row.id, artCode: row.artCode })
+    if (!g) { groups.set(key, { rep: c.articleId, variants: [{ id: row.id, artCode: row.artCode }] }); detail.colors.push({ ...c, colorCode: code }) }
+    else {
+      if (!g.variants.some(v => v.id === row.id)) g.variants.push({ id: row.id, artCode: row.artCode })
+      // Same colour in another code (or a code-pending copy first): keep the first real code.
+      const known = detail.colors.find(x => normalizedLabel(x.colorName) === key)
+      if (known && !known.colorCode && code) known.colorCode = code
+    }
   }
 }
 for (const [name, groups] of groupsByName) {
