@@ -6,6 +6,7 @@
 
 import { sql, type SQL } from 'drizzle-orm'
 import type { DbOrTx } from '@/lib/db/types'
+import { pgWordPattern } from '@/lib/search/word-match'
 
 export const PAGE_SIZE = 50
 
@@ -86,6 +87,9 @@ export async function listStock(db: DbOrTx, f: StockFilters): Promise<{ rows: St
   const q = (f.search ?? '').trim().slice(0, 60)
   const like = `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`
   const inStockOnly = f.inStockOnly !== false
+  // Searching "204": SS-204 (whole word in name or code) before SS-2040; otherwise alphabetical.
+  const word = pgWordPattern(q)
+  const rank = q ? sql`CASE WHEN a."artName" ~* ${word} OR a."artCode" ~* ${word} THEN 0 ELSE 1 END` : sql`0`
   const where = sql.join([
     sql`TRUE`,
     q ? sql`(a."artName" ILIKE ${like} OR a."artCode" ILIKE ${like} OR a.color ILIKE ${like} OR a."colorCode" ILIKE ${like})` : sql`TRUE`,
@@ -103,7 +107,7 @@ export async function listStock(db: DbOrTx, f: StockFilters): Promise<{ rows: St
     v AS (
       SELECT a.id, a."artName", a."artCode", a.color, a."colorCode", a.active, ${DIVISION} AS division,
              coalesce(sum(bal.q), 0)::int AS pairs, max(bal.at) AS at,
-             count(*) OVER () AS total
+             count(*) OVER () AS total, ${rank} AS hit
       FROM articles a
       LEFT JOIN catalog_articles c ON c.id = a."catalogArticleId"
       JOIN article_sizes s ON s."articleId" = a.id
@@ -111,7 +115,7 @@ export async function listStock(db: DbOrTx, f: StockFilters): Promise<{ rows: St
       WHERE ${where}
       GROUP BY a.id, c.brand
       HAVING ${f.articleId ? sql`TRUE` : inStockOnly ? sql`coalesce(sum(bal.q), 0) <> 0 OR bool_or(bal.q <> 0)` : sql`a.active OR bool_or(bal.q <> 0)`}
-      ORDER BY a."artName", a."artCode", a.color, a.id
+      ORDER BY hit, a."artName", a."artCode", a.color, a.id
       LIMIT ${PAGE_SIZE} OFFSET ${page * PAGE_SIZE}
     ),
     sz AS (
@@ -125,7 +129,7 @@ export async function listStock(db: DbOrTx, f: StockFilters): Promise<{ rows: St
          FROM sz WHERE sz."articleId" = v.id) AS sizes,
       (SELECT coalesce(sum(sz.q * mrp.mrp), 0) FROM sz JOIN mrp ON mrp."skuId" = sz."skuId" WHERE sz."articleId" = v.id AND sz.q > 0) AS value,
       (SELECT coalesce(sum(sz.q), 0) FROM sz LEFT JOIN mrp ON mrp."skuId" = sz."skuId" WHERE sz."articleId" = v.id AND sz.q > 0 AND mrp.mrp IS NULL)::int AS unvalued
-    FROM v ORDER BY v."artName", v."artCode", v.color, v.id`)
+    FROM v ORDER BY v.hit, v."artName", v."artCode", v.color, v.id`)
   return { rows: r.rows.map(toVariant), total: Number(r.rows[0]?.total ?? 0) }
 }
 
