@@ -6,6 +6,7 @@ import { PageNav } from '@/components/page-nav'
 import { MyWorkCard } from '@/components/orders/my-work-card'
 import { ArticleNoteChip } from '@/components/orders/article-note'
 import { noteFor } from '@/lib/orders/article-notes'
+import { isMixColour } from '@/lib/orders/mix-colour'
 import {
   getOrderWithItems,
   bulkSaveAndPackOrder,
@@ -386,7 +387,7 @@ export function PickerDashboard({ queue: initialQueue, currentPickerId, embedded
                                   : 'border-border text-muted-foreground bg-background hover:border-foreground hover:text-foreground'
                             }`}
                           >
-                            {cgAllDone && !isActive ? '✓ ' : ''}{cg.color} <span className="opacity-60 font-normal">({cgTotal})</span>
+                            {cgAllDone && !isActive ? '✓ ' : ''}{isMixColour(cg.color) ? 'MIX · any colour' : cg.color} <span className="opacity-60 font-normal">({cgTotal})</span>
                           </button>
                         )
                       })}

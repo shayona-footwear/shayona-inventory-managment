@@ -5,6 +5,7 @@ import type { PickOrder } from '@/lib/orders/pick-list-print'
 import { mergeMatrix, matrixPairs } from '@/lib/orders/order-lines'
 import { PickListPreview } from '@/components/orders/pick-list-preview'
 import { ArticleNoteChip, ArticleNoteEditor } from '@/components/orders/article-note'
+import { isMixColour, withMixColour } from '@/lib/orders/mix-colour'
 import { cleanArticleNotes, noteFor, noteKey, noteLabel, type ArticleNote, type ArticleNotes } from '@/lib/orders/article-notes'
 import { useState, useTransition, useRef, useEffect, useMemo, useId, useCallback, forwardRef, useImperativeHandle, Fragment } from 'react'
 import { useAutoRefresh } from '@/lib/use-auto-refresh'
@@ -129,6 +130,8 @@ const SWATCHES: Record<string, string> = {
   orange: '#EA580C', purple: '#9333EA', beige: '#E8D8C0', cream: '#FFF8E7',
 }
 function swatch(hex: string | null, name: string) {
+  // MIX = any colours (owner, 4 Dec 2026): a colour wheel.
+  if (isMixColour(name)) return 'conic-gradient(#C0392B, #CA8A04, #16A34A, #2563EB, #9333EA, #C0392B)'
   return hex ?? SWATCHES[name.toLowerCase()] ?? '#9CA3AF'
 }
 
@@ -448,7 +451,7 @@ function OrderItemsCard({ lines, editingLineId, onEdit, onDeselect, articleNotes
                         >
                           {note
                             ? <ArticleNoteChip note={note} />
-                            : <span className="inline-block rounded-md border border-dashed border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-amber-400 hover:text-foreground">+ Note</span>}
+                            : <span className="inline-block rounded-md border border-dashed border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-amber-400 hover:text-foreground">+ MRP / note</span>}
                         </button>
                       )
                     })()}
@@ -1138,7 +1141,8 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   // ── Preloaded catalogue lookup map (artNumber → ArticleDetail) ──
   const artCatalogueMap = useMemo(() => {
     const m = new Map<string, ArticleDetail>()
-    for (const a of catalogue.articles) m.set(a.artNumber, a)
+    // Each article with 2+ colours also offers MIX (any colours; lib/orders/mix-colour.ts).
+    for (const a of catalogue.articles) m.set(a.artNumber, withMixColour(a))
     return m
   }, [catalogue.articles])
 
@@ -2440,6 +2444,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                                 <span className="w-3.5 h-3.5 rounded-full border border-white/30 flex-shrink-0"
                                   style={{ background: swatch(c.colorHex, c.colorName) }} aria-hidden />
                                 {c.colorName}
+                                {isMixColour(c.colorName) && <span className="text-[11px] font-normal text-muted-foreground">any colour</span>}
                                 {inOrder && !isDirty && !active && (
                                   <span className="w-1.5 h-1.5 rounded-full bg-green-500 flex-shrink-0" aria-label="added to order" />
                                 )}
@@ -2466,7 +2471,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                           <div className="flex items-center gap-2 min-w-0 flex-1">
                             <span className="w-4 h-4 rounded-full border border-border flex-shrink-0"
                               style={{ background: swatch(selectedColor.colorHex, selectedColor.colorName) }} aria-hidden />
-                            <span className="text-sm font-semibold text-foreground truncate">Color: {selectedColor.colorName}</span>
+                            <span className="text-sm font-semibold text-foreground truncate">{isMixColour(selectedColor.colorName) ? 'Mix: any colours' : `Color: ${selectedColor.colorName}`}</span>
                           </div>
 
                           {/* Last Used button (the sets that fit are the buttons below) */}
