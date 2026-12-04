@@ -38,6 +38,7 @@ export function BillPreviewDialog({ bill, template, defaultPageSize, fallbackLin
   const [lines, setLines] = useState<MrpLine[] | null>(null)
   const [amounts, setAmounts] = useState<BillAmounts | undefined>(undefined)
   const [discPct, setDiscPct] = useState(fallbackDiscPct)
+  const [bundles, setBundles] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pageSize, setPageSize] = useState<PageSize>(defaultPageSize)
   const [hindi, setHindi] = useState<string | null>(null)
@@ -52,6 +53,7 @@ export function BillPreviewDialog({ bill, template, defaultPageSize, fallbackLin
       .then((all) => {
         if (!live) return
         const b = all[bill.id]
+        setBundles(b?.bundles ?? null)
         if (b && b.lines.length > 0) {
           setLines(b.lines)
           if (b.lineDiscPct != null && Number.isFinite(b.lineDiscPct)) setDiscPct(b.lineDiscPct)
@@ -75,9 +77,9 @@ export function BillPreviewDialog({ bill, template, defaultPageSize, fallbackLin
 
   const html = useMemo(() => (lines && lines.length > 0 ? buildInvoiceHtml({
     vendor: { name: bill.shopkeeperName, nameHindi: hindi, phone: bill.shopkeeperPhone, address: bill.shopkeeperAddress },
-    order: { orderNumber: bill.orderNumber, billNo: bill.billNo, billedAt: bill.billedAt },
+    order: { orderNumber: bill.orderNumber, billNo: bill.billNo, billedAt: bill.billedAt, bundles },
     lines, lineDiscPct: discPct, pageSize, template, amounts,
-  }) : ''), [lines, discPct, pageSize, template, hindi, bill, amounts])
+  }) : ''), [lines, discPct, pageSize, template, hindi, bill, amounts, bundles])
 
   function print() {
     const w = frame.current?.contentWindow

@@ -28,6 +28,7 @@ import { matchBoxesToOrder, type ReceiptItem } from './order-receipt'
 import { recordReceivedPairs } from './received-pairs'
 import { billingPartyFor } from './sale-bill'
 import type { ArticleNotes } from '@/lib/orders/article-notes'
+import { cleanBundles } from './bundles'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NORM = (col: unknown) => sql`upper(regexp_replace(btrim(${col}), '\\s+', ' ', 'g'))`
@@ -424,7 +425,7 @@ export interface GeneratedBill {
  * not taxed, paid at once). One transaction; ~12 statements whatever the number of boxes.
  */
 export async function generateDirectBill(
-  db: Db, actor: Actor, draftId: number, header: Partial<DraftHeader>, bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; rates?: BillRates; credit?: { allowed: boolean; requested: boolean } } = {},
+  db: Db, actor: Actor, draftId: number, header: Partial<DraftHeader>, bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; rates?: BillRates; credit?: { allowed: boolean; requested: boolean }; bundles?: number | null } = {},
 ): Promise<GeneratedBill> {
   const walk = bill.walkIn ? cleanWalkIn(bill.walkIn) : null
   const h = cleanHeader(walk ? { ...header, shopkeeperName: walk.name, shopkeeperPhone: walk.phone || null } : header)
@@ -455,6 +456,7 @@ export async function generateDirectBill(
     const [order] = await tx.insert(orders).values({
       orderNumber: number, shopkeeperName: h.shopkeeperName, shopkeeperPhone: h.shopkeeperPhone, shopkeeperAddress: h.shopkeeperAddress,
       retailerId: r?.id ?? null, billerId: actor.id, pickerId, status: 'billed', isEmergency: true, billedAt: sql`now()`,
+      totalBundles: cleanBundles(bill.bundles), // printed big on the bill for the tempo driver
     }).returning({ id: orders.id, billedAt: orders.billedAt })
     await tx.insert(billLines).values(lines.map((l) => ({ orderId: order.id, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(l.disc) })))
     // Official bill number, frozen amounts, ledger entry; HSN on each line — same transaction.
@@ -485,7 +487,7 @@ export async function generateDirectBill(
  */
 async function billOrderFromDraft(
   tx: Tx, actor: Actor, draftId: number, orderId: number, h: DraftHeader,
-  bill: { taxType?: TaxType; pickerId?: string; rates?: BillRates; credit?: { allowed: boolean; requested: boolean } },
+  bill: { taxType?: TaxType; pickerId?: string; rates?: BillRates; credit?: { allowed: boolean; requested: boolean }; bundles?: number | null },
 ): Promise<GeneratedBill> {
   const o = await billingPartyFor(tx, orderId) // locks the order
   if (!o) throw new Error('Order not found.')
@@ -505,6 +507,7 @@ async function billOrderFromDraft(
   const [row] = await tx.update(orders).set({
     status: 'billed', isEmergency: true, pickerId, billerId: actor.id, retailerId: o.retailerId,
     packedAt: sql`coalesce(${orders.packedAt}, now())`, billedAt: sql`now()`, updatedAt: sql`now()`,
+    totalBundles: cleanBundles(bill.bundles),
   }).where(eq(orders.id, orderId)).returning({ billedAt: orders.billedAt })
   await tx.delete(billLines).where(eq(billLines.orderId, orderId))
   await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(l.disc) })))

@@ -102,3 +102,21 @@ test('item-wise discount: a Disc column only when rows differ, each row at its o
   const pdf = await buildBillPdf({ ...base, lines: [{ artNumber: 'A1', mrp: 400, qty: 2, disc: 25 }, { artNumber: 'B1', mrp: 200, qty: 1 }] })
   assert.ok(pdf.length > 1000)
 })
+
+test('total bundles print big at the top of the bill, only when given (4 Dec 2026)', async () => {
+  const { cleanBundles } = await import('../../lib/billing/bundles')
+  assert.equal(cleanBundles(''), null); assert.equal(cleanBundles(0), null); assert.equal(cleanBundles('abc'), null)
+  assert.equal(cleanBundles('4'), 4); assert.equal(cleanBundles(2.7), 2); assert.equal(cleanBundles(5000), 999)
+  const strip = (h: string) => h.replace(/<style>[\s\S]*?<\/style>/g, '').replace(/<script>[\s\S]*?<\/script>/g, '')
+  const base = { vendor: { name: 'X' }, lines, template: DEFAULT_BILL_TEMPLATE }
+  const withB = strip(buildInvoiceHtml({ ...base, order: { orderNumber: 'B-1', bundles: 7 } }))
+  assert.match(withB, /class="bundles"><div class="bl">BUNDLES<\/div><div class="bn">7<\/div>/)
+  // Inside the header block that every page repeats.
+  const [top] = withB.match(/<div class="bill-top">[\s\S]*?<table class="lines">/)!
+  assert.ok(top.includes('class="bundles"'))
+  for (const b of [null, 0, undefined]) {
+    assert.ok(!strip(buildInvoiceHtml({ ...base, order: { orderNumber: 'B-1', bundles: b } })).includes('class="bundles"'))
+  }
+  const a5 = buildInvoiceHtml({ ...base, pageSize: 'A5', order: { orderNumber: 'B-1', bundles: 3 } })
+  assert.ok(a5.includes('class="bn">3<'))
+})

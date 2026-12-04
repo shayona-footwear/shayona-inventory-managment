@@ -30,6 +30,7 @@ import { DEFAULT_BILL_RATES, computeBillTotals, ratesBp, type TaxType } from '@/
 import { BillRatesFields, resolveRates, type RateEdits } from '@/components/bill-rates-fields'
 import { templateRates } from '@/lib/bill-template'
 import { amountsFromLines, formatRs, type BillAmounts } from '@/lib/billing/bill-amounts'
+import { MAX_BUNDLES, cleanBundles } from '@/lib/billing/bundles'
 import { useUrlScreen } from '@/lib/use-url-screen'
 
 // Two tabs (owner, 23 Nov 2026): Bills (orders to bill, incl. orders the admin sent straight to
@@ -166,9 +167,11 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
   const [billType, setBillType] = useState<TaxType>('intra_state')
   // Bill discount / GST typed on this bill (owner, 24 Nov 2026); empty = the Master defaults.
   const [rateEdits, setRateEdits] = useState<RateEdits>({})
-  useEffect(() => { if (scanOrder) { setBillType(scanOrder.taxType ?? 'intra_state'); setRateEdits({}); setBillPicker('') } }, [scanOrder?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (scanOrder) { setBillType(scanOrder.taxType ?? 'intra_state'); setRateEdits({}); setBillPicker(''); setBillBundles('') } }, [scanOrder?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   // No picker on the order: the biller chooses who picked it before saving (owner, 27 Nov 2026).
   const [billPicker, setBillPicker] = useState('')
+  // Total bundles (optional), printed big on the bill for the tempo driver (owner, 4 Dec 2026).
+  const [billBundles, setBillBundles] = useState('')
   const needsBillPicker = !!scanOrder && !scanOrder.pickerId
   const [scanItems, setScanItems] = useState<DetailItem[]>([])
   // The order's article notes (owner, 3 Dec 2026): "MRP 499 only" → a box of another MRP is warned about.
@@ -908,7 +911,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
       try {
         const rated = resolveRates(billType, billTemplate ? templateRates(billTemplate) : DEFAULT_BILL_RATES, rateEdits)
         if (rated.error) { setActiveId(null); showMsg('err', rated.error); return }
-        billed = await billOrder(orderId, qrsCopy, builtLines, discPct, { taxType: billType, ...(rated.changed ? { rates: rated.rates } : {}), ...(packedForSave ? { packed: packedForSave } : {}), ...(pickerChoice ? { pickerId: pickerChoice } : {}) })
+        billed = await billOrder(orderId, qrsCopy, builtLines, discPct, { taxType: billType, ...(rated.changed ? { rates: rated.rates } : {}), ...(packedForSave ? { packed: packedForSave } : {}), ...(pickerChoice ? { pickerId: pickerChoice } : {}), bundles: cleanBundles(billBundles) })
       } catch (e) {
         setActiveId(null)
         showMsg('err', e instanceof Error ? e.message : 'Could not save the bill. Try again.')
@@ -977,7 +980,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
         const lines = s && s.lines.length > 0 ? s.lines : (mrpLinesMap[o.id] ?? [])
         return {
           vendor: { name: o.shopkeeperName, phone: o.shopkeeperPhone ?? null, address: o.shopkeeperAddress ?? null },
-          order:  { orderNumber: o.orderNumber, billNo: o.billNo, billedAt: o.billedAt },
+          order:  { orderNumber: o.orderNumber, billNo: o.billNo, billedAt: o.billedAt, bundles: s?.bundles ?? null },
           lines,
           lineDiscPct: s?.lineDiscPct ?? LINE_DISC,
           amounts: s?.amounts ?? undefined,
@@ -2270,6 +2273,12 @@ Why is it cancelled?`)
                 </select>
               </label>
             )}
+            <label className="flex items-center gap-2 text-xs font-medium" title="Printed big on the bill for the tempo driver">
+              <span className="shrink-0">Bundles</span>
+              <input type="number" inputMode="numeric" min="1" max={MAX_BUNDLES} step="1" placeholder="—" value={billBundles} disabled={isPending}
+                onChange={e => setBillBundles(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                className="h-9 w-16 rounded-lg border border-input bg-background px-2 text-center text-base font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-ring" />
+            </label>
             <div className="min-w-[220px] flex-1">
               <BillTypeChoice compact value={billType} onChange={setBillType} partyDefault={scanOrder.taxType ?? null} disabled={isPending} />
             </div>

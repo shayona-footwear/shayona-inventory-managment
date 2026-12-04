@@ -31,6 +31,7 @@ import { DialogKeys } from '@/components/dialog-keys'
 import { askConfirm } from '@/components/confirm-dialog'
 import { BillTypeChoice } from '@/components/bill-type-choice'
 import { DEFAULT_BILL_RATES, computeBillTotals, lineDiscKey, ratePaise, ratesBp, toBp, type BillRates, type TaxType } from '@/lib/billing/bill-totals'
+import { MAX_BUNDLES, cleanBundles } from '@/lib/billing/bundles'
 import { BillRatesFields, resolveRates, type RateEdits } from '@/components/bill-rates-fields'
 import { CreditNote, useCreditStatus } from '@/components/payments/credit-note'
 import { amountsFromTotals, billTotalRows, formatRs } from '@/lib/billing/bill-amounts'
@@ -326,6 +327,10 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const [selectedVendor, setSelectedVendor] = useState<BillingVendor | null>(null)
   // Direct Billing: who picked the goods (kept on this screen only; chosen again for a resumed draft).
   const [pickedBy, setPickedBy] = useState('')
+  // Total bundles (optional, owner 4 Dec 2026): saved on the bill, printed big for the tempo driver.
+  // Kept on this screen only, like Picked by (not on the draft).
+  const [bundles, setBundles] = useState('')
+  const bundlesNum = cleanBundles(bundles)
   // Party balance / credit hold (payments, owner 22 Nov 2026): a held party needs an admin's "Allow".
   const credit = useCreditStatus((onBillGenerated || isEdit) && selectedVendor && !selectedVendor.id.startsWith('draft-') && !selectedVendor.id.startsWith('order-') ? { retailerId: selectedVendor.id } : null)
   const [allowHeld, setAllowHeld] = useState(false)
@@ -450,6 +455,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       // The bill's own discount and GST rates (kept, whatever the Master defaults are now).
       setRateEdits({ discountPct: String(b.rates.discountPct), cgstPct: String(b.rates.cgstPct), sgstPct: String(b.rates.sgstPct), igstPct: String(b.rates.igstPct) })
       setPickedBy(b.pickerId ?? '')
+      setBundles(b.bundles ? String(b.bundles) : '')
       showSuccess(r.resumed && r.draft.scans.length
         ? `Carried on: the edit left open has ${r.draft.scans.length} new box(es) scanned.`
         : `Editing bill ${b.billNo}. Nothing changes until you tap Save changes.`)
@@ -549,6 +555,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     // An order keeps its retailer and picker; a fresh Direct bill starts empty.
     if (forOrder) { chooseVendor(orderVendor); setPickedBy(order?.order.pickerId ?? '') }
     else { chooseVendor(null); setPickedBy('') }
+    setBundles('')
     toggleWalkIn(false)
     setRateEdits({})
     setLineDiscPct(30)
@@ -974,8 +981,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         const remove = removedOnBillRef.current
         const retailerId = selectedVendor && !/^(bill|draft|order)-/.test(selectedVendor.id) ? selectedVendor.id : undefined
         const res = await saveAdminBillEditor(id, draftHeader(), walkIn
-          ? { pickerId: pickedBy, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum }, remove }
-          : { pickerId: pickedBy, retailerId, taxType, rates: rated.rates, overrideCredit: allowHeld, remove })
+          ? { pickerId: pickedBy, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum }, remove, bundles: bundlesNum }
+          : { pickerId: pickedBy, retailerId, taxType, rates: rated.rates, overrideCredit: allowHeld, remove, bundles: bundlesNum })
         onBillEdited?.(res)
       } catch (e) {
         showError(`Not saved: ${errMsg(e)} Your changes are still on this screen.`)
@@ -1001,8 +1008,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         const id = await ensureDraft()
         const header = draftHeader()
         const res = await generateDirectBillFromDraft(id, header, walkIn
-          ? { pickerId: pickedBy, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum } }
-          : { pickerId: pickedBy, taxType, ...(rated.changed ? { rates: rated.rates } : {}), overrideCredit: allowHeld })
+          ? { pickerId: pickedBy, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum }, bundles: bundlesNum }
+          : { pickerId: pickedBy, taxType, ...(rated.changed ? { rates: rated.rates } : {}), overrideCredit: allowHeld, bundles: bundlesNum })
         onBillGenerated(walkIn
           ? { ...res, shopkeeperName: walkName.trim(), shopkeeperPhone: walkPhone.trim() || null, shopkeeperAddress: null }
           : { ...res, shopkeeperName: header.shopkeeperName, shopkeeperPhone: header.shopkeeperPhone, shopkeeperAddress: header.shopkeeperAddress })
@@ -1026,7 +1033,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         area:    selectedVendor.code,
         address: selectedVendor.address,
       },
-      order:       { orderNumber: '', billedAt: new Date() },
+      order:       { orderNumber: '', billedAt: new Date(), bundles: bundlesNum },
       lines,
       lineDiscPct: LINE_DISC_PCT,
       template:    billTemplate,
@@ -1592,6 +1599,13 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
               <span className="text-sm font-bold">Net payable</span>
               <span className="font-display text-2xl font-bold tabular-nums">{formatRs(amounts.grandTotalPaise)}</span>
             </div>
+            <label className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-border px-3 py-2" title="Printed big on the bill for the tempo driver">
+              <span className="text-sm font-semibold">Total bundles <span className="font-normal text-muted-foreground">(optional)</span></span>
+              <input type="number" inputMode="numeric" min="1" max={MAX_BUNDLES} step="1" placeholder="—" value={bundles}
+                onChange={e => setBundles(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                aria-label="Total bundles"
+                className="h-10 w-20 rounded-lg border border-input bg-background px-2 text-center text-lg font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-ring" />
+            </label>
             <div className="mt-3 hidden lg:block">
               {generateHint && <p className="mb-2 text-xs text-amber-700 dark:text-amber-400">{generateHint}</p>}
               <button type="button" onClick={() => { void handlePrint().then(focusScan) }} disabled={!canGenerate}
