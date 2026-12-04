@@ -18,12 +18,15 @@ import { FilterBar, FiltersButton, activeFilterCount, applyColumnFilters, type C
 
 const BILL_STATUS_LABEL: Record<string, string> = { expected: 'Expected', partial: 'Part received', received: 'Received', cancelled: 'Cancelled' }
 const BILL_FILTERS: ColumnFilterDef<BillRow>[] = [
-  { key: 'ref', label: 'Bill no.', kind: 'text', get: b => b.refNo },
-  { key: 'invoice', label: 'Invoice', kind: 'text', get: b => b.invoiceNo },
+  { key: 'invoice', label: 'RV no.', kind: 'text', get: b => b.invoiceNo || b.refNo },
+  { key: 'article', label: 'Article', kind: 'text', get: b => b.articles?.codes.join(' ') ?? '' },
+  { key: 'ref', label: 'Ref no.', kind: 'text', get: b => b.refNo },
   { key: 'date', label: 'Bill date', kind: 'text', placeholder: 'e.g. 12 Nov', get: b => new Date(`${b.billDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) },
   { key: 'division', label: 'Division', kind: 'select', options: DIVISIONS, get: b => b.division },
   { key: 'status', label: 'Status', kind: 'select', options: Object.values(BILL_STATUS_LABEL), get: b => BILL_STATUS_LABEL[b.status] ?? b.status },
   { key: 'overdue', label: 'Overdue', kind: 'select', options: ['Yes', 'No'], get: b => (b.overdue ? 'Yes' : 'No') },
+  { key: 'surat', label: 'In Surat', kind: 'select', options: ['Yes', 'No'], get: b => (inSurat(b) ? 'Yes' : 'No') },
+  { key: 'transport', label: 'Transport', kind: 'select', options: ['Delivered', 'Out for delivery', 'In Surat', 'In transit', 'Booked', 'Not booked yet', 'Not with Safexpress', 'Not checked'], get: b => transportLabel(transportStatusOf(b.transport, b.billDate)) },
 ]
 const EXPECTED_FILTERS: ColumnFilterDef<ExpectedStockRow>[] = [
   { key: 'name', label: 'Article', kind: 'text', get: r => r.articleName },
@@ -40,6 +43,7 @@ import {
 import type { BillDetail, BillRow, ConfirmCarton, ExpectedStockRow, PurchaseSummary, ReceiptRow, ReceiveOutcome } from '@/lib/purchases/store'
 import type { UploadFileResult } from '@/app/api/purchases/upload/route'
 import type { MailCheckResult } from '@/lib/purchases/mail'
+import type { BillTransport, TransportCheckResult } from '@/lib/purchases/safexpress'
 import { DialogKeys } from '@/components/dialog-keys'
 import { askConfirm } from '@/components/confirm-dialog'
 
@@ -57,6 +61,8 @@ interface Props {
 const num = new Intl.NumberFormat('en-IN')
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
 const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+/** The number people use for a bill: the RV invoice number (owner, 4 Dec 2026); the reference only when there is none. */
+const billNo = (b: { refNo: string; invoiceNo: string }) => b.invoiceNo || b.refNo
 const when = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
 const inputCls = 'rounded-lg border border-border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring'
 const errText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback)
@@ -88,10 +94,38 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
   const [tab, setTab] = useHashTab(PURCHASE_TABS, 'bills')
   useTabKeys(PURCHASE_TABS.map((t) => ({ value: t, label: PURCHASE_LABEL[t] })), setTab, { group: 'Purchases tabs' })
   const [openBill, setOpenBill] = useState<number | null>(null)
+  const [billFilters, setBillFilters] = useState<FilterValues>({})
+  // "Cartons in Surat" tile → Bills tab, only the open bills in Surat, list scrolled into view.
+  const showInSurat = useCallback(() => {
+    setTab('bills')
+    setBillFilters({ surat: 'Yes' })
+    requestAnimationFrame(() => document.getElementById('bills-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }, [setTab])
 
   const refresh = useCallback(() => {
     getPurchaseOverview().then((o) => { setSummary(o.summary); setBills(o.bills) }).catch(() => {})
   }, [])
+
+  // Safexpress tracking: on "Check transport", and once on opening when nobody checked for 2 hours.
+  const [transport, setTransport] = useState<TransportState>({ busy: false, error: '', info: '' })
+  const checkTransport = useCallback(async () => {
+    setTransport({ busy: true, error: '', info: '' })
+    try {
+      const res = await fetch('/api/purchases/transport', { method: 'POST' })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(body.error ?? 'Checking transport failed.')
+      const r = body as TransportCheckResult
+      const byId = new Map(r.bills.map((b) => [b.id, b.transport]))
+      setBills((list) => list.map((b) => (byId.has(b.id) ? { ...b, transport: byId.get(b.id)! } : b)))
+      setTransport({ busy: false, error: '', info: r.asked === 0 ? 'No open bill of the last 30 days is still on the way.' : `Asked Safexpress about ${r.asked} bill${r.asked === 1 ? '' : 's'}${r.failed ? ` — ${r.failed} did not answer, try again later` : ''}.` })
+    } catch (e) { setTransport({ busy: false, error: errText(e, 'Checking transport failed.'), info: '' }) }
+  }, [])
+  const autoChecked = useRef(false)
+  useEffect(() => {
+    if (autoChecked.current) return
+    autoChecked.current = true
+    if (transportStale(initialBills)) void checkTransport()
+  }, [initialBills, checkTransport])
   // Receiving updates the figures, at most every 2 s.
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const refreshSoon = useCallback(() => {
@@ -107,11 +141,12 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
           <PageNav />
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-3">
           <Tile label="Open bills" value={num.format(summary.openBills)} />
           <Tile label="Overdue" value={num.format(summary.overdueBills)} warn={summary.overdueBills > 0} hint="Not received 5 days after the bill date" />
           <Tile label="Cartons to arrive" value={num.format(summary.cartonsExpected)} />
           <Tile label="Pairs to arrive" value={num.format(summary.pairsExpected)} />
+          <InSuratTile bills={bills} onClick={showInSurat} />
         </div>
         {(summary.unexpectedCartons > 0 || summary.cartonsCheckedOnly > 0) && (
           <div className="mb-4 space-y-1.5 text-xs">
@@ -137,7 +172,7 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
           </TabsList>
           <TabsContent value="bills">
             <MailStartPanel state={mailStart} onChange={setMailStart} canSet={canSetMailStart} mailboxReady={mailboxReady} />
-            <BillsTab bills={bills} canUpload={canUpload} mailReady={mailboxReady && mailStart.day != null} onOpen={setOpenBill} onUploaded={refresh} />
+            <BillsTab bills={bills} canUpload={canUpload} mailReady={mailboxReady && mailStart.day != null} onOpen={setOpenBill} onUploaded={refresh} transport={transport} onCheckTransport={checkTransport} filters={billFilters} onFilters={setBillFilters} />
           </TabsContent>
           <TabsContent value="receive">
             {tab === 'receive' && (canReceive
@@ -157,14 +192,39 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
   )
 }
 
-function Tile({ label, value, hint, warn }: { label: string; value: string; hint?: string; warn?: boolean }) {
-  return (
-    <div className={`rounded-xl border bg-card p-3 sm:p-4 ${warn ? 'border-red-300 dark:border-red-800' : 'border-border'}`}>
+function Tile({ label, value, hint, warn, onClick }: { label: string; value: string; hint?: string; warn?: boolean; onClick?: () => void }) {
+  const cls = `rounded-xl border bg-card p-3 sm:p-4 ${warn ? 'border-red-300 dark:border-red-800' : 'border-border'}`
+  const body = (
+    <>
       <p className="text-[11px] text-muted-foreground font-medium uppercase tracking-wide">{label}</p>
       <p className={`text-xl sm:text-2xl font-bold mt-1 tabular-nums ${warn ? 'text-red-600 dark:text-red-400' : 'text-foreground'}`}>{value}</p>
       {hint && <p className="text-[11px] text-muted-foreground mt-0.5">{hint}</p>}
-    </div>
+    </>
   )
+  return onClick
+    ? <button type="button" onClick={onClick} className={`${cls} w-full h-full text-left hover:bg-muted/40 active:bg-muted transition-colors`}>{body}</button>
+    : <div className={cls}>{body}</div>
+}
+
+/** Open bill whose goods Safexpress says are in Surat (arrived at destination or out for delivery). */
+function inSurat(b: BillRow): boolean {
+  return (b.status === 'expected' || b.status === 'partial') && (b.transport.status === 'ARRIVED AT DESTINATION' || b.transport.status === 'OUT FOR DELIVERY')
+}
+
+/**
+ * Cartons of open bills that Safexpress says are in Surat (arrived at destination or out for delivery),
+ * less any already received. From the loaded bills list — no query; as fresh as the last "Check transport".
+ */
+function InSuratTile({ bills, onClick }: { bills: BillRow[]; onClick: () => void }) {
+  let cartons = 0, count = 0, out = 0
+  for (const b of bills) {
+    if (!inSurat(b)) continue
+    cartons += Math.max(0, b.totalCartons - b.receivedCartons)
+    count++
+    if (b.transport.status === 'OUT FOR DELIVERY') out++
+  }
+  const hint = count ? `${count} bill${count === 1 ? '' : 's'}${out ? ` · ${out} out for delivery` : ''} · Safexpress` : 'Safexpress, none yet'
+  return <div className="col-span-2 sm:col-span-1"><Tile label="Cartons in Surat" value={num.format(cartons)} hint={count ? `${hint} · tap to see` : hint} onClick={count ? onClick : undefined} /></div>
 }
 
 function Progress({ done, total }: { done: number; total: number }) {
@@ -235,20 +295,20 @@ function MailStartPanel({ state, onChange, canSet, mailboxReady }: { state: Mail
 
 // ── Bills ──────────────────────────────────────────────────────────────
 
-function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded }: { bills: BillRow[]; canUpload: boolean; mailReady: boolean; onOpen: (id: number) => void; onUploaded: () => void }) {
+function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded, transport, onCheckTransport, filters, onFilters }: { bills: BillRow[]; canUpload: boolean; mailReady: boolean; onOpen: (id: number) => void; onUploaded: () => void; transport: TransportState; onCheckTransport: () => void; filters: FilterValues; onFilters: (v: FilterValues) => void }) {
   const [showAll, setShowAll] = useState(false)
   const [results, setResults] = useState<UploadFileResult[] | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
-  const [filters, setFilters] = useState<FilterValues>({})
   const [shown, setShown] = useState(20)
   const [mailSince, setMailSince] = useState('')
   const [mail, setMail] = useState<MailCheckResult | null>(null)
   const filtering = activeFilterCount(filters) > 0
   const all = applyColumnFilters(showAll ? bills : bills.filter((b) => b.status === 'expected' || b.status === 'partial'), BILL_FILTERS, filters)
-  const setBillFilters = (v: FilterValues) => { setFilters(v); setShown(20) }
+  const setBillFilters = (v: FilterValues) => { onFilters(v); setShown(20) }
   const list = all.slice(0, shown)
+  const lastTransport = bills.reduce<string | null>((m, b) => (b.transport.checkedAt && (!m || b.transport.checkedAt > m) ? b.transport.checkedAt : m), null)
   // Keyboard: ↑↓ / j k bills, Enter opens, / filters; "Upload bill" in Ctrl K (lib/shortcuts).
   const listRef = useRef<HTMLDivElement>(null)
   useListKeys(listRef, { label: 'Bills list' })
@@ -304,12 +364,20 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded }: { bills: 
             </button>
           </>
         )}
+        <button onClick={onCheckTransport} disabled={transport.busy} title="Ask Safexpress where the goods of every open bill are" className="rounded-lg border border-border px-3 py-2 text-xs font-semibold hover:bg-muted disabled:opacity-50">
+          {transport.busy ? 'Asking Safexpress…' : 'Check transport'}
+        </button>
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground ml-auto">
           <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="accent-foreground" />
           Show received and cancelled bills
         </label>
       </div>
       {error && <p role="alert" className="mb-2 text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {transport.error
+        ? <p role="alert" className="mb-2 text-xs text-red-600 dark:text-red-400">{transport.error}</p>
+        : (transport.info || lastTransport) && (
+          <p className="mb-2 text-xs text-muted-foreground">{transport.info ? `${transport.info} ` : ''}{lastTransport ? `Transport last checked ${when.format(new Date(lastTransport))}.` : ''}</p>
+        )}
       {mail && (
         <p className="mb-2 text-xs text-muted-foreground">
           Mail since {when.format(new Date(mail.since))}: {mail.found} bill mail{mail.found === 1 ? '' : 's'} found, {mail.alreadyDone} already imported, {mail.processed} read now
@@ -329,6 +397,7 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded }: { bills: 
           ))}
         </div>
       )}
+      <div id="bills-list" className="scroll-mt-4" />
       {bills.length > 0 && (
         <>
           <FilterBar className="mb-3" defs={BILL_FILTERS} values={filters} onChange={setBillFilters} />
@@ -344,11 +413,16 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded }: { bills: 
           <button key={b.id} type="button" data-list-row onClick={() => onOpen(b.id)} className="w-full text-left px-3 sm:px-4 py-3 hover:bg-muted/40 flex flex-col sm:flex-row gap-2 sm:gap-3 sm:items-center">
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-foreground flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                <span>{b.refNo}</span>
-                <span className="font-normal text-muted-foreground text-xs">{b.invoiceNo}</span>
+                <span>{billNo(b)}</span>
                 <span className={`rounded-full px-1.5 py-px text-[10px] font-medium ${STATUS[b.status]?.cls ?? ''}`}>{STATUS[b.status]?.label ?? b.status}</span>
                 {b.overdue && <span className="rounded-full px-1.5 py-px text-[10px] font-medium bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300">Overdue</span>}
               </p>
+              {b.articles && b.articles.count > 0 && (
+                <p className="mt-0.5 text-xs text-foreground/80 font-mono break-words">
+                  {b.articles.codes.join(', ')}
+                  {b.articles.count > b.articles.codes.length && <span className="font-sans text-muted-foreground"> +{b.articles.count - b.articles.codes.length} more</span>}
+                </p>
+              )}
               <p className="mt-0.5 text-[11px] text-muted-foreground">
                 Bill {day(b.billDate)} · expected {day(b.expectedOn)} · {b.division || 'division?'}
               </p>
@@ -356,6 +430,7 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded }: { bills: 
                 {num.format(b.totalPairs)} pairs{b.grossAmount != null ? ` · ${inr.format(b.grossAmount)}` : ''}
                 {b.pendingStock > 0 ? <span> · {b.pendingStock} carton(s) checked only — scan their boxes</span> : null}
               </p>
+              <TransportLine t={b.transport} billDate={b.billDate} />
             </div>
             <div className="w-full sm:w-40 shrink-0"><Progress done={b.receivedCartons} total={b.totalCartons} /></div>
           </button>
@@ -367,6 +442,74 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded }: { bills: 
         </button>
       )}
     </div>
+  )
+}
+
+// ── Safexpress transport ─────────────────────────────────────────────
+
+interface TransportState { busy: boolean; error: string; info: string }
+
+const TRANSPORT: Record<string, { label: string; cls: string }> = {
+  'DELIVERED': { label: 'Delivered', cls: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' },
+  'OUT FOR DELIVERY': { label: 'Out for delivery', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' },
+  'ARRIVED AT DESTINATION': { label: 'In Surat', cls: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' },
+  'IN-TRANSIT': { label: 'In transit', cls: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
+  'BOOKED': { label: 'Booked', cls: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
+  'NOT_FOUND': { label: 'Not booked yet', cls: 'bg-muted text-muted-foreground' },
+  'NOT_WITH_SAFEX': { label: 'Not with Safexpress', cls: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300' },
+}
+/** Safexpress books a Relaxo bill within a day of its bill date (all 39 bills of 4–30 Nov 2026). */
+const NOT_WITH_SAFEX_DAYS = 3
+/**
+ * Status to show. Still unknown to Safexpress 3+ days after the bill date: probably sent with another
+ * transporter (owner, 3 Dec 2026) — shown as "Not with Safexpress" so someone asks Relaxo.
+ */
+function transportStatusOf(t: BillTransport, billDate: string): string | null {
+  if (t.status !== 'NOT_FOUND') return t.status
+  const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)
+  const days = (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${billDate}T00:00:00Z`)) / 86_400_000
+  return days >= NOT_WITH_SAFEX_DAYS ? 'NOT_WITH_SAFEX' : 'NOT_FOUND'
+}
+function transportLabel(status: string | null): string {
+  if (!status) return 'Not checked'
+  return TRANSPORT[status]?.label ?? status.charAt(0) + status.slice(1).toLowerCase()
+}
+const tTime = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })
+const tDay = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', timeZone: 'Asia/Kolkata' })
+
+/** True when an open bill of the last 30 days is on the way and nobody asked Safexpress for 2 hours. */
+function transportStale(bills: BillRow[]): boolean {
+  const since = new Date(Date.now() + 5.5 * 3600_000 - 30 * 86_400_000).toISOString().slice(0, 10)
+  const onTheWay = bills.filter((b) => (b.status === 'expected' || b.status === 'partial') && /^RV\d{6,}$/.test(b.invoiceNo) && b.transport.status !== 'DELIVERED' && b.billDate >= since)
+  if (!onTheWay.length) return false
+  const last = onTheWay.reduce<number>((m, b) => Math.max(m, b.transport.checkedAt ? Date.parse(b.transport.checkedAt) : 0), 0)
+  return Date.now() - last > 2 * 3600_000
+}
+
+/** "In transit · Arrived at AHMEDABAD · expected by 07 Dec" (detail: + waybill and when asked). */
+function TransportLine({ t, billDate, detail }: { t: BillTransport; billDate: string; detail?: boolean }) {
+  if (!t.status) return detail ? <p className="mt-1 text-[11px] text-muted-foreground">Transport: not checked yet — “Check transport” on the Bills list.</p> : null
+  const status = transportStatusOf(t, billDate)!
+  const s = TRANSPORT[status] ?? { label: transportLabel(status), cls: 'bg-muted text-muted-foreground' }
+  // "Consignment Arrived at AHMEDABAD" → "Arrived at Ahmedabad" (place names come in capitals).
+  const note = t.note?.replace(/^Consignment\s+/i, '').replace(/\s*:-\s*.*$/, '').replace(/\b[A-Z]{3,}\b/g, (w) => w[0] + w.slice(1).toLowerCase()).trim()
+  const done = t.status === 'DELIVERED'
+  // Latest event = the waybill being made ("Waybill Generated at Delhi South West", always 12:00 am):
+  // said once, as "waybill made 04 Dec at Delhi South West" (owner, 4 Dec 2026).
+  const madeAt = t.waybillOn && note ? /^waybill generated at\s+(.+)$/i.exec(note)?.[1] ?? null : null
+  return (
+    <p className="mt-1 text-[11px] text-muted-foreground flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+      <span className="font-medium text-foreground/80">Safexpress</span>
+      <span className={`rounded-full px-1.5 py-px text-[10px] font-medium ${s.cls}`}>{s.label}</span>
+      {t.at && !madeAt && <span>{done ? tDay.format(new Date(t.at)) : tTime.format(new Date(t.at))}</span>}
+      {note && !madeAt && !done && t.status !== 'NOT_FOUND' && <span>· {note}</span>}
+      {t.eta && !done && t.status !== 'NOT_FOUND' && <span>· expected by {day(t.eta)}</span>}
+      {status === 'NOT_WITH_SAFEX' && <span>· ask Relaxo which transport it went with</span>}
+      {(detail ? t.waybill || t.waybillOn : t.waybillOn) && (
+        <span>· waybill{detail && t.waybill ? ` ${t.waybill}` : ''}{t.waybillOn ? ` made ${tDay.format(new Date(`${t.waybillOn}T12:00:00+05:30`))}` : ''}{madeAt ? ` at ${madeAt}` : ''}</span>
+      )}
+      {detail && t.checkedAt && <span>· asked {tTime.format(new Date(t.checkedAt))}</span>}
+    </p>
   )
 }
 
@@ -394,14 +537,15 @@ function BillDialog({ billId, canManage, onClose, onChanged }: { billId: number;
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm sm:px-4" onClick={() => !busy && onClose()}>
       <DialogKeys onClose={() => !busy && onClose()} />
-      <div role="dialog" aria-modal="true" aria-label={b ? `Bill ${b.refNo}` : 'Bill'} className="w-full sm:max-w-3xl rounded-t-2xl sm:rounded-2xl border border-border bg-background shadow-2xl max-h-[92vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={b ? `Bill ${billNo(b)}` : 'Bill'} className="w-full sm:max-w-3xl rounded-t-2xl sm:rounded-2xl border border-border bg-background shadow-2xl max-h-[92vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-border">
           {b ? (
             <div className="min-w-0">
-              <p className="font-semibold text-foreground">Bill {b.refNo} <span className={`ml-1 rounded-full px-1.5 py-px text-[10px] font-medium align-middle ${STATUS[b.status]?.cls ?? ''}`}>{STATUS[b.status]?.label}</span>{b.overdue && <span className="ml-1 rounded-full px-1.5 py-px text-[10px] font-medium align-middle bg-red-100 dark:bg-red-500/15 text-red-700 dark:text-red-300">Overdue</span>}</p>
+              <p className="font-semibold text-foreground">Bill {billNo(b)} <span className={`ml-1 rounded-full px-1.5 py-px text-[10px] font-medium align-middle ${STATUS[b.status]?.cls ?? ''}`}>{STATUS[b.status]?.label}</span>{b.overdue && <span className="ml-1 rounded-full px-1.5 py-px text-[10px] font-medium align-middle bg-red-100 dark:bg-red-500/15 text-red-700 dark:text-red-300">Overdue</span>}</p>
               <p className="text-xs text-muted-foreground">
-                {b.docType === 'proforma' ? 'Proforma' : 'Invoice'} {b.invoiceNo} · {day(b.billDate)} · expected {day(b.expectedOn)}{b.soNo ? ` · SO ${b.soNo}` : ''} · uploaded by {b.uploadedByName || '—'}
+                {b.docType === 'proforma' ? 'Proforma' : 'Invoice'} · {day(b.billDate)} · expected {day(b.expectedOn)}{b.soNo ? ` · SO ${b.soNo}` : ''} · uploaded by {b.uploadedByName || '—'}{b.invoiceNo ? ` · ref ${b.refNo}` : ''}
               </p>
+              <TransportLine t={b.transport} billDate={b.billDate} detail />
             </div>
           ) : <p className="text-sm text-muted-foreground">{error || 'Loading…'}</p>}
           <button onClick={onClose} disabled={busy} aria-label="Close" className="rounded-lg border border-border px-2 py-1 text-xs hover:bg-muted">✕</button>
@@ -661,7 +805,7 @@ function ReceiveTab({ canManage, onReceived, onOpenBill }: { canManage: boolean;
       <div className="flex flex-wrap items-center gap-2">
         <select value={billId} onChange={(e) => { setBillId(e.target.value ? Number(e.target.value) : ''); focusScan() }} aria-label="Bill" className={`${inputCls} text-xs flex-1 min-w-[200px]`}>
           <option value="">Match to any open bill (oldest first)</option>
-          {openBills.map((b) => <option key={b.id} value={b.id}>{b.refNo} · {day(b.billDate)} · {b.receivedCartons}/{b.totalCartons} ctn</option>)}
+          {openBills.map((b) => <option key={b.id} value={b.id}>{billNo(b)} · {day(b.billDate)} · {b.receivedCartons}/{b.totalCartons} ctn</option>)}
         </select>
         <button onClick={active ? stop : start} className={`rounded-lg px-3 py-2 text-xs font-semibold ${active ? 'border border-border hover:bg-muted' : 'bg-foreground text-background hover:opacity-90'}`}>
           {active ? 'Stop camera' : 'Scan with camera'}

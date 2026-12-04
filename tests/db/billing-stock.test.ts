@@ -10,6 +10,7 @@ import {
   releaseOrderScans, removeDraftScans, saveDraftHeader,
 } from '../../lib/billing/bill-stock'
 import { cancelSaleBill } from '../../lib/billing/sale-bill'
+import { loadBillsForPrint } from '../../lib/billing/bill-print-data'
 import { listUnscannedDispatch, stockSummary } from '../../lib/inventory/stock-queries'
 import { listMissingArticles } from '../../lib/catalog/missing-articles'
 import type { Actor } from '../../lib/db/types'
@@ -85,13 +86,15 @@ describe('billing takes stock out (integration)', { skip: !harnessEnabled() && '
 
   test('generating takes boxes out: exact box → scanned, else hand-counted → unscanned, else Unscanned dispatch', async () => {
     await assert.rejects(generateDirectBill(h.db, biller, draftId, { shopkeeperName: '' }), /retailer/)
-    const bill = await generateDirectBill(h.db, biller, draftId, { shopkeeperName: 'Test Shop', lineDiscPct: 25, manualLines: [{ artNumber: 'FL-20', mrp: 239.5, qty: 2 }] }, { pickerId: 'u-admin' })
+    const bill = await generateDirectBill(h.db, biller, draftId, { shopkeeperName: 'Test Shop', lineDiscPct: 25, manualLines: [{ artNumber: 'FL-20', mrp: 239.5, qty: 2 }] }, { pickerId: 'u-admin', bundles: 4 })
     orderId = bill.id
     assert.deepEqual(bill.stock, { scanned: 1, carton: 0, unscanned: 1, unscanned_dispatch: 1 })
     assert.deepEqual(bill.lines.map((l) => [l.artNumber, l.mrp, l.qty]).sort(), [['FL-20', 239.5, 2], ['PUGN42G', 339.5, 2], ['SS0703G', 649, 1]])
     assert.deepEqual([await bal('scanned'), await bal('unscanned')], [0, 0])
     const o = (await h.db.execute<{ status: string; isEmergency: boolean }>(sql`SELECT status, "isEmergency" FROM orders WHERE id = ${orderId}`)).rows[0]
     assert.deepEqual([o.status, o.isEmergency], ['billed', true])
+    // Total bundles saved on the bill and read back for printing (owner, 4 Dec 2026).
+    assert.equal((await loadBillsForPrint(h.db, [orderId]))[orderId].bundles, 4)
     await assert.rejects(generateDirectBill(h.db, biller, draftId, { shopkeeperName: 'Test Shop' }, { pickerId: 'u-admin' }), /already generated/)
     // A billed box scanned again names the bill number and the party.
     const next = await createDraft(h.db, biller)

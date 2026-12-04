@@ -13,7 +13,7 @@ import { askConfirm } from '@/components/confirm-dialog'
 
 const SAMPLE = {
   vendor: { name: 'Sample Footwear', phone: '98250 00000', area: 'Udhna', address: 'Main Road, Surat' },
-  order: { orderNumber: 'DB-0001', billedAt: new Date() },
+  order: { orderNumber: 'DB-0001', billedAt: new Date(), bundles: 3 },
   lines: [
     { artNumber: 'SS-101', mrp: 649, qty: 4 }, { artNumber: 'SS-101', mrp: 699, qty: 2 },
     { artNumber: 'FL-48', mrp: 299, qty: 6 }, { artNumber: 'PXL-05', mrp: 399, qty: 3 },

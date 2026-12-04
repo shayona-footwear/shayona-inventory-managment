@@ -3,6 +3,9 @@
 import { useState, useTransition, useMemo } from 'react'
 import { getProcurementSummary, getProcurementShortfall } from '@/app/actions/orders'
 import type { ProcurementRow, ShortfallRow } from '@/app/actions/orders'
+import { useUrlScreen } from '@/lib/use-url-screen'
+
+const PROCUREMENT_VIEWS = ['ordered', 'shortfall'] as const
 
 const ORDER_STATUSES = ['pending', 'assigned', 'packed', 'dispatched', 'delivered', 'cancelled']
 
@@ -122,6 +125,8 @@ export function ProcurementSummary({ initialRows }: Props) {
     setSubTab(tab)
     if (tab === 'shortfall' && !shortfallLoaded) loadShortfall('', '')
   }
+  // A reload keeps Shortfall open (?procurement=shortfall).
+  useUrlScreen('procurement', subTab, handleSubTab, PROCUREMENT_VIEWS, 'ordered')
 
   // ── Ordered derived ──
   const grouped         = useMemo(() => groupRows(rows), [rows])

@@ -1,8 +1,9 @@
 // Payments: printing a receipt or a party statement, WhatsApp links, dates (client only).
-// The print window opens inside the click (browsers block windows opened after a wait), then the
-// shop details (Master → Bill template, 1 query) are filled in.
+// The print preview (lib/print-preview.ts) opens at once, then the shop details (Master → Bill
+// template, 1 query) are filled in; Print is pressed in the preview (3 Dec 2026; before: a pop-up
+// window that printed itself).
 
-import { openPrintWindow } from '@/lib/bill-html'
+import { openPrintPreview, type PrintPreviewHandle } from '@/lib/print-preview'
 import { getBillTemplate } from '@/app/actions/bill-template'
 import { formatRs } from '@/lib/billing/bill-amounts'
 import { ratePaise } from '@/lib/billing/bill-totals'
@@ -42,12 +43,12 @@ function page(title: string, t: BillTemplate | null, body: string): string {
   </style></head><body>
   <div class="shop"><div><h1>${esc(t?.shopName ?? 'SHAYONA SHOE PALACE')}</h1><div class="muted">${esc(t?.address ?? '')}</div>
   ${t?.gstin ? `<div class="muted">GSTIN ${esc(t.gstin)}</div>` : ''}</div><div class="r"><b>${esc(title)}</b></div></div>
-  ${body}<script>window.onload=()=>window.print()</script></body></html>`
+  ${body}</body></html>`
 }
 
-async function fill(win: Window, title: string, body: string) {
+async function fill(win: PrintPreviewHandle, title: string, body: string) {
   const t = await getBillTemplate().catch(() => null)
-  win.document.open(); win.document.write(page(title, t, body)); win.document.close(); win.focus()
+  win.show(page(title, t, body))
 }
 
 export interface ReceiptPrint {
@@ -58,8 +59,7 @@ export interface ReceiptPrint {
 }
 
 export async function printReceipt(r: ReceiptPrint) {
-  const win = openPrintWindow()
-  if (!win) return
+  const win = openPrintPreview(`Payment receipt ${r.receiptNo}`)
   const how = r.mode === 'cheque' ? `Cheque no. ${esc(r.chequeNo)}, ${esc(r.chequeBank)}, dated ${esc(dayText(r.chequeDate))}${r.status === 'pending' ? ' (counted when deposited)' : ''}`
     : `${r.mode.toUpperCase()}${r.reference ? ` · ref. ${esc(r.reference)}` : ''}`
   const body = `
@@ -75,8 +75,7 @@ export async function printReceipt(r: ReceiptPrint) {
 }
 
 export async function printStatement(s: Statement) {
-  const win = openPrintWindow()
-  if (!win) return
+  const win = openPrintPreview(`Statement — ${s.party.partyName}`)
   const body = `
     <p><b>${esc(s.party.partyName)}</b><br><span class="muted">${esc(s.party.address)}${s.party.gst ? ` · GSTIN ${esc(s.party.gst)}` : ''}</span></p>
     <p>Statement from <b>${esc(dayText(s.from))}</b> to <b>${esc(dayText(s.to))}</b></p>
@@ -105,8 +104,7 @@ export function statementText(s: Statement): string {
 
 /** A GST credit note (or, against a bill without GST, a plain credit note). */
 export async function printCreditNote(p: CreditNotePrint) {
-  const win = openPrintWindow()
-  if (!win) return
+  const win = openPrintPreview(`Credit note ${p.noteNo}`)
   const T = p.totals
   const pct = (bp: number) => `${Number((bp / 100).toFixed(2))}%`
   // Each returned row at the % it was sold at (item-wise discount); older notes: the note's one %.
@@ -140,8 +138,7 @@ export async function printCreditNote(p: CreditNotePrint) {
 /** A day's cash / bank slip: every line, reversed ones struck out, and the total. */
 export async function printSlip(v: SlipView) {
   if (!v.slip) return
-  const win = openPrintWindow()
-  if (!win) return
+  const win = openPrintPreview(`${v.slip.kind === 'cash' ? 'Cash' : 'Bank'} slip ${v.slip.slipNo}`)
   const s = v.slip
   const body = `
     <p>Slip no. <b>${esc(s.slipNo)}</b> &nbsp; Date <b>${esc(dayText(s.slipDate))}</b> &nbsp; ${s.kind === 'cash' ? 'CASH' : `BANK: <b>${esc(s.bankName ?? '')}</b>`}</p>

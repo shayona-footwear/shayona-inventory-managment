@@ -18,9 +18,11 @@
  */
 
 import { DEFAULT_UPI_QR } from './bill-default-qr'
+import { openPrintPreview, type PrintPreviewHandle } from './print-preview'
 import { DEFAULT_BILL_TEMPLATE, normalizeBillTemplate, templateForBill, type BillTemplate } from './bill-template'
 import { amountsFromLines, rupees, type BillAmounts } from './billing/bill-amounts'
 import { hasItemDiscounts, lineDiscOf, ratePaise } from './billing/bill-totals'
+import { cleanBundles } from './billing/bundles'
 
 // ─── Public interfaces ────────────────────────────────────────────────────────
 
@@ -37,6 +39,8 @@ export interface InvoiceOrder {
   /** Official bill number (migration 0016). Printed instead of the ORD-… order number when set. */
   billNo?:        string | null
   billedAt?:      Date | null
+  /** Total bundles (owner, 4 Dec 2026): printed big at the top of every page for the tempo driver. */
+  bundles?:       number | null
 }
 
 /** One line in the financial invoice — artNumber + MRP + qty */
@@ -154,6 +158,13 @@ function css(isA5: boolean): string {
   .party { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid #ccc; }
   .party-name { font-size: ${base + 1.5}px; font-weight: 800; }
   .party-sub { color: #444; font-size: ${base - 1}px; }
+  /* Total bundles, big for the tempo driver (owner, 4 Dec 2026). Beside the bill heading / Bill No / Date
+     and no taller than them, so the header takes no extra line from the bill. */
+  .head-r { display: flex; align-items: stretch; gap: ${isA5 ? 7 : 10}px; }
+  .bundles { border: 3px solid #111; border-radius: 4px; padding: 0 ${isA5 ? 7 : 10}px; text-align: center; min-width: ${isA5 ? 58 : 74}px;
+             display: flex; flex-direction: column; justify-content: center; }
+  .bundles .bl { font-size: ${base - 3}px; font-weight: 900; letter-spacing: 1.5px; line-height: 1; }
+  .bundles .bn { font-size: ${isA5 ? 24 : 32}px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
 
   table { width: 100%; border-collapse: collapse; margin-top: 4px; }
   table.lines { table-layout: fixed; } /* same columns on every page, even the totals-only one */
@@ -210,6 +221,7 @@ function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
   const p2 = (n: number) => String(n).padStart(2, '0')
   const billNo  = o.order.billNo || o.order.orderNumber || `${String(refDate.getFullYear()).slice(2)}${p2(refDate.getMonth() + 1)}${p2(refDate.getDate())}${p2(refDate.getHours())}${p2(refDate.getMinutes())}${p2(refDate.getSeconds())}`
   const dateStr = `${p2(refDate.getDate())}/${p2(refDate.getMonth() + 1)}/${refDate.getFullYear()}`
+  const bundles = cleanBundles(o.order.bundles)
 
   const v = o.vendor
   const shopLine = [t.address, t.gstin && `GSTIN ${t.gstin}`, t.phone && `Ph ${t.phone}`, t.email].filter(Boolean).map(esc).join(' · ')
@@ -249,10 +261,11 @@ function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
   ${t.tagline ? `<div class="tag">${esc(t.tagline)}</div>` : ''}
   <div class="head">
     <div><div class="shop">${esc(t.shopName)}</div><div class="shop-sub">${shopLine}</div></div>
-    <div class="doc"><div class="doc-title">${untaxed ? esc(t.untaxedHeading) : 'TAX INVOICE'}</div>
+    <div class="head-r"><div class="doc"><div class="doc-title">${untaxed ? esc(t.untaxedHeading) : 'TAX INVOICE'}</div>
       ${A.taxType === 'inter_state' ? '<div class="doc-badge">OUTSIDE CITY</div>' : ''}
       <div><span class="k">Bill No </span><span class="v">${esc(billNo)}</span><span class="pg"></span></div>
-      <div><span class="k">Date </span><span class="v">${dateStr}</span></div></div>
+      <div><span class="k">Date </span><span class="v">${dateStr}</span></div></div>${bundles ? `
+      <div class="bundles"><div class="bl">BUNDLES</div><div class="bn">${bundles}</div></div>` : ''}</div>
   </div>
   <div class="party">
     <div><div class="k">Bill to</div>
@@ -367,28 +380,18 @@ export async function transliterateToHindi(name: string): Promise<string | null>
   }
 }
 
-/**
- * Open the print window straight away, inside the click (browsers block windows opened after a wait,
- * e.g. after loading bill lines or Hindi names). Null when pop-ups are blocked; the user is told.
- */
-export function openPrintWindow(): Window | null {
-  const win = window.open('', '_blank', 'width=860,height=1000')
-  if (!win) {
-    window.alert('The bill window was blocked. Allow pop-ups for this site (icon at the right of the address bar), then press Print again.')
-    return null
-  }
-  win.document.write('<p style="font-family:system-ui,sans-serif;padding:24px;color:#444">Preparing the bill…</p>')
-  return win
-}
+/** The print preview's title for these bills. */
+export const billsTitle = (bills: Array<{ order: { orderNumber: string; billNo?: string | null } }>) =>
+  bills.length === 1 ? `Bill ${bills[0].order.billNo || bills[0].order.orderNumber}` : `Bills (${bills.length})`
 
 /**
- * Print one or more bills in one window. Pass `win` from openPrintWindow() when the caller has to
- * wait for something first; otherwise the window is opened here, before any waiting.
+ * Show one or more bills in the print preview (lib/print-preview.ts) and print from there (3 Dec
+ * 2026; before: a pop-up window that printed itself). Pass `preview` when the caller opened it
+ * before waiting for something (the bill lines); otherwise it is opened here.
  */
-export async function printInvoices(bills: Array<BuildInvoiceOptions>, config?: PrintConfig, template?: BillTemplate, win: Window | null = null) {
-  if (bills.length === 0) { win?.close(); return }
-  const target = win ?? openPrintWindow()
-  if (!target) return
+export async function printInvoices(bills: Array<BuildInvoiceOptions>, config?: PrintConfig, template?: BillTemplate, preview: PrintPreviewHandle | null = null) {
+  if (bills.length === 0) { preview?.close(); return }
+  const target = preview ?? openPrintPreview(billsTitle(bills))
   const t = normalizeBillTemplate(template ?? DEFAULT_BILL_TEMPLATE)
   const hindi = new Map<string, string | null>()
   if (t.showHindiName) {
@@ -403,12 +406,6 @@ export async function printInvoices(bills: Array<BuildInvoiceOptions>, config?: 
   }, t)).join('\n')
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${bills.length === 1 ? `Bill ${esc(bills[0].order.orderNumber)}` : `Bills (${bills.length})`}</title>
 <style>${css(pageSize === 'A5')}</style></head><body>${body}<script>${PAGINATE_JS}</script></body></html>`
-  if (target.closed) return
-  target.document.open()
-  target.document.write(html)
-  target.document.close()
-  target.focus()
-  // The page script lays the bill out into pages as it loads; print once that is done. (Waiting for
-  // "load" set after close() can miss the event, and then the print dialog never opened.)
-  setTimeout(() => { if (!target.closed) target.print() }, 400)
+  // The page script lays the bill out into pages as it loads; the preview enables Print after that.
+  target.show(html)
 }

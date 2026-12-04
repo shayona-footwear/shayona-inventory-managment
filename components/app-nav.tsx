@@ -7,6 +7,7 @@ import { Sidebar } from './sidebar'
 import { KeyboardHelp } from './keyboard-help'
 import { GoToKeys } from './go-to-keys'
 import { ConfirmHost } from './confirm-dialog'
+import { PrintPreviewHost } from './print-preview-host'
 import { FormKeys } from './form-keys'
 import { ArrowNav } from './arrow-nav'
 import { FocusScroll } from './focus-scroll'
@@ -38,6 +39,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
       {u && <FocusScroll />}
       {u && <KeyboardDismiss />}
       <ConfirmHost />
+      <PrintPreviewHost />
     </SessionUserProvider>
   )
 }
