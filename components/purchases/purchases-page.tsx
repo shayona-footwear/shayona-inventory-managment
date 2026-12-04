@@ -494,16 +494,19 @@ function TransportLine({ t, billDate, detail }: { t: BillTransport; billDate: st
   // "Consignment Arrived at AHMEDABAD" → "Arrived at Ahmedabad" (place names come in capitals).
   const note = t.note?.replace(/^Consignment\s+/i, '').replace(/\s*:-\s*.*$/, '').replace(/\b[A-Z]{3,}\b/g, (w) => w[0] + w.slice(1).toLowerCase()).trim()
   const done = t.status === 'DELIVERED'
+  // Latest event = the waybill being made ("Waybill Generated at Delhi South West", always 12:00 am):
+  // said once, as "waybill made 04 Dec at Delhi South West" (owner, 4 Dec 2026).
+  const madeAt = t.waybillOn && note ? /^waybill generated at\s+(.+)$/i.exec(note)?.[1] ?? null : null
   return (
     <p className="mt-1 text-[11px] text-muted-foreground flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
       <span className="font-medium text-foreground/80">Safexpress</span>
       <span className={`rounded-full px-1.5 py-px text-[10px] font-medium ${s.cls}`}>{s.label}</span>
-      {t.at && <span>{done ? tDay.format(new Date(t.at)) : tTime.format(new Date(t.at))}</span>}
-      {note && !done && t.status !== 'NOT_FOUND' && <span>· {note}</span>}
+      {t.at && !madeAt && <span>{done ? tDay.format(new Date(t.at)) : tTime.format(new Date(t.at))}</span>}
+      {note && !madeAt && !done && t.status !== 'NOT_FOUND' && <span>· {note}</span>}
       {t.eta && !done && t.status !== 'NOT_FOUND' && <span>· expected by {day(t.eta)}</span>}
       {status === 'NOT_WITH_SAFEX' && <span>· ask Relaxo which transport it went with</span>}
       {(detail ? t.waybill || t.waybillOn : t.waybillOn) && (
-        <span>· waybill{detail && t.waybill ? ` ${t.waybill}` : ''}{t.waybillOn ? ` made ${tDay.format(new Date(`${t.waybillOn}T12:00:00+05:30`))}` : ''}</span>
+        <span>· waybill{detail && t.waybill ? ` ${t.waybill}` : ''}{t.waybillOn ? ` made ${tDay.format(new Date(`${t.waybillOn}T12:00:00+05:30`))}` : ''}{madeAt ? ` at ${madeAt}` : ''}</span>
       )}
       {detail && t.checkedAt && <span>· asked {tTime.format(new Date(t.checkedAt))}</span>}
     </p>
