@@ -887,6 +887,14 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     const t = setTimeout(() => setNotice(''), 3000)
     return () => clearTimeout(t)
   }, [notice])
+  // The order just created: New Order stays open for the next one, with a "View" link to this one
+  // (owner, 4 Dec 2026). Shown a little longer than a notice so there is time to tap it.
+  const [lastCreated, setLastCreated] = useState<ExistingOrder | null>(null)
+  useEffect(() => {
+    if (!lastCreated) return
+    const t = setTimeout(() => setLastCreated(null), 10_000)
+    return () => clearTimeout(t)
+  }, [lastCreated])
   const keepSaved = useCallback((row: ExistingOrder, salesmanName: string | null) => {
     setSaved(prev => [...prev.filter(o => o.id !== row.id), { ...row, salesmanName: row.salesmanName ?? salesmanName }])
   }, [])
@@ -1601,20 +1609,27 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
         // The saved order goes into the list at once; the action also refreshes the page (or, in the
         // admin hub, the open tab), so no extra refresh and no waiting here.
         if (editingOrderId != null) {
+          // An edit was opened from the list: go back there.
           const row = await updateOrder(editingOrderId, payload)
           keepSaved(row, orders.find(o => o.id === row.id)?.salesmanName ?? null)
           setNotice('Order updated')
+          resetForm()
+          setView('list')
         } else {
+          // A new order: stay on New Order with an empty form, ready for the next one.
           const row = await createOrder(payload)
+          const savedRow: ExistingOrder = { ...row, salesmanName: userName || null }
           keepSaved(row, userName || null)
-          setNotice('Order created')
+          setNotice('')
+          setLastCreated(savedRow)
           // Sent: its draft is done with.
           const id = draftIdRef.current
           if (id) setDrafts(deleteDraft(draftKey, id))
           leftDraftRef.current = null
+          resetForm()
+          window.scrollTo({ top: 0, behavior: 'smooth' })
+          setTimeout(() => (hasKeyboard() ? skSearchRef.current?.focus() : undefined), 50)
         }
-        resetForm()
-        setView('list')
       } catch (err) {
         setSubmitError(isCreditHold(err) ? (err as Error).message
           : editingOrderId != null ? 'Failed to update order. Please try again.' : 'Failed to create order. Please try again.')
@@ -1877,6 +1892,15 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
         {/* Messages shown on every tab (saved, cancelled, draft kept…) */}
         {notice && (
           <p role="status" className="mb-3 text-sm font-medium text-green-700 dark:text-green-400 bg-green-50 dark:bg-green-900/20 rounded-xl px-3 py-2">{`✓ ${notice}`}</p>
+        )}
+        {lastCreated && view === 'new' && (
+          <div role="status" className="mb-3 flex items-center gap-2 text-sm font-medium text-green-700 dark:text-green-400 bg-green-50 dark:bg-green-900/20 rounded-xl px-3 py-2">
+            <span className="min-w-0 flex-1 truncate">{`✓ Order ${lastCreated.orderNumber} created · ${lastCreated.shopkeeperName}`}</span>
+            <button type="button" onClick={() => { const o = lastCreated; setLastCreated(null); handleViewOrder(o) }}
+              className="shrink-0 rounded-lg px-2.5 py-1 text-sm font-semibold underline underline-offset-2 hover:bg-green-100 dark:hover:bg-green-900/40">
+              View
+            </button>
+          </div>
         )}
 
         {/* ═══════════════════════════════════════════════════════════════
