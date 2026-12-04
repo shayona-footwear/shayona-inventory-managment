@@ -151,8 +151,10 @@ All scanners (warehouse, Direct Billing, order billing, receive) start the camer
 
 Relaxo sends every bill through Safexpress. The Bills list shows, per open bill, what Safexpress
 last said: Booked / In transit (latest hub) / In Surat / Out for delivery / Delivered, with
-Safexpress's expected delivery date; the bill window adds the waybill (the "GR No" on Relaxo's
-dispatch sheet). Filter "Transport" picks e.g. all bills "In Surat".
+Safexpress's expected delivery date and the day the waybill was made ("waybill made 29 Nov"); the bill
+window adds the waybill number (the "GR No" on Relaxo's dispatch sheet). Filter "Transport" picks e.g.
+all bills "In Surat"; the "Cartons in Surat" tile adds up the not-yet-received cartons of open bills In
+Surat or Out for delivery (from the loaded list, no query).
 
 - **Lookup**: by the bill's RV invoice number (already read from the proforma PDF), on the service
   behind safexpress.com's public tracking (`lib/purchases/safexpress.ts`). ~0.35 s per bill, no login.
@@ -160,11 +162,13 @@ dispatch sheet). Filter "Transport" picks e.g. all bills "In Surat".
   Undocumented: if Safexpress changes it, "Check transport" shows an error; nothing else is affected.
 - **When**: "Check transport" on the Bills tab, and once when Purchases opens if nobody checked for
   2 hours. No polling. Asks only open bills of the last 30 days not yet delivered (max 80), 6 at a
-  time, 12 s limit each. A delivered bill is never asked again.
+  time, 12 s limit each. A delivered bill is never asked again (except once if it has a waybill but
+  no waybill date yet — bills delivered before migration 0027).
 - **Cost per check**: 1 read + 1 write (all answers in one UPDATE), POST /api/purchases/transport.
   Measured on dev: 31 bills in 1.8 s.
 - **Kept**: latest answer only, on purchase_bills (migration 0024: transportWaybill, transportStatus,
-  transportNote, transportAt, transportEta, transportCheckedAt). A bill Safexpress does not answer
+  transportNote, transportAt, transportEta, transportCheckedAt; migration 0027: transportWaybillOn = the
+  India date of the "Waybill Generated at …" event, kept once found). A bill Safexpress does not answer
   for keeps its previous status. Stock and receiving never depend on these columns.
 - **Not with Safexpress** (owner, 3 Dec 2026): a bill Safexpress still does not know 3+ days after its
   bill date is shown in red as "Not with Safexpress – ask Relaxo which transport it went with" (Safexpress

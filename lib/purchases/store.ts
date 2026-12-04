@@ -85,21 +85,28 @@ export interface BillRow {
   grossAmount: number | null
   /** Safexpress tracking, latest answer (all null until first checked). */
   transport: BillTransport
+  /** Article codes in line order (first 8) and how many different ones in all. Bills list only. */
+  articles?: { codes: string[]; count: number }
 }
 
-/** Bills newest first (open ones, or all). One query. */
+/** Bills newest first (open ones, or all), with their article codes. One query. */
 export async function listBills(db: DbOrTx, opts: { open?: boolean; limit?: number } = {}): Promise<BillRow[]> {
   const r = await db.execute<Record<string, unknown>>(sql`
     SELECT b.id, b."refNo", b."invoiceNo", b."docType", b."billDate"::text, b."expectedOn"::text, b.division, b.status,
            b."totalCartons", b."totalPairs", b."grossAmount",
-           b."transportWaybill", b."transportStatus", b."transportNote", b."transportAt", b."transportEta"::text, b."transportCheckedAt",
+           b."transportWaybill", b."transportStatus", b."transportNote", b."transportAt", b."transportEta"::text, b."transportWaybillOn"::text, b."transportCheckedAt",
            (b.status IN ('expected', 'partial') AND b."expectedOn" < ${TODAY_IST}) AS overdue,
-           coalesce(rc.cartons, 0)::int AS "receivedCartons", coalesce(rc.pairs, 0)::int AS "receivedPairs", coalesce(rc.pending, 0)::int AS "pendingStock"
+           coalesce(rc.cartons, 0)::int AS "receivedCartons", coalesce(rc.pairs, 0)::int AS "receivedPairs", coalesce(rc.pending, 0)::int AS "pendingStock",
+           coalesce(ar.n, 0) AS "articleCount", coalesce(ar.codes, '{}') AS "articleCodes"
     FROM purchase_bills b
     LEFT JOIN LATERAL (
       SELECT count(*) AS cartons, sum(l."pairsPerCarton") AS pairs, count(*) FILTER (WHERE c."postedAt" IS NULL) AS pending
       FROM carton_receipts c JOIN purchase_bill_lines l ON l.id = c."billLineId"
       WHERE c."billId" = b.id AND c.status = 'active') rc ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT count(*)::int AS n, (array_agg(a.code ORDER BY a.ln))[1:8] AS codes
+      FROM (SELECT upper(btrim(l."articleCode")) AS code, min(l."lineNo") AS ln
+            FROM purchase_bill_lines l WHERE l."billId" = b.id AND btrim(l."articleCode") <> '' GROUP BY 1) a) ar ON TRUE
     ${opts.open ? sql`WHERE b.status IN ('expected', 'partial')` : sql``}
     ORDER BY b."billDate" DESC, b.id DESC
     LIMIT ${Math.min(opts.limit ?? 200, 500)}`)
@@ -109,6 +116,7 @@ export async function listBills(db: DbOrTx, opts: { open?: boolean; limit?: numb
     totalCartons: Number(x.totalCartons), totalPairs: Number(x.totalPairs), receivedCartons: Number(x.receivedCartons),
     receivedPairs: Number(x.receivedPairs), pendingStock: Number(x.pendingStock), grossAmount: x.grossAmount != null ? Number(x.grossAmount) : null,
     transport: transportOf(x),
+    articles: { codes: (x.articleCodes as string[] | null) ?? [], count: Number(x.articleCount ?? 0) },
   }))
 }
 
@@ -222,7 +230,7 @@ async function listBillsById(db: DbOrTx, billId: number) {
   const r = await db.execute<Record<string, unknown>>(sql`
     SELECT b.id, b."refNo", b."invoiceNo", b."docType", b."billDate"::text, b."expectedOn"::text, b.division, b.status,
            b."totalCartons", b."totalPairs", b."grossAmount", b."soNo", b."poNo", b."fileName", b."uploadedByName",
-           b."transportWaybill", b."transportStatus", b."transportNote", b."transportAt", b."transportEta"::text, b."transportCheckedAt",
+           b."transportWaybill", b."transportStatus", b."transportNote", b."transportAt", b."transportEta"::text, b."transportWaybillOn"::text, b."transportCheckedAt",
            (b.status IN ('expected', 'partial') AND b."expectedOn" < ${TODAY_IST}) AS overdue,
            (SELECT count(*) FROM carton_receipts c WHERE c."billId" = b.id AND c.status = 'active')::int AS "receivedCartons",
            (SELECT coalesce(sum(l."pairsPerCarton"), 0) FROM carton_receipts c JOIN purchase_bill_lines l ON l.id = c."billLineId" WHERE c."billId" = b.id AND c.status = 'active')::int AS "receivedPairs",

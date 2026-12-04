@@ -722,6 +722,7 @@ export const purchaseBills = pgTable('purchase_bills', {
   transportAt:        timestamp('transportAt', { withTimezone: true }),
   transportEta:       text('transportEta'),
   transportCheckedAt: timestamp('transportCheckedAt', { withTimezone: true }),
+  transportWaybillOn: text('transportWaybillOn'),
 }, (t) => [
   uniqueIndex('purchase_bills_ref_unique').on(t.refNo),
   uniqueIndex('purchase_bills_file_unique').on(t.fileSha256),

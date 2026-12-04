@@ -42,7 +42,7 @@ describe('Safexpress tracking answers', () => {
   test('delivered: waybill, status, latest event and expected date', () => {
     assert.deepEqual(parseShipment(DELIVERED), {
       found: true, waybill: '100044084232', status: 'DELIVERED', note: 'Consignment Delivered :- 30-Nov-2026',
-      at: '2026-11-30T18:29:59.000Z', eta: '2026-12-02',
+      at: '2026-11-30T18:29:59.000Z', eta: '2026-12-02', waybillOn: '2026-11-27',
     })
   })
 
@@ -52,10 +52,11 @@ describe('Safexpress tracking answers', () => {
     assert.equal(s.note, 'Consignment In Transit To Next Hub - SURAT')
     assert.equal(s.at, '2026-12-02T08:04:00.000Z')
     assert.equal(s.eta, '2026-12-07')
+    assert.equal(s.waybillOn, '2026-12-01') // "Waybill Generated" at 12:00 am India time = that day, not the day before in UTC
   })
 
   test('"Data Not Found" = not booked with Safexpress yet', () => {
-    assert.deepEqual(parseShipment(NOT_FOUND), { found: false, waybill: null, status: 'NOT_FOUND', note: null, at: null, eta: null })
+    assert.deepEqual(parseShipment(NOT_FOUND), { found: false, waybill: null, status: 'NOT_FOUND', note: null, at: null, eta: null, waybillOn: null })
   })
 
   test('any other answer is an error (the service changed or failed), never a status', () => {

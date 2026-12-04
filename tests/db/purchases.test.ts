@@ -65,6 +65,7 @@ describe('purchases: expected stock, carton receiving (integration)', { skip: !h
     const [b] = await listBills(h.db)
     assert.deepEqual([b.status, b.expectedOn, b.totalCartons, b.receivedCartons], ['expected', '2026-09-06', 3, 0])
     assert.equal(b.overdue, true) // 6 Sep 2026 is before today
+    assert.deepEqual(b.articles, { codes: ['PUG105G', 'PUG999G'], count: 2 }) // in line order, each code once
     const exp = await expectedStock(h.db)
     assert.deepEqual(exp.map((e) => [e.articleCode, e.cartons, e.pairs, e.articleName]), [['PUG105G', 2, 60, 'PUG-105'], ['PUG999G', 1, 24, null]])
   })

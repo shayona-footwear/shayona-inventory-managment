@@ -38,8 +38,8 @@ describe('bill transport (Safexpress) (integration)', { skip: !harnessEnabled() 
     const track = async (inv: string): Promise<Shipment> => {
       asked.push(inv)
       if (inv === 'RV0600000002') throw new Error('timeout')
-      if (inv === 'RV0600000003') return { found: false, waybill: null, status: 'NOT_FOUND', note: null, at: null, eta: null }
-      return { found: true, waybill: '100044084232', status: 'ARRIVED AT DESTINATION', note: 'Consignment Arrived at SURAT', at: '2026-11-29T09:20:31.000Z', eta: '2026-12-02' }
+      if (inv === 'RV0600000003') return { found: false, waybill: null, status: 'NOT_FOUND', note: null, at: null, eta: null, waybillOn: null }
+      return { found: true, waybill: '100044084232', status: 'ARRIVED AT DESTINATION', note: 'Consignment Arrived at SURAT', at: '2026-11-29T09:20:31.000Z', eta: '2026-12-02', waybillOn: '2026-11-27' }
     }
     const r = await checkTransport(h.db, track)
     assert.deepEqual(asked.sort(), ['RV0600000001', 'RV0600000002', 'RV0600000003'])
@@ -53,6 +53,7 @@ describe('bill transport (Safexpress) (integration)', { skip: !harnessEnabled() 
     assert.equal(a.status, 'ARRIVED AT DESTINATION')
     assert.equal(a.at, '2026-11-29T09:20:31.000Z')
     assert.equal(a.eta, '2026-12-02')
+    assert.equal(a.waybillOn, '2026-11-27')
     assert.ok(a.checkedAt)
     assert.equal(rows.get(ids.b)!.status, null) // not answered: unchanged
     assert.equal(rows.get(ids.c)!.status, 'NOT_FOUND')
@@ -61,15 +62,28 @@ describe('bill transport (Safexpress) (integration)', { skip: !harnessEnabled() 
 
   test('a later "not found" keeps the waybill already known', async () => {
     await checkTransport(h.db, async (inv) => (inv === 'RV0600000001'
-      ? { found: false, waybill: null, status: 'NOT_FOUND', note: null, at: null, eta: null }
-      : { found: true, waybill: '100000000009', status: 'DELIVERED', note: 'Consignment Delivered', at: '2026-12-01T18:29:59.000Z', eta: null }))
+      ? { found: false, waybill: null, status: 'NOT_FOUND', note: null, at: null, eta: null, waybillOn: null }
+      : { found: true, waybill: '100000000009', status: 'DELIVERED', note: 'Consignment Delivered', at: '2026-12-01T18:29:59.000Z', eta: null, waybillOn: '2026-11-28' }))
     const rows = new Map((await listBills(h.db, { limit: 50 })).map((b) => [b.id, b.transport]))
     assert.equal(rows.get(ids.a)!.waybill, '100044084232')
+    assert.equal(rows.get(ids.a)!.waybillOn, '2026-11-27') // kept too
     assert.equal(rows.get(ids.b)!.status, 'DELIVERED')
 
     // Delivered bills are not asked again.
     const asked: string[] = []
     await checkTransport(h.db, async (inv) => { asked.push(inv); throw new Error('x') })
     assert.ok(!asked.includes('RV0600000002'))
+  })
+
+  test('a bill delivered before its waybill date was kept is asked once more, then never again', async () => {
+    await h.db.execute(sql`UPDATE purchase_bills SET "transportWaybill" = '100000000004' WHERE id = ${ids.d}`)
+    const asked: string[] = []
+    const delivered = { found: true, waybill: '100000000004', status: 'DELIVERED', note: 'Consignment Delivered', at: '2026-12-01T18:29:59.000Z', eta: null, waybillOn: '2026-11-26' }
+    await checkTransport(h.db, async (inv) => { asked.push(inv); if (inv === 'RV0600000004') return delivered; throw new Error('x') })
+    assert.ok(asked.includes('RV0600000004'))
+    assert.equal((await listBills(h.db, { limit: 50 })).find((b) => b.id === ids.d)!.transport.waybillOn, '2026-11-26')
+    asked.length = 0
+    await checkTransport(h.db, async (inv) => { asked.push(inv); throw new Error('x') })
+    assert.ok(!asked.includes('RV0600000004'))
   })
 })

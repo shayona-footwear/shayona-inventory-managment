@@ -8,7 +8,8 @@
 //
 // Cost of one check (checkTransport): 1 read of the open bills + 1 write for all answers, plus one
 // HTTPS request per bill to Safexpress (6 at a time). Only open bills of the last 30 days that are
-// not yet delivered are asked; a delivered bill is never asked again.
+// not yet delivered are asked (once more if delivered before its waybill date was kept); a delivered
+// bill is otherwise never asked again.
 
 import { sql } from 'drizzle-orm'
 import type { Db } from '@/lib/db/types'
@@ -32,6 +33,8 @@ export interface Shipment {
   at: string | null
   /** Expected delivery date (yyyy-mm-dd). */
   eta: string | null
+  /** Day the waybill was generated (yyyy-mm-dd, India), from the "Waybill Generated at …" event. */
+  waybillOn: string | null
 }
 
 export interface BillTransport {
@@ -40,6 +43,8 @@ export interface BillTransport {
   note: string | null
   at: string | null
   eta: string | null
+  /** Day the waybill was generated (yyyy-mm-dd). */
+  waybillOn: string | null
   checkedAt: string | null
 }
 
@@ -60,6 +65,9 @@ export function parseSafexTime(s: unknown): string | null {
   return Number.isNaN(t) ? null : new Date(t).toISOString()
 }
 
+/** ISO time → its day in India (yyyy-mm-dd). */
+const istDay = (iso: string) => new Date(Date.parse(iso) + 5.5 * 3600_000).toISOString().slice(0, 10)
+
 /** "2026-12-07 00:00:00.0" → "2026-12-07". */
 function parseEta(s: unknown): string | null {
   const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(s ?? ''))
@@ -74,17 +82,19 @@ export function parseShipment(body: unknown): Shipment {
   const s = (body as { shipment?: Record<string, unknown> } | null)?.shipment
   if (!s || typeof s !== 'object') throw new Error('Unexpected answer from Safexpress.')
   if (s.result !== 'success') {
-    if (/not found/i.test(String(s.message ?? ''))) return { found: false, waybill: null, status: 'NOT_FOUND', note: null, at: null, eta: null }
+    if (/not found/i.test(String(s.message ?? ''))) return { found: false, waybill: null, status: 'NOT_FOUND', note: null, at: null, eta: null, waybillOn: null }
     throw new Error(`Safexpress: ${String(s.message || s.error || 'no answer')}`)
   }
   // Events are mostly newest first, but not always (a pickup can be listed after "Waybill Generated"):
   // take the latest by time.
   const events = Array.isArray(s.tracking) ? (s.tracking as Record<string, unknown>[]) : []
   let latest: { at: string | null; text: string } | null = null
+  let generated: string | null = null
   for (const e of events) {
     const at = parseSafexTime(e.date)
     const text = String(e.description ?? '').trim()
     if (!latest || (at && (!latest.at || at > latest.at))) latest = { at, text }
+    if (at && /^waybill generated/i.test(text) && (!generated || at < generated)) generated = at
   }
   return {
     found: true,
@@ -93,6 +103,7 @@ export function parseShipment(body: unknown): Shipment {
     note: latest?.text || null,
     at: latest?.at ?? null,
     eta: parseEta(s.edd),
+    waybillOn: generated ? istDay(generated) : null,
   }
 }
 
@@ -126,7 +137,7 @@ export async function checkTransport(db: Db, track: (invoiceNo: string) => Promi
   const r = await db.execute<{ id: number; invoiceNo: string }>(sql`
     SELECT id, "invoiceNo" FROM purchase_bills
     WHERE status IN ('expected', 'partial') AND "invoiceNo" ~ '^RV[0-9]{6,}$'
-      AND coalesce("transportStatus", '') <> 'DELIVERED'
+      AND (coalesce("transportStatus", '') <> 'DELIVERED' OR ("transportWaybill" IS NOT NULL AND "transportWaybillOn" IS NULL))
       AND "billDate"::date >= (now() AT TIME ZONE 'Asia/Kolkata')::date - ${TRACK_DAYS}::int
     ORDER BY "billDate" DESC, id DESC
     LIMIT ${MAX_BILLS}`)
@@ -143,15 +154,15 @@ export async function checkTransport(db: Db, track: (invoiceNo: string) => Promi
   if (!answers.length) return { asked: todo.length, failed, bills: [] }
 
   // One statement for all answers. A bill not booked yet keeps a waybill it already had.
-  const rows = answers.map(({ id, s }) => ({ id, waybill: s.waybill, status: s.status, note: s.note, at: s.at, eta: s.eta }))
+  const rows = answers.map(({ id, s }) => ({ id, waybill: s.waybill, status: s.status, note: s.note, at: s.at, eta: s.eta, waybillOn: s.waybillOn }))
   const u = await db.execute<Record<string, unknown>>(sql`
     UPDATE purchase_bills b SET
       "transportWaybill" = coalesce(x.waybill, b."transportWaybill"),
       "transportStatus" = x.status, "transportNote" = x.note, "transportAt" = x.at, "transportEta" = x.eta,
-      "transportCheckedAt" = now()
-    FROM json_to_recordset(${JSON.stringify(rows)}::json) AS x(id int, waybill text, status text, note text, at timestamptz, eta date)
+      "transportWaybillOn" = coalesce(x."waybillOn", b."transportWaybillOn"), "transportCheckedAt" = now()
+    FROM json_to_recordset(${JSON.stringify(rows)}::json) AS x(id int, waybill text, status text, note text, at timestamptz, eta date, "waybillOn" date)
     WHERE b.id = x.id
-    RETURNING b.id, b."transportWaybill", b."transportStatus", b."transportNote", b."transportAt", b."transportEta"::text, b."transportCheckedAt"`)
+    RETURNING b.id, b."transportWaybill", b."transportStatus", b."transportNote", b."transportAt", b."transportEta"::text, b."transportWaybillOn"::text, b."transportCheckedAt"`)
   return { asked: todo.length, failed, bills: u.rows.map((x) => ({ id: Number(x.id), transport: transportOf(x) })) }
 }
 
@@ -164,6 +175,7 @@ export function transportOf(x: Record<string, unknown>): BillTransport {
     note: (x.transportNote as string) ?? null,
     at: iso(x.transportAt),
     eta: (x.transportEta as string) ?? null,
+    waybillOn: (x.transportWaybillOn as string) ?? null,
     checkedAt: iso(x.transportCheckedAt),
   }
 }

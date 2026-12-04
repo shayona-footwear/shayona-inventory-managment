@@ -18,8 +18,9 @@ import { FilterBar, FiltersButton, activeFilterCount, applyColumnFilters, type C
 
 const BILL_STATUS_LABEL: Record<string, string> = { expected: 'Expected', partial: 'Part received', received: 'Received', cancelled: 'Cancelled' }
 const BILL_FILTERS: ColumnFilterDef<BillRow>[] = [
-  { key: 'ref', label: 'Bill no.', kind: 'text', get: b => b.refNo },
-  { key: 'invoice', label: 'Invoice', kind: 'text', get: b => b.invoiceNo },
+  { key: 'invoice', label: 'RV no.', kind: 'text', get: b => b.invoiceNo || b.refNo },
+  { key: 'article', label: 'Article', kind: 'text', get: b => b.articles?.codes.join(' ') ?? '' },
+  { key: 'ref', label: 'Ref no.', kind: 'text', get: b => b.refNo },
   { key: 'date', label: 'Bill date', kind: 'text', placeholder: 'e.g. 12 Nov', get: b => new Date(`${b.billDate}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) },
   { key: 'division', label: 'Division', kind: 'select', options: DIVISIONS, get: b => b.division },
   { key: 'status', label: 'Status', kind: 'select', options: Object.values(BILL_STATUS_LABEL), get: b => BILL_STATUS_LABEL[b.status] ?? b.status },
@@ -59,6 +60,8 @@ interface Props {
 const num = new Intl.NumberFormat('en-IN')
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
 const day = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+/** The number people use for a bill: the RV invoice number (owner, 4 Dec 2026); the reference only when there is none. */
+const billNo = (b: { refNo: string; invoiceNo: string }) => b.invoiceNo || b.refNo
 const when = new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
 const inputCls = 'rounded-lg border border-border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring'
 const errText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback)
@@ -130,11 +133,12 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
           <PageNav />
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-3">
           <Tile label="Open bills" value={num.format(summary.openBills)} />
           <Tile label="Overdue" value={num.format(summary.overdueBills)} warn={summary.overdueBills > 0} hint="Not received 5 days after the bill date" />
           <Tile label="Cartons to arrive" value={num.format(summary.cartonsExpected)} />
           <Tile label="Pairs to arrive" value={num.format(summary.pairsExpected)} />
+          <InSuratTile bills={bills} />
         </div>
         {(summary.unexpectedCartons > 0 || summary.cartonsCheckedOnly > 0) && (
           <div className="mb-4 space-y-1.5 text-xs">
@@ -188,6 +192,23 @@ function Tile({ label, value, hint, warn }: { label: string; value: string; hint
       {hint && <p className="text-[11px] text-muted-foreground mt-0.5">{hint}</p>}
     </div>
   )
+}
+
+/**
+ * Cartons of open bills that Safexpress says are in Surat (arrived at destination or out for delivery),
+ * less any already received. From the loaded bills list — no query; as fresh as the last "Check transport".
+ */
+function InSuratTile({ bills }: { bills: BillRow[] }) {
+  let cartons = 0, count = 0, out = 0
+  for (const b of bills) {
+    if (b.status !== 'expected' && b.status !== 'partial') continue
+    if (b.transport.status !== 'ARRIVED AT DESTINATION' && b.transport.status !== 'OUT FOR DELIVERY') continue
+    cartons += Math.max(0, b.totalCartons - b.receivedCartons)
+    count++
+    if (b.transport.status === 'OUT FOR DELIVERY') out++
+  }
+  const hint = count ? `${count} bill${count === 1 ? '' : 's'}${out ? ` · ${out} out for delivery` : ''} · Safexpress` : 'Safexpress, none yet'
+  return <div className="col-span-2 sm:col-span-1"><Tile label="Cartons in Surat" value={num.format(cartons)} hint={hint} /></div>
 }
 
 function Progress({ done, total }: { done: number; total: number }) {
@@ -376,11 +397,16 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded, transport, 
           <button key={b.id} type="button" data-list-row onClick={() => onOpen(b.id)} className="w-full text-left px-3 sm:px-4 py-3 hover:bg-muted/40 flex flex-col sm:flex-row gap-2 sm:gap-3 sm:items-center">
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium text-foreground flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                <span>{b.refNo}</span>
-                <span className="font-normal text-muted-foreground text-xs">{b.invoiceNo}</span>
+                <span>{billNo(b)}</span>
                 <span className={`rounded-full px-1.5 py-px text-[10px] font-medium ${STATUS[b.status]?.cls ?? ''}`}>{STATUS[b.status]?.label ?? b.status}</span>
                 {b.overdue && <span className="rounded-full px-1.5 py-px text-[10px] font-medium bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300">Overdue</span>}
               </p>
+              {b.articles && b.articles.count > 0 && (
+                <p className="mt-0.5 text-xs text-foreground/80 font-mono break-words">
+                  {b.articles.codes.join(', ')}
+                  {b.articles.count > b.articles.codes.length && <span className="font-sans text-muted-foreground"> +{b.articles.count - b.articles.codes.length} more</span>}
+                </p>
+              )}
               <p className="mt-0.5 text-[11px] text-muted-foreground">
                 Bill {day(b.billDate)} · expected {day(b.expectedOn)} · {b.division || 'division?'}
               </p>
@@ -460,7 +486,9 @@ function TransportLine({ t, billDate, detail }: { t: BillTransport; billDate: st
       {note && !done && t.status !== 'NOT_FOUND' && <span>· {note}</span>}
       {t.eta && !done && t.status !== 'NOT_FOUND' && <span>· expected by {day(t.eta)}</span>}
       {status === 'NOT_WITH_SAFEX' && <span>· ask Relaxo which transport it went with</span>}
-      {detail && t.waybill && <span>· waybill {t.waybill}</span>}
+      {(detail ? t.waybill || t.waybillOn : t.waybillOn) && (
+        <span>· waybill{detail && t.waybill ? ` ${t.waybill}` : ''}{t.waybillOn ? ` made ${tDay.format(new Date(`${t.waybillOn}T12:00:00+05:30`))}` : ''}</span>
+      )}
       {detail && t.checkedAt && <span>· asked {tTime.format(new Date(t.checkedAt))}</span>}
     </p>
   )
@@ -490,13 +518,13 @@ function BillDialog({ billId, canManage, onClose, onChanged }: { billId: number;
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm sm:px-4" onClick={() => !busy && onClose()}>
       <DialogKeys onClose={() => !busy && onClose()} />
-      <div role="dialog" aria-modal="true" aria-label={b ? `Bill ${b.refNo}` : 'Bill'} className="w-full sm:max-w-3xl rounded-t-2xl sm:rounded-2xl border border-border bg-background shadow-2xl max-h-[92vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label={b ? `Bill ${billNo(b)}` : 'Bill'} className="w-full sm:max-w-3xl rounded-t-2xl sm:rounded-2xl border border-border bg-background shadow-2xl max-h-[92vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-border">
           {b ? (
             <div className="min-w-0">
-              <p className="font-semibold text-foreground">Bill {b.refNo} <span className={`ml-1 rounded-full px-1.5 py-px text-[10px] font-medium align-middle ${STATUS[b.status]?.cls ?? ''}`}>{STATUS[b.status]?.label}</span>{b.overdue && <span className="ml-1 rounded-full px-1.5 py-px text-[10px] font-medium align-middle bg-red-100 dark:bg-red-500/15 text-red-700 dark:text-red-300">Overdue</span>}</p>
+              <p className="font-semibold text-foreground">Bill {billNo(b)} <span className={`ml-1 rounded-full px-1.5 py-px text-[10px] font-medium align-middle ${STATUS[b.status]?.cls ?? ''}`}>{STATUS[b.status]?.label}</span>{b.overdue && <span className="ml-1 rounded-full px-1.5 py-px text-[10px] font-medium align-middle bg-red-100 dark:bg-red-500/15 text-red-700 dark:text-red-300">Overdue</span>}</p>
               <p className="text-xs text-muted-foreground">
-                {b.docType === 'proforma' ? 'Proforma' : 'Invoice'} {b.invoiceNo} · {day(b.billDate)} · expected {day(b.expectedOn)}{b.soNo ? ` · SO ${b.soNo}` : ''} · uploaded by {b.uploadedByName || '—'}
+                {b.docType === 'proforma' ? 'Proforma' : 'Invoice'} · {day(b.billDate)} · expected {day(b.expectedOn)}{b.soNo ? ` · SO ${b.soNo}` : ''} · uploaded by {b.uploadedByName || '—'}{b.invoiceNo ? ` · ref ${b.refNo}` : ''}
               </p>
               <TransportLine t={b.transport} billDate={b.billDate} detail />
             </div>
@@ -758,7 +786,7 @@ function ReceiveTab({ canManage, onReceived, onOpenBill }: { canManage: boolean;
       <div className="flex flex-wrap items-center gap-2">
         <select value={billId} onChange={(e) => { setBillId(e.target.value ? Number(e.target.value) : ''); focusScan() }} aria-label="Bill" className={`${inputCls} text-xs flex-1 min-w-[200px]`}>
           <option value="">Match to any open bill (oldest first)</option>
-          {openBills.map((b) => <option key={b.id} value={b.id}>{b.refNo} · {day(b.billDate)} · {b.receivedCartons}/{b.totalCartons} ctn</option>)}
+          {openBills.map((b) => <option key={b.id} value={b.id}>{billNo(b)} · {day(b.billDate)} · {b.receivedCartons}/{b.totalCartons} ctn</option>)}
         </select>
         <button onClick={active ? stop : start} className={`rounded-lg px-3 py-2 text-xs font-semibold ${active ? 'border border-border hover:bg-muted' : 'bg-foreground text-background hover:opacity-90'}`}>
           {active ? 'Stop camera' : 'Scan with camera'}
