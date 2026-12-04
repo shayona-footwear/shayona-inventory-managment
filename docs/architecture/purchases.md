@@ -154,7 +154,8 @@ last said: Booked / In transit (latest hub) / In Surat / Out for delivery / Deli
 Safexpress's expected delivery date and the day the waybill was made ("waybill made 29 Nov"); the bill
 window adds the waybill number (the "GR No" on Relaxo's dispatch sheet). Filter "Transport" picks e.g.
 all bills "In Surat"; the "Cartons in Surat" tile adds up the not-yet-received cartons of open bills In
-Surat or Out for delivery (from the loaded list, no query).
+Surat or Out for delivery (from the loaded list, no query); tapping it opens Bills filtered "In Surat:
+Yes" (same rule, so the rows add up to the tile).
 
 - **Lookup**: by the bill's RV invoice number (already read from the proforma PDF), on the service
   behind safexpress.com's public tracking (`lib/purchases/safexpress.ts`). ~0.35 s per bill, no login.

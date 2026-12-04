@@ -25,6 +25,7 @@ const BILL_FILTERS: ColumnFilterDef<BillRow>[] = [
   { key: 'division', label: 'Division', kind: 'select', options: DIVISIONS, get: b => b.division },
   { key: 'status', label: 'Status', kind: 'select', options: Object.values(BILL_STATUS_LABEL), get: b => BILL_STATUS_LABEL[b.status] ?? b.status },
   { key: 'overdue', label: 'Overdue', kind: 'select', options: ['Yes', 'No'], get: b => (b.overdue ? 'Yes' : 'No') },
+  { key: 'surat', label: 'In Surat', kind: 'select', options: ['Yes', 'No'], get: b => (inSurat(b) ? 'Yes' : 'No') },
   { key: 'transport', label: 'Transport', kind: 'select', options: ['Delivered', 'Out for delivery', 'In Surat', 'In transit', 'Booked', 'Not booked yet', 'Not with Safexpress', 'Not checked'], get: b => transportLabel(transportStatusOf(b.transport, b.billDate)) },
 ]
 const EXPECTED_FILTERS: ColumnFilterDef<ExpectedStockRow>[] = [
@@ -93,6 +94,13 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
   const [tab, setTab] = useHashTab(PURCHASE_TABS, 'bills')
   useTabKeys(PURCHASE_TABS.map((t) => ({ value: t, label: PURCHASE_LABEL[t] })), setTab, { group: 'Purchases tabs' })
   const [openBill, setOpenBill] = useState<number | null>(null)
+  const [billFilters, setBillFilters] = useState<FilterValues>({})
+  // "Cartons in Surat" tile → Bills tab, only the open bills in Surat, list scrolled into view.
+  const showInSurat = useCallback(() => {
+    setTab('bills')
+    setBillFilters({ surat: 'Yes' })
+    requestAnimationFrame(() => document.getElementById('bills-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }, [setTab])
 
   const refresh = useCallback(() => {
     getPurchaseOverview().then((o) => { setSummary(o.summary); setBills(o.bills) }).catch(() => {})
@@ -138,7 +146,7 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
           <Tile label="Overdue" value={num.format(summary.overdueBills)} warn={summary.overdueBills > 0} hint="Not received 5 days after the bill date" />
           <Tile label="Cartons to arrive" value={num.format(summary.cartonsExpected)} />
           <Tile label="Pairs to arrive" value={num.format(summary.pairsExpected)} />
-          <InSuratTile bills={bills} />
+          <InSuratTile bills={bills} onClick={showInSurat} />
         </div>
         {(summary.unexpectedCartons > 0 || summary.cartonsCheckedOnly > 0) && (
           <div className="mb-4 space-y-1.5 text-xs">
@@ -164,7 +172,7 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
           </TabsList>
           <TabsContent value="bills">
             <MailStartPanel state={mailStart} onChange={setMailStart} canSet={canSetMailStart} mailboxReady={mailboxReady} />
-            <BillsTab bills={bills} canUpload={canUpload} mailReady={mailboxReady && mailStart.day != null} onOpen={setOpenBill} onUploaded={refresh} transport={transport} onCheckTransport={checkTransport} />
+            <BillsTab bills={bills} canUpload={canUpload} mailReady={mailboxReady && mailStart.day != null} onOpen={setOpenBill} onUploaded={refresh} transport={transport} onCheckTransport={checkTransport} filters={billFilters} onFilters={setBillFilters} />
           </TabsContent>
           <TabsContent value="receive">
             {tab === 'receive' && (canReceive
@@ -184,31 +192,39 @@ export function PurchasesPage({ initialSummary, initialBills, canUpload, mailbox
   )
 }
 
-function Tile({ label, value, hint, warn }: { label: string; value: string; hint?: string; warn?: boolean }) {
-  return (
-    <div className={`rounded-xl border bg-card p-3 sm:p-4 ${warn ? 'border-red-300 dark:border-red-800' : 'border-border'}`}>
+function Tile({ label, value, hint, warn, onClick }: { label: string; value: string; hint?: string; warn?: boolean; onClick?: () => void }) {
+  const cls = `rounded-xl border bg-card p-3 sm:p-4 ${warn ? 'border-red-300 dark:border-red-800' : 'border-border'}`
+  const body = (
+    <>
       <p className="text-[11px] text-muted-foreground font-medium uppercase tracking-wide">{label}</p>
       <p className={`text-xl sm:text-2xl font-bold mt-1 tabular-nums ${warn ? 'text-red-600 dark:text-red-400' : 'text-foreground'}`}>{value}</p>
       {hint && <p className="text-[11px] text-muted-foreground mt-0.5">{hint}</p>}
-    </div>
+    </>
   )
+  return onClick
+    ? <button type="button" onClick={onClick} className={`${cls} w-full h-full text-left hover:bg-muted/40 active:bg-muted transition-colors`}>{body}</button>
+    : <div className={cls}>{body}</div>
+}
+
+/** Open bill whose goods Safexpress says are in Surat (arrived at destination or out for delivery). */
+function inSurat(b: BillRow): boolean {
+  return (b.status === 'expected' || b.status === 'partial') && (b.transport.status === 'ARRIVED AT DESTINATION' || b.transport.status === 'OUT FOR DELIVERY')
 }
 
 /**
  * Cartons of open bills that Safexpress says are in Surat (arrived at destination or out for delivery),
  * less any already received. From the loaded bills list — no query; as fresh as the last "Check transport".
  */
-function InSuratTile({ bills }: { bills: BillRow[] }) {
+function InSuratTile({ bills, onClick }: { bills: BillRow[]; onClick: () => void }) {
   let cartons = 0, count = 0, out = 0
   for (const b of bills) {
-    if (b.status !== 'expected' && b.status !== 'partial') continue
-    if (b.transport.status !== 'ARRIVED AT DESTINATION' && b.transport.status !== 'OUT FOR DELIVERY') continue
+    if (!inSurat(b)) continue
     cartons += Math.max(0, b.totalCartons - b.receivedCartons)
     count++
     if (b.transport.status === 'OUT FOR DELIVERY') out++
   }
   const hint = count ? `${count} bill${count === 1 ? '' : 's'}${out ? ` · ${out} out for delivery` : ''} · Safexpress` : 'Safexpress, none yet'
-  return <div className="col-span-2 sm:col-span-1"><Tile label="Cartons in Surat" value={num.format(cartons)} hint={hint} /></div>
+  return <div className="col-span-2 sm:col-span-1"><Tile label="Cartons in Surat" value={num.format(cartons)} hint={count ? `${hint} · tap to see` : hint} onClick={count ? onClick : undefined} /></div>
 }
 
 function Progress({ done, total }: { done: number; total: number }) {
@@ -279,19 +295,18 @@ function MailStartPanel({ state, onChange, canSet, mailboxReady }: { state: Mail
 
 // ── Bills ──────────────────────────────────────────────────────────────
 
-function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded, transport, onCheckTransport }: { bills: BillRow[]; canUpload: boolean; mailReady: boolean; onOpen: (id: number) => void; onUploaded: () => void; transport: TransportState; onCheckTransport: () => void }) {
+function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded, transport, onCheckTransport, filters, onFilters }: { bills: BillRow[]; canUpload: boolean; mailReady: boolean; onOpen: (id: number) => void; onUploaded: () => void; transport: TransportState; onCheckTransport: () => void; filters: FilterValues; onFilters: (v: FilterValues) => void }) {
   const [showAll, setShowAll] = useState(false)
   const [results, setResults] = useState<UploadFileResult[] | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
-  const [filters, setFilters] = useState<FilterValues>({})
   const [shown, setShown] = useState(20)
   const [mailSince, setMailSince] = useState('')
   const [mail, setMail] = useState<MailCheckResult | null>(null)
   const filtering = activeFilterCount(filters) > 0
   const all = applyColumnFilters(showAll ? bills : bills.filter((b) => b.status === 'expected' || b.status === 'partial'), BILL_FILTERS, filters)
-  const setBillFilters = (v: FilterValues) => { setFilters(v); setShown(20) }
+  const setBillFilters = (v: FilterValues) => { onFilters(v); setShown(20) }
   const list = all.slice(0, shown)
   const lastTransport = bills.reduce<string | null>((m, b) => (b.transport.checkedAt && (!m || b.transport.checkedAt > m) ? b.transport.checkedAt : m), null)
   // Keyboard: ↑↓ / j k bills, Enter opens, / filters; "Upload bill" in Ctrl K (lib/shortcuts).
@@ -382,6 +397,7 @@ function BillsTab({ bills, canUpload, mailReady, onOpen, onUploaded, transport, 
           ))}
         </div>
       )}
+      <div id="bills-list" className="scroll-mt-4" />
       {bills.length > 0 && (
         <>
           <FilterBar className="mb-3" defs={BILL_FILTERS} values={filters} onChange={setBillFilters} />
