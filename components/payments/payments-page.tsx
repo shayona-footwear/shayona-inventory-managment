@@ -10,6 +10,7 @@ import { PageHeader } from '@/app/orders/_components/shared'
 import { PageNav } from '@/components/page-nav'
 import { DialogKeys } from '@/components/dialog-keys'
 import { useHashTab } from '@/lib/use-hash-tab'
+import { useUrlScreen } from '@/lib/use-url-screen'
 import { useShortcut } from '@/lib/shortcuts'
 import { useListKeys } from '@/lib/shortcuts/list'
 import { tablistKeyDown, tabProps, useTabKeys } from '@/lib/shortcuts/tabs'
@@ -53,6 +54,10 @@ export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecor
   useTabKeys(TABS.map((t) => ({ value: t, label: LABEL[t] })), setTab, { group: 'Payments tabs' })
   const [recordFor, setRecordFor] = useState<{ partyId: string | null; into?: SlipInto; date?: string } | null>(null)
   const [statementParty, setStatementParty] = useState<PartyChoice | null>(null)
+  // A reload keeps the party whose statement is open (?party=<id>).
+  useUrlScreen('party', statementParty?.id ?? '',
+    (id) => setStatementParty(parties.find((p) => p.id === id) ?? null),
+    (id) => parties.some((p) => p.id === id), '')
   /** Bumped after any save, so the open lists load again. */
   const [version, setVersion] = useState(0)
   useShortcut('n', () => setRecordFor({ partyId: null }), { label: 'Record payment', group: 'Payments', enabled: canRecord })

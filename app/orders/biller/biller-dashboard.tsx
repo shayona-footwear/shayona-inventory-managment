@@ -30,6 +30,7 @@ import { DEFAULT_BILL_RATES, computeBillTotals, ratesBp, type TaxType } from '@/
 import { BillRatesFields, resolveRates, type RateEdits } from '@/components/bill-rates-fields'
 import { templateRates } from '@/lib/bill-template'
 import { amountsFromLines, formatRs, type BillAmounts } from '@/lib/billing/bill-amounts'
+import { useUrlScreen } from '@/lib/use-url-screen'
 
 // Two tabs (owner, 23 Nov 2026): Bills (orders to bill, incl. orders the admin sent straight to
 // billing) and Receipts. A bill without an order opens from the Direct bill button in the corner
@@ -39,6 +40,7 @@ const BILLER_TABS: { value: BillerTab; label: string }[] = [
 ]
 
 type BillerTab = 'verify' | 'emergency' | 'generated'
+const BILLER_VIEWS: readonly BillerTab[] = ['verify', 'emergency', 'generated']
 
 interface BillerOrder {
   id: number
@@ -109,6 +111,8 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
   const verifyListRef = useRef<HTMLDivElement>(null)
   const receiptsListRef = useRef<HTMLDivElement>(null)
   const switchTab = (tab: string) => { setActiveTab(tab as BillerTab); setPrintSelectedIds(new Set()) }
+  // The open view stays in the address (?biller=generated): a reload keeps Receipts / Direct bill.
+  useUrlScreen('biller', activeTab, switchTab, BILLER_VIEWS, 'verify')
   useTabKeys(BILLER_TABS, switchTab, { nested: embedded, within: rootRef, group: 'Biller tabs' })
   useShortcut([], () => switchTab('emergency'), { label: 'Direct bill', group: 'Biller', action: true, within: rootRef })
   useListKeys(verifyListRef, { label: 'Invoices list' })

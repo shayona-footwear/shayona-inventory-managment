@@ -20,6 +20,7 @@ import { fuzzyFilter } from '@/lib/fuzzy'
 import type { ArticleDetail, CatalogueData } from '@/app/actions/catalogue'
 import { useShortcut, useShortcutHelp, type ShortcutHelp } from '@/lib/shortcuts'
 import { useListKeys } from '@/lib/shortcuts/list'
+import { useUrlScreen } from '@/lib/use-url-screen'
 import { openKeyboardHelp } from '@/components/keyboard-help'
 import type { OrderSet } from '@/app/actions/sets'
 import { Layers } from 'lucide-react'
@@ -847,6 +848,7 @@ interface DetailItem {
 }
 
 type View = 'list' | 'new' | 'detail' | 'print'
+const SALESMAN_VIEWS: readonly View[] = ['new', 'list', 'print']
 /** All Orders filter: one status, or the "In progress" group (same rule as its card). */
 type StatusFilter = 'all' | 'pending' | 'in_progress' | 'dispatched' | 'delivered' | 'cancelled'
 const STATUS_CHIPS: { value: StatusFilter; label: string }[] = [
@@ -908,6 +910,9 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   // Keyboard: ↑↓ / j k orders, Enter opens, / search, n New order (lib/shortcuts/list.ts).
   const ordersListRef = useRef<HTMLDivElement>(null)
   useListKeys(ordersListRef, { label: 'Orders list', newLabel: 'New order', onNew: () => goTo('new') })
+  // The open tab stays in the address (?salesman=list): a reload keeps All Orders / Print. An open
+  // order reloads to All Orders (its list).
+  useUrlScreen('salesman', view === 'detail' ? 'list' : view, (v) => goTo(v), SALESMAN_VIEWS, 'new')
 
   // ── Auto-refresh (All Orders stays live) ──
   const [lastRefreshed, setLastRefreshed] = useState<Date>(() => new Date())

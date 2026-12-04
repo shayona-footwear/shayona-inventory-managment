@@ -40,6 +40,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useLanguage } from '@/lib/language-context'
 import { useOnline } from '@/lib/use-online'
+import { useUrlScreen } from '@/lib/use-url-screen'
 import {
   LineChart,
   Line,
@@ -55,6 +56,9 @@ import {
   Legend,
   ResponsiveContainer,
 } from 'recharts'
+
+const DASHBOARD_TABS: readonly Tab[] = ['scanned', 'overall']
+const DASHBOARD_VIEWS: readonly SubTab[] = ['data', 'stats']
 
 export function DashboardPage({ embedded }: { embedded?: boolean } = {}) {
   const { t } = useLanguage()
@@ -194,6 +198,9 @@ export function DashboardPage({ embedded }: { embedded?: boolean } = {}) {
     if (tab === 'scanned') setFilteredInventory(inventory)
     else setFilteredStock(stockItems)
   }
+  // A reload keeps the open tab and Data / Stats (?scans=overall&view=stats). Tab first: it resets the view.
+  useUrlScreen('scans', activeTab, handleTabChange, DASHBOARD_TABS, 'scanned')
+  useUrlScreen('view', activeSubTab, setActiveSubTab, DASHBOARD_VIEWS, 'data')
 
   async function handleExport() {
     try {
