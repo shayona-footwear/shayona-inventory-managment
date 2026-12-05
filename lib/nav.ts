@@ -70,11 +70,15 @@ export function sidebarSections(roles: readonly Role[]): SideSection[] {
     { title: null, links: [{ href: '/home', label: 'Home', icon: 'home' }] },
     { title: 'Daily work', links: [
       ...(orders ? [orders] : []),
-      // Payments (owner, 22 Nov 2026): what retailers owe, money received, cheques.
-      ...(can('payments.view') ? [{ href: '/payments', label: 'Payments', icon: 'payments' as NavIcon, children: [
-        { href: '/payments#outstanding', label: 'Outstanding' }, { href: '/payments#slips', label: 'Slips' }, { href: '/payments#bank', label: 'Bank statement' }, { href: '/payments#cheques', label: 'Payments & cheques' },
+      // Payments (owner, 22 Nov 2026): what retailers owe, money received, cheques. A salesman sees only
+      // his collections and party statements (6 Dec 2026); the office tabs are the same as on the page.
+      ...(can('payments.view') ? [{ href: '/payments', label: 'Payments', icon: 'payments' as NavIcon, children: can('payments.record') ? [
+        { href: '/payments#outstanding', label: 'Outstanding' }, { href: '/payments#collections', label: 'Collections' },
+        { href: '/payments#slips', label: 'Slips' }, { href: '/payments#bank', label: 'Bank statement' }, { href: '/payments#cheques', label: 'Payments & cheques' },
         { href: '/payments#statement', label: 'Party statement' },
         { href: '/payments#creditnotes', label: 'Credit notes' }, { href: '/payments#opening', label: 'Opening balances' },
+      ] : [
+        { href: '/payments#collections', label: 'Collections' }, { href: '/payments#statement', label: 'Party statement' },
       ] }] : []),
     ] },
     { title: 'Stock', links: [

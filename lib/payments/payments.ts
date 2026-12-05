@@ -204,7 +204,7 @@ export async function allocateCredit(tx: Tx, actor: Actor, retailerId: string, c
  * Post a counted payment: discounts first (each against its bill), then the payment set against bills.
  * 2–5 statements. The party must be locked.
  */
-async function postCounted(
+export async function postCounted(
   tx: Tx, actor: Actor,
   p: { id: number; retailerId: string; receiptNo: string; amountPaise: number; countedOn: string },
   allocations: AllocationInput[], discounts: DiscountInput[],
@@ -274,15 +274,20 @@ async function reversePaymentEntries(tx: Tx, actor: Actor, paymentId: number, re
     FROM r`)
 }
 
-type PaymentRow = { id: string; receiptNo: string; retailerId: string; status: string; mode: PayMode; amountPaise: string; receivedOn: string }
+type PaymentRow = { id: string; receiptNo: string; retailerId: string; status: string; mode: PayMode; amountPaise: string; receivedOn: string; source: 'office' | 'salesman' }
 
 /** The payment, locked. 1 statement. */
 async function lockPayment(tx: Tx, paymentId: number): Promise<PaymentRow> {
   const p = (await tx.execute<PaymentRow>(sql`
-    SELECT id, "receiptNo", "retailerId", status, mode, "amountPaise", "receivedOn"::text AS "receivedOn"
+    SELECT id, "receiptNo", "retailerId", status, mode, "amountPaise", "receivedOn"::text AS "receivedOn", source
     FROM payments WHERE id = ${paymentId} FOR UPDATE`)).rows[0]
   if (!p) throw new Error('Payment not found.')
   return p
+}
+
+/** A salesman's collection still waiting is settled only in Payments → Collections (it goes onto a slip). */
+function notWaitingCollection(p: PaymentRow) {
+  if (p.source === 'salesman' && p.status === 'pending') throw new Error(`Receipt ${p.receiptNo} is a salesman's collection: accept it in Payments → Collections.`)
 }
 
 function reasonText(v: unknown): string {
@@ -342,6 +347,7 @@ export async function depositCheque(
   tx: Tx, actor: Actor, paymentId: number, depositDate: string, allocations: unknown = [], discounts: unknown = [],
 ): Promise<{ receiptNo: string; allocatedPaise: number; discountPaise: number; party: PartySummary }> {
   const p = await lockPayment(tx, paymentId)
+  notWaitingCollection(p)
   if (p.status !== 'pending' || p.mode !== 'cheque') throw new Error(`Receipt ${p.receiptNo} is not a cheque waiting to be deposited.`)
   const on = day(depositDate, 'Deposit date')
   if (on < p.receivedOn) throw new Error('The deposit date cannot be before the cheque was received.')
@@ -358,6 +364,7 @@ export async function depositCheque(
 export async function returnCheque(tx: Tx, actor: Actor, paymentId: number, reason: unknown): Promise<{ receiptNo: string }> {
   const why = reasonText(reason)
   const p = await lockPayment(tx, paymentId)
+  notWaitingCollection(p)
   if (p.status !== 'pending') throw new Error(`Receipt ${p.receiptNo} is not a cheque waiting to be deposited.`)
   await tx.execute(sql`UPDATE payments SET status = 'returned', "reversedAt" = now(), "reversedBy" = ${actor.id}, "reversedByName" = ${actor.name}, "reversalReason" = ${why} WHERE id = ${paymentId}`)
   await audit(tx, { actor, action: 'payment.cheque_returned', entityType: 'payment', entityId: paymentId, after: { receiptNo: p.receiptNo }, reason: why })
@@ -386,6 +393,7 @@ export async function bouncePayment(tx: Tx, actor: Actor, paymentId: number, rea
 export async function reversePayment(tx: Tx, actor: Actor, paymentId: number, reason: unknown): Promise<{ receiptNo: string; party: PartySummary }> {
   const why = reasonText(reason)
   const p = await lockPayment(tx, paymentId)
+  notWaitingCollection(p)
   if (p.status === 'pending') throw new Error(`Receipt ${p.receiptNo} is a cheque not yet deposited: mark it returned instead.`)
   if (p.status !== 'active') throw new Error(`Receipt ${p.receiptNo} is already ${p.status}.`)
   await lockParty(tx, p.retailerId)

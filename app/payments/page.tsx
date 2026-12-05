@@ -10,9 +10,16 @@ export const metadata = {
   description: 'What parties owe, money received, cheques',
 }
 
-// First paint: 3 queries in parallel (outstanding page, party list, banks). Other tabs load when opened.
+// First paint, in parallel: party list and banks, plus the outstanding page for the office (a salesman
+// has no Outstanding tab). Other tabs load when opened.
 export default async function Payments() {
   const u = await requirePageUser({ permission: 'payments.view' })
-  const [outstanding, parties, banks] = await Promise.all([withDbRetry(() => listOutstanding(db)), withDbRetry(() => listPartyChoices(db)), withDbRetry(() => listBanks(db, { activeOnly: true }))])
-  return <PaymentsPage initialOutstanding={outstanding} parties={parties} banks={banks} canRecord={hasPermission(u.roles, 'payments.record')} />
+  const canRecord = hasPermission(u.roles, 'payments.record')
+  const [outstanding, parties, banks] = await Promise.all([
+    canRecord ? withDbRetry(() => listOutstanding(db)) : null,
+    withDbRetry(() => listPartyChoices(db)),
+    withDbRetry(() => listBanks(db, { activeOnly: true })),
+  ])
+  return <PaymentsPage initialOutstanding={outstanding} parties={parties} banks={banks} canRecord={canRecord}
+    canCollect={hasPermission(u.roles, 'payments.collect')} />
 }

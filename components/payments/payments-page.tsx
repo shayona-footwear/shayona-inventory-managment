@@ -1,9 +1,10 @@
 'use client'
 
-// Payments (payments step 5): Outstanding (who owes what, by age), Payments & cheques (cheques to
-// deposit, recent payments; deposit / return / bounced / reverse), Party statement (running balance,
-// print, WhatsApp). Record payment: the button or "n" from any tab. Reads go through GET /api/payments
-// (one query each); saves update the screen in place (no page refresh).
+// Payments (payments step 5): Outstanding (who owes what, by age), Collections (money salesmen took at
+// shops, waiting for the office), Payments & cheques (cheques to deposit, recent payments; deposit /
+// return / bounced / reverse), Party statement (running balance, print, WhatsApp). Record payment: the
+// button or "n" from any tab. A salesman sees only Collections and Party statement, with "+ Collect".
+// Reads go through GET /api/payments (one query each); saves update the screen in place.
 
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
 import { PageHeader } from '@/app/orders/_components/shared'
@@ -23,11 +24,14 @@ import { OpeningTab } from './opening-tab'
 import { CreditNotesTab } from './credit-notes-tab'
 import { BankStatementTab } from './bank-statement-tab'
 import { RecordPayment } from './record-payment'
+import { CollectPayment } from './collect-payment'
+import { CollectionsTab } from './collections-tab'
 import { dayText, istToday, printSlip, printStatement, statementText, whatsappLink } from './print'
 import type { BankAccount, SlipInto, SlipView } from '@/lib/payments/slips'
 
-const TABS = ['outstanding', 'slips', 'bank', 'cheques', 'statement', 'creditnotes', 'opening'] as const
-const LABEL: Record<string, string> = { outstanding: 'Outstanding', slips: 'Slips', bank: 'Bank statement', cheques: 'Payments & cheques', statement: 'Party statement', creditnotes: 'Credit notes', opening: 'Opening balances' }
+const OFFICE_TABS = ['outstanding', 'collections', 'slips', 'bank', 'cheques', 'statement', 'creditnotes', 'opening'] as const
+const SALESMAN_TABS = ['collections', 'statement'] as const
+const LABEL: Record<string, string> = { outstanding: 'Outstanding', collections: 'Collections', slips: 'Slips', bank: 'Bank statement', cheques: 'Payments & cheques', statement: 'Party statement', creditnotes: 'Credit notes', opening: 'Opening balances' }
 const inputCls = 'h-10 rounded-xl border border-border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring'
 const STATUS: Record<string, { label: string; cls: string }> = {
   pending: { label: 'Cheque received', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' },
@@ -49,10 +53,15 @@ function fyStart(iso: string): string {
   return `${m >= 4 ? y : y - 1}-04-01`
 }
 
-export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecord }: { initialOutstanding: OutstandingPage; parties: PartyChoice[]; banks?: BankAccount[]; canRecord: boolean }) {
-  const [tab, setTab] = useHashTab(TABS, 'outstanding')
-  useTabKeys(TABS.map((t) => ({ value: t, label: LABEL[t] })), setTab, { group: 'Payments tabs' })
+export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecord, canCollect }: {
+  /** Null for a salesman (no Outstanding tab). */
+  initialOutstanding: OutstandingPage | null; parties: PartyChoice[]; banks?: BankAccount[]; canRecord: boolean; canCollect: boolean
+}) {
+  const tabs = canRecord ? OFFICE_TABS : SALESMAN_TABS
+  const [tab, setTab] = useHashTab(tabs, tabs[0])
+  useTabKeys(tabs.map((t) => ({ value: t, label: LABEL[t] })), setTab, { group: 'Payments tabs' })
   const [recordFor, setRecordFor] = useState<{ partyId: string | null; into?: SlipInto; date?: string } | null>(null)
+  const [collecting, setCollecting] = useState(false)
   const [statementParty, setStatementParty] = useState<PartyChoice | null>(null)
   // A reload keeps the party whose statement is open (?party=<id>).
   useUrlScreen('party', statementParty?.id ?? '',
@@ -68,6 +77,12 @@ export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecor
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <PageHeader title="Payments" subtitle="What parties owe, money received, cheques" />
         <div className="flex items-center gap-2">
+          {canCollect && !canRecord && (
+            <button type="button" onClick={() => setCollecting(true)}
+              className="h-10 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+              + Collect
+            </button>
+          )}
           {canRecord && (
             <button type="button" onClick={() => setRecordFor({ partyId: statementParty?.id ?? null })}
               className="h-10 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
@@ -78,7 +93,7 @@ export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecor
         </div>
       </div>
       <div role="tablist" aria-label="Payments" onKeyDown={tablistKeyDown} className="mb-4 flex gap-1 overflow-x-auto rounded-xl border border-border bg-muted/40 p-1">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button key={t} type="button" {...tabProps(tab === t)} onClick={() => setTab(t)}
             className={`h-9 shrink-0 rounded-lg px-4 text-sm font-semibold ${tab === t ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
             {LABEL[t]}
@@ -86,8 +101,10 @@ export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecor
         ))}
       </div>
 
-      {tab === 'outstanding' && <OutstandingTab initial={initialOutstanding} version={version} canRecord={canRecord}
+      {tab === 'outstanding' && initialOutstanding && <OutstandingTab initial={initialOutstanding} version={version} canRecord={canRecord}
         onStatement={openStatement} onRecord={(id) => setRecordFor({ partyId: id })} />}
+      {tab === 'collections' && <CollectionsTab banks={banks} office={canRecord} version={version}
+        onCollect={canCollect ? () => setCollecting(true) : undefined} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'slips' && <SlipsTab banks={banks} version={version} canRecord={canRecord}
         onAdd={(into, date) => setRecordFor({ partyId: null, into, date })} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'bank' && <BankStatementTab banks={banks} parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} />}
@@ -96,6 +113,10 @@ export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecor
       {tab === 'opening' && <OpeningTab parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'statement' && <StatementTab parties={parties} party={statementParty} onParty={setStatementParty} version={version} />}
 
+      {collecting && (
+        <CollectPayment parties={parties} initialPartyId={statementParty?.id ?? null}
+          onClose={() => setCollecting(false)} onSaved={() => setVersion((v) => v + 1)} />
+      )}
       {recordFor && (
         <RecordPayment parties={parties} banks={banks} initialPartyId={recordFor.partyId} initialInto={recordFor.into} initialDate={recordFor.date}
           onClose={() => setRecordFor(null)} onSaved={() => setVersion((v) => v + 1)} />

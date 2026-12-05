@@ -148,11 +148,32 @@ Bill template → Credit note numbers).
 - Receipts and bill details show **Paid / Part-paid / Unpaid**.
 - Master → Retailers: bill type, credit days, credit limit, early-payment discount % and days.
 
+## Salesman collections (owner 26 Nov – 6 Dec 2026, migration 0031) — `lib/payments/collections.ts`
+
+- The salesman, at the shop (`payments.collect`: salesman, admin), records cash / UPI / cheque:
+  party, amount; a cheque needs its number, bank and date. Saved as `payments.source = 'salesman'`,
+  status `pending`: **not counted, no ledger entry**. He cannot edit or delete it.
+- The shopkeeper is sent a receipt naming the amount, mode, salesman and receipt no. (email through
+  the bill Gmail sender, after the answer; `receipt_messages` keeps the delivery state, Resend for a
+  failed one). Until `RECEIPT_EMAIL_TO_PARTIES=on` every message goes to the shop's own inbox.
+- The office (Payments → Collections) **accepts** it — counted that day, onto that day's cash / bank
+  slip, oldest bills first, exactly like an office payment — or marks it **not handed over** (never
+  counted; the shopkeeper is sent a correction). A cheque is accepted only on or after its date.
+- Waiting collections stay out of the cheques-in-hand lists; Deposit / Return / Reverse refuse them.
+  Once accepted it is an ordinary payment: bounce + bounce charge and the bank statement match work
+  unchanged.
+- Cost: record 1 transaction, 6 statements (+2 for the email afterwards); accept ~8; not handed
+  over 5; the list 1 query (≤ 300 rows, `payments_collected_idx`).
+
 ## Screens — `/payments` (`payments.view`: admin, accountant, salesman; record: admin, accountant)
+
+A salesman sees only **Collections** (his own, per day) and **Party statement**, with **+ Collect**;
+the office sees every tab. The sidebar's sub-items follow the same rule (`lib/nav.ts`).
 
 | Tab | What |
 | --- | --- |
 | Outstanding | Who owes what, by age 0–30 / 31–60 / 61–90 / 90+, totals, search, sort, 50 a page. |
+| Collections | Money salesmen took at shops: per-salesman totals, Accept / Not handed over / Resend. |
 | Payments & cheques | Cheques to deposit (Deposit / Return); last 60 days (Bounced / Reverse). |
 | Party statement | Opening, entries with running balance, closing, unpaid now; Print, WhatsApp. |
 | Credit notes | New credit note (money / goods returned), list, Print, Cancel (money only). |
@@ -165,7 +186,7 @@ WhatsApp. `g y` opens Payments.
 
 | Action | Database work |
 | --- | --- |
-| Open Payments | 2 queries in parallel (outstanding page, party list) |
+| Open Payments | office: 3 queries in parallel (outstanding page, party list, banks); salesman: 2 (no outstanding) |
 | Outstanding page / search / statement / payments list / openings list | 1 query each (GET `/api/payments`) |
 | Choose a party (Record payment) | 1 query (`getPartyForPayment`) |
 | Record payment | 1 transaction, ~7 statements + audit |
@@ -179,10 +200,10 @@ WhatsApp. `g y` opens Payments.
 `tests/db/payments.test.ts` (part payment, oldest first, chosen bills, advance → next bill, cancelled
 bill frees money, idempotent retry, cheque pending → deposit → bounce + charge, return, early
 discount, reverse, outstanding ageing, statement running balance, opening balances, credit hold),
-`tests/db/sale-bills.test.ts`, `tests/bill/bill-totals.test.ts`, `tests/payments/*.test.ts`.
+`tests/db/sale-bills.test.ts`, `tests/db/collections.test.ts` (collect, accept, not handed over,
+post-dated cheque, bounce of an accepted cheque), `tests/bill/bill-totals.test.ts`, `tests/payments/*.test.ts`.
 
 ## Later (not built; room left in the design)
 
-Bank-statement import to confirm UPI / bank /
-cheque deposits; supplier side (what we owe Relaxo) in its own `supplier_*` tables; salesman app
-collections (`payments.source = 'salesman'`, `collectedBy`, pending).
+Supplier side (what we owe Relaxo) in its own `supplier_*` tables. Receipts by WhatsApp: only the
+sender in `sendMessage` changes; the wording (`receipt-message.ts`) is shared.
