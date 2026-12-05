@@ -79,6 +79,13 @@ per-picker rows (plus one picker's bills when opened) are sent to the browser.
   days last week; this month → the same days of last month (31 Mar → end of Feb); last month → the
   month before; this year → the same dates last year; picked dates → the same number of days just
   before. `lib/reports/periods.ts`.
+- **Visit day and region** (owner, 3 Dec 2026): region = the party's **Area** in Master → Retailers;
+  day = its visit **Day**. Both are typed per party (form or Excel upload) and compared ignoring case
+  and spaces. Shown as cards "By visit day" / "By region" (sales, parties, bills, change vs before;
+  tap a row to filter), as filters at the top (Visit day, Region, each with "Not set"), and as
+  columns in the retailer table and the Excel file (sheets "By visit day", "By region"). Walk-in
+  bills have no party, so they show as "Walk-in (no party)" and drop out when a day or region is
+  chosen. The party's CURRENT day and area are used for its past bills too (no history is kept).
 - **Bought before, nothing now** = bought in the comparison period, nothing in this one (first 50
   listed; the count is exact).
 

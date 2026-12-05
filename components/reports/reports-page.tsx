@@ -32,11 +32,16 @@ function trend(cur: number, prev: number): { text: string; cls: string } {
   return p > 0 ? { text: `▲ ${Math.round(p)}%`, cls: 'text-emerald-700 dark:text-emerald-400' } : { text: `▼ ${Math.round(-p)}%`, cls: 'text-red-700 dark:text-red-400' }
 }
 
-function query(r: PeriodRange, who: string, division: string) {
-  return new URLSearchParams({ from: r.from, to: r.to, pfrom: r.prevFrom, pto: r.prevTo, who, division }).toString()
+interface Filters { who: string; division: string; day: string; region: string }
+const NO_FILTERS: Filters = { who: '', division: '', day: '', region: '' }
+const NOT_SET = '__none' // same value as lib/reports/sales.ts
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+
+function query(r: PeriodRange, f: Filters) {
+  return new URLSearchParams({ from: r.from, to: r.to, pfrom: r.prevFrom, pto: r.prevTo, ...f }).toString()
 }
 
-interface SalesProps { initial: SalesReport; initialRange: PeriodRange; salesmen: Array<{ id: string; name: string }>; divisions: string[] }
+interface SalesProps { initial: SalesReport; initialRange: PeriodRange; salesmen: Array<{ id: string; name: string }>; regions: string[]; divisions: string[] }
 const TAB_LABEL: Record<string, string> = { sales: 'Sales', pickers: 'Pickers' }
 
 export function ReportsPage({ today, sales, pickers, canEditRate }: {
@@ -71,13 +76,11 @@ export function ReportsPage({ today, sales, pickers, canEditRate }: {
   )
 }
 
-function SalesTab({ today, initial, initialRange, salesmen, divisions }: {
-  today: string; initial: SalesReport; initialRange: PeriodRange; salesmen: Array<{ id: string; name: string }>; divisions: string[]
-}) {
+function SalesTab({ today, initial, initialRange, salesmen, regions, divisions }: SalesProps & { today: string }) {
   const [period, setPeriod] = useState<Period>('month')
   const [custom, setCustom] = useState({ from: initialRange.from, to: initialRange.to })
-  const [who, setWho] = useState('')
-  const [division, setDivision] = useState('')
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
+  const setFilter = (k: keyof Filters) => (v: string) => setFilters((f) => ({ ...f, [k]: v }))
   const [data, setData] = useState(initial)
   const [shown, setShown] = useState(initialRange) // the range `data` belongs to
   const [loading, setLoading] = useState(false)
@@ -86,7 +89,7 @@ function SalesTab({ today, initial, initialRange, salesmen, divisions }: {
   const first = useRef(true)
 
   const range = useMemo(() => periodRange(period, today, custom), [period, today, custom])
-  const qs = query(range, who, division)
+  const qs = query(range, filters)
 
   // One request per change; a newer change cancels the older request. Custom dates wait 400 ms.
   useEffect(() => {
@@ -104,7 +107,7 @@ function SalesTab({ today, initial, initialRange, salesmen, divisions }: {
     return () => { clearTimeout(t); ctl.abort() }
   }, [qs, retry]) // qs changes exactly when range / filters change
 
-  const filtered = who !== '' || division !== ''
+  const filtered = Object.values(filters).some((v) => v !== '')
   const cur = data.cur, prev = data.prev
   const t = trend(cur.amt, prev.amt)
   const shopDays = data.days.length
@@ -117,22 +120,19 @@ function SalesTab({ today, initial, initialRange, salesmen, divisions }: {
       <div className="no-print flex flex-wrap items-center gap-2">
         <PeriodBar period={period} onPeriod={setPeriod} custom={custom} onCustom={setCustom} today={today} idPrefix="sales" />
         <span className="flex-1" />
-        <label className="flex items-center gap-1.5 text-sm text-muted-foreground">Salesman
-          <select value={who} onChange={(e) => setWho(e.target.value)} className={inputCls}>
-            <option value="">All</option>
-            {salesmen.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            {WHO_FIXED.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-        </label>
-        <label className="flex items-center gap-1.5 text-sm text-muted-foreground">Division
-          <select value={division} onChange={(e) => setDivision(e.target.value)} className={inputCls}>
-            <option value="">All</option>
-            {divisions.map((d) => <option key={d} value={d}>{d}</option>)}
-            <option value={OTHER_DIVISION}>Other</option>
-          </select>
-        </label>
         <button type="button" onClick={() => window.print()} className="h-9 rounded-lg border border-border bg-card px-3 text-sm font-semibold hover:bg-muted">Print / PDF</button>
-        <a href={`/api/reports?view=sales-xlsx&${query(shown, who, division)}`} className="inline-flex h-9 items-center rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90">Download Excel</a>
+        <a href={`/api/reports?view=sales-xlsx&${query(shown, filters)}`} className="inline-flex h-9 items-center rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground hover:bg-primary/90">Download Excel</a>
+      </div>
+      <div className="no-print flex flex-wrap items-center gap-x-3 gap-y-2">
+        <FilterSelect label="Salesman" value={filters.who} onChange={setFilter('who')}
+          options={[...salesmen.map((s) => [s.id, s.name] as [string, string]), ...WHO_FIXED]} />
+        <FilterSelect label="Division" value={filters.division} onChange={setFilter('division')}
+          options={[...divisions.map((d) => [d, d] as [string, string]), [OTHER_DIVISION, 'Other']]} />
+        <FilterSelect label="Visit day" value={filters.day} onChange={setFilter('day')}
+          options={[...DAYS.map((d) => [d, d] as [string, string]), [NOT_SET, 'Not set']]} />
+        <FilterSelect label="Region" value={filters.region} onChange={setFilter('region')}
+          options={[...regions.map((r) => [r, r] as [string, string]), [NOT_SET, 'Not set']]} />
+        {filtered && <button type="button" onClick={() => setFilters(NO_FILTERS)} className="text-sm font-semibold text-primary hover:underline">Clear filters</button>}
       </div>
       <p className="text-sm text-muted-foreground" aria-live="polite">
         {rangeText(shown.from, shown.to)} · compared with {shown.compareText}
@@ -194,7 +194,14 @@ function SalesTab({ today, initial, initialRange, salesmen, divisions }: {
           </section>
         </div>
 
-        <RetailersCard data={data} qs={query(shown, who, division)} />
+        <div className="grid gap-4 lg:grid-cols-2">
+          <GroupCard title="By visit day" rows={data.visitDays} total={cur.amt} onPick={(k) => setFilter('day')(k === '' ? NOT_SET : k)}
+            note="The party’s visit day from Master → Retailers. Tap a day to see only those parties." />
+          <GroupCard title="By region" rows={data.regions} total={cur.amt} limit={12} onPick={(k, label) => setFilter('region')(k === '' ? NOT_SET : label)}
+            note="Region = the party’s Area in Master → Retailers. Tap a region to see only those parties." />
+        </div>
+
+        <RetailersCard data={data} qs={query(shown, filters)} />
 
         <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
           <section className={card}>
@@ -265,12 +272,53 @@ function Stat({ label, value, sub }: { label: string; value: string; sub: React.
   )
 }
 
-function BarRow({ name, note, amt, total }: { name: string; note: string; amt: number; total: number }) {
+function FilterSelect({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: Array<[string, string]> }) {
+  return (
+    <label className="flex items-center gap-1.5 text-sm text-muted-foreground">{label}
+      <select value={value} onChange={(e) => onChange(e.target.value)} className={`${inputCls} max-w-[12rem] ${value ? 'border-primary font-semibold text-foreground' : ''}`}>
+        <option value="">All</option>
+        {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+    </label>
+  )
+}
+
+/** Sales by visit day or by region; tap a row to filter the whole page to it. */
+function GroupCard({ title, rows, total, note, onPick, limit }: {
+  title: string; rows: SalesReport['regions']; total: number; note: string; onPick: (key: string, label: string) => void; limit?: number
+}) {
+  const [all, setAll] = useState(false)
+  const shown = rows.filter((g) => g.amt > 0 || g.prevAmt > 0)
+  const list = limit && !all ? shown.slice(0, limit) : shown
+  return (
+    <section className={`${card} p-4`}>
+      <h2 className="mb-3 text-sm font-bold">{title}</h2>
+      {list.length === 0 ? <Empty /> : (
+        <div className="space-y-1">
+          {list.map((g) => {
+            const tr = trend(g.amt, g.prevAmt)
+            const note = `${n(g.retailers)} part${g.retailers === 1 ? 'y' : 'ies'} · ${n(g.bills)} bill${g.bills === 1 ? '' : 's'} · `
+            const row = <BarRow name={g.label} note={note} trendText={tr} amt={g.amt} total={total} />
+            return g.key === '__walkin'
+              ? <div key={g.key} className="px-1 py-1">{row}</div>
+              : <button key={g.key || 'none'} type="button" onClick={() => onPick(g.key, g.label)} className="block w-full rounded-lg px-1 py-1 text-left hover:bg-muted/60">{row}</button>
+          })}
+        </div>
+      )}
+      {limit && shown.length > limit && (
+        <button type="button" onClick={() => setAll((x) => !x)} className="no-print mt-2 text-sm font-semibold text-primary hover:underline">{all ? 'Show fewer' : `Show all ${n(shown.length)}`}</button>
+      )}
+      <p className="mt-3 text-xs text-muted-foreground">{note} The party’s current day and area are used for past bills too.</p>
+    </section>
+  )
+}
+
+function BarRow({ name, note, amt, total, trendText }: { name: string; note: string; amt: number; total: number; trendText?: { text: string; cls: string } }) {
   return (
     <div>
       <div className="flex items-baseline gap-2 text-sm">
         <span className="min-w-0 flex-1 truncate font-semibold">{name}</span>
-        <span className="text-xs text-muted-foreground">{note}</span>
+        <span className="text-xs text-muted-foreground">{note}{trendText && <span className={`font-semibold ${trendText.cls}`}>{trendText.text}</span>}</span>
         <span className="w-24 text-right font-bold tabular-nums">{rs(amt)}</span>
         <span className="w-12 text-right text-xs tabular-nums text-muted-foreground">{shareText(amt, total)}</span>
       </div>
@@ -408,9 +456,10 @@ function RetailersCard({ data, qs }: { data: SalesReport; qs: string }) {
       </div>
       {rows.length === 0 ? <div className="p-4"><Empty /></div> : (
         <div className="max-h-[32rem] overflow-auto">
-          <table className="w-full min-w-[720px] text-sm">
+          <table className="w-full min-w-[860px] text-sm">
             <thead className="sticky top-0 bg-card"><tr className="text-left text-xs text-muted-foreground">
-              <th className="px-4 py-2 font-semibold">Retailer</th><th className="px-3 py-2 text-right font-semibold">Bills</th>
+              <th className="px-4 py-2 font-semibold">Retailer</th><th className="px-3 py-2 font-semibold">Region</th><th className="px-3 py-2 font-semibold">Day</th>
+              <th className="px-3 py-2 text-right font-semibold">Bills</th>
               <th className="px-3 py-2 text-right font-semibold">Pairs</th><th className="px-3 py-2 text-right font-semibold">Sales</th>
               <th className="px-3 py-2 text-right font-semibold">Share</th><th className="px-3 py-2 text-right font-semibold">vs before</th>
               <th className="px-4 py-2 text-right font-semibold">Owes now</th>
@@ -423,7 +472,9 @@ function RetailersCard({ data, qs }: { data: SalesReport; qs: string }) {
                   : r.owesPaise > 0 ? { t: 'within 30 days', c: 'text-muted-foreground' } : { t: r.owesPaise < 0 ? 'advance held' : 'paid up', c: 'text-muted-foreground' }
                 return (
                   <tr key={r.retailerId} className="border-t border-border">
-                    <td className="px-4 py-2"><span className="block font-semibold">{r.name}</span><span className="text-xs text-muted-foreground">{r.area}</span></td>
+                    <td className="px-4 py-2"><span className="block font-semibold">{r.name}</span>{r.city && <span className="text-xs text-muted-foreground">{r.city}</span>}</td>
+                    <td className="px-3 py-2">{r.area || <span className="text-muted-foreground">—</span>}</td>
+                    <td className="px-3 py-2">{r.day ? r.day.slice(0, 3) : <span className="text-muted-foreground">—</span>}</td>
                     <td className="px-3 py-2 text-right">{n(r.bills)}</td><td className="px-3 py-2 text-right">{n(r.pairs)}</td>
                     <td className="px-3 py-2 text-right font-semibold">{rs(r.amt)}</td>
                     <td className="px-3 py-2 text-right text-muted-foreground">{shareText(r.amt, data.cur.amt)}</td>

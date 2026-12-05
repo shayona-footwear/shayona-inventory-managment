@@ -3,7 +3,7 @@ import { AuthError, getSessionUser } from '@/lib/authz'
 import { hasPermission, type Permission } from '@/lib/permissions'
 import { db, withDbRetry } from '@/lib/db'
 import { checkRange, istToday, periodRange } from '@/lib/reports/periods'
-import { cleanFilters, salesReport, salesRetailers, OTHER_DIVISION, WHO_FIXED } from '@/lib/reports/sales'
+import { cleanFilters, salesReport, salesRetailers, NOT_SET, OTHER_DIVISION, WHO_FIXED } from '@/lib/reports/sales'
 import { buildSalesWorkbook } from '@/lib/reports/sales-excel'
 import { myWork, pickerReport } from '@/lib/reports/pickers'
 import { buildPickersWorkbook } from '@/lib/reports/pickers-excel'
@@ -56,13 +56,15 @@ export async function GET(req: Request) {
     }
 
     const range = checkRange({ from: p.get('from') ?? '', to: p.get('to') ?? '', prevFrom: p.get('pfrom') ?? '', prevTo: p.get('pto') ?? '' })
-    const filters = cleanFilters({ who: p.get('who'), division: p.get('division') })
+    const filters = cleanFilters({ who: p.get('who'), division: p.get('division'), day: p.get('day'), region: p.get('region') })
     if (view === 'sales') return json(await withDbRetry(() => salesReport(db, range, filters)))
     if (view === 'sales-retailers') return json(await withDbRetry(() => salesRetailers(db, range, filters)))
     // sales-xlsx
     const [rep, all] = await Promise.all([withDbRetry(() => salesReport(db, range, filters)), withDbRetry(() => salesRetailers(db, range, filters))])
     const whoName = filters.who.startsWith('u:') ? (rep.who.find((w) => w.who === filters.who)?.name ?? 'one salesman') : WHO_FIXED[filters.who as keyof typeof WHO_FIXED] ?? ''
-    const filterText = [whoName && `Who: ${whoName}`, filters.division && `Division: ${filters.division === OTHER_DIVISION ? 'Other' : filters.division}`].filter(Boolean).join(' · ')
+    const notSet = (v: string) => (v === NOT_SET ? 'not set' : v)
+    const filterText = [whoName && `Who: ${whoName}`, filters.division && `Division: ${filters.division === OTHER_DIVISION ? 'Other' : filters.division}`,
+      filters.day && `Day: ${notSet(filters.day)}`, filters.region && `Region: ${notSet(filters.region)}`].filter(Boolean).join(' · ')
     return xlsx(await buildSalesWorkbook(rep, all, range, filterText).xlsx.writeBuffer() as ArrayBuffer, `sales ${range.from} to ${range.to}.xlsx`)
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.code === 'UNAUTHENTICATED' ? 401 : 403 })

@@ -39,13 +39,19 @@ export function buildSalesWorkbook(rep: SalesReport, retailers: RetailerRow[], r
     rep.kinds.map((k) => ({ k: KIND_LABEL[k.kind] ?? k.kind, bills: k.bills, amt: rs(k.amt) })))
   sheet(wb, 'By division', [{ header: 'Division', key: 'd', width: 22 }, { header: 'Pairs', key: 'pairs' }, { header: 'Sales ₹', key: 'amt', money: true, width: 16 }],
     rep.divisions.map((d) => ({ d: divisionLabel(d.division), pairs: d.pairs, amt: rs(d.amt) })))
+  const groupCols = (h: string) => [{ header: h, key: 'k', width: 24 }, { header: 'Retailers', key: 'ret' }, { header: 'Bills', key: 'bills' }, { header: 'Pairs', key: 'pairs' },
+    { header: 'Sales ₹', key: 'amt', money: true, width: 16 }, { header: 'Compared with ₹', key: 'prev', money: true, width: 16 }]
+  const groupRows = (rows: SalesReport['regions']) => rows.map((g) => ({ k: g.label, ret: g.retailers, bills: g.bills, pairs: g.pairs, amt: rs(g.amt), prev: rs(g.prevAmt) }))
+  sheet(wb, 'By visit day', groupCols('Visit day'), groupRows(rep.visitDays))
+  sheet(wb, 'By region', groupCols('Region (area)'), groupRows(rep.regions))
   sheet(wb, 'By salesman', [{ header: 'Who took the order', key: 'n', width: 26 }, { header: 'Bills', key: 'bills' }, { header: 'Pairs', key: 'pairs' },
     { header: 'Sales ₹', key: 'amt', money: true, width: 16 }, { header: 'Compared with ₹', key: 'prev', money: true, width: 16 }],
     rep.who.map((w) => ({ n: w.name, bills: w.bills, pairs: w.pairs, amt: rs(w.amt), prev: rs(w.prevAmt) })))
-  sheet(wb, 'Retailers', [{ header: 'Retailer', key: 'n', width: 32 }, { header: 'Area', key: 'area', width: 18 }, { header: 'Bills', key: 'bills' },
+  sheet(wb, 'Retailers', [{ header: 'Retailer', key: 'n', width: 32 }, { header: 'Region (area)', key: 'area', width: 18 }, { header: 'City', key: 'city', width: 14 },
+    { header: 'Visit day', key: 'day', width: 12 }, { header: 'Bills', key: 'bills' },
     { header: 'Pairs', key: 'pairs' }, { header: 'Sales ₹', key: 'amt', money: true, width: 16 }, { header: 'Compared with ₹', key: 'prev', money: true, width: 16 },
     { header: 'Owes now ₹', key: 'owes', money: true, width: 16 }, { header: 'Over 90 days ₹', key: 'o90', money: true, width: 16 }],
-    retailers.map((x) => ({ n: x.name, area: x.area, bills: x.bills, pairs: x.pairs, amt: rs(x.amt), prev: rs(x.prevAmt), owes: rs(x.owesPaise), o90: rs(x.over90Paise) })))
+    retailers.map((x) => ({ n: x.name, area: x.area, city: x.city, day: x.day, bills: x.bills, pairs: x.pairs, amt: rs(x.amt), prev: rs(x.prevAmt), owes: rs(x.owesPaise), o90: rs(x.over90Paise) })))
   sheet(wb, 'Top articles', [{ header: 'Article', key: 'c', width: 16 }, { header: 'Division', key: 'd', width: 16 }, { header: 'Pairs', key: 'pairs' }, { header: 'Sales ₹', key: 'amt', money: true, width: 16 }],
     rep.articles.map((a) => ({ c: a.code, d: divisionLabel(a.division), pairs: a.pairs, amt: rs(a.amt) })))
   sheet(wb, 'Bought before, not now', [{ header: 'Retailer', key: 'n', width: 32 }, { header: 'Area', key: 'area', width: 18 }, { header: 'Bought before ₹', key: 'amt', money: true, width: 16 }],

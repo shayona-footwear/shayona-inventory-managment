@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { createHarness, harnessEnabled, type Harness } from './_harness'
 import { cancelSaleBill, freezeSaleBill, type BillParty } from '../../lib/billing/sale-bill'
-import { salesReport, salesRetailers } from '../../lib/reports/sales'
+import { filterChoices, salesReport, salesRetailers } from '../../lib/reports/sales'
 import { periodRange } from '../../lib/reports/periods'
 import type { Actor } from '../../lib/db/types'
 
@@ -126,5 +126,29 @@ describe('Reports → Sales (integration)', { skip: !harnessEnabled() && 'set TE
     assert.deepEqual([other.cur.bills, other.cur.pairs, other.prev.bills], [1, 7, 1])
     // Junk filter values are ignored, never sent into SQL as patterns.
     assert.equal((await salesReport(h.db, range, { who: "x' OR 1=1" })).cur.bills, 4)
+  })
+
+  test('visit day and region (= area): groups, filters, any case or spaces in the master', async () => {
+    await h.db.execute(sql`UPDATE retailers SET day = ' monday', area = 'Bhatar' WHERE id = 'V1'`)
+    await h.db.execute(sql`UPDATE retailers SET day = '', area = ' bhatar ' WHERE id = 'V2'`)
+    const r = await salesReport(h.db, range)
+    const days = r.visitDays.map((g) => [g.label, g.amt, g.bills, g.retailers, g.prevAmt])
+    assert.deepEqual(days, [['Monday', b1.total + rebilledTotal, 2, 1, p1.total], ['Not set', b2.total, 1, 1, p2.total], ['Walk-in (no party)', b3.total, 1, 0, 0]])
+    const bhatar = r.regions.find((g) => g.key === 'bhatar')!
+    assert.deepEqual([bhatar.amt, bhatar.bills, bhatar.retailers], [b1.total + rebilledTotal + b2.total, 3, 2])
+    assert.equal(r.regions.reduce((t, g) => t + g.amt, 0), r.cur.amt)
+    const v1 = r.retailers.find((x) => x.retailerId === 'V1')!
+    assert.deepEqual([v1.day, v1.area], ['Monday', 'Bhatar'])
+
+    const mon = await salesReport(h.db, range, { day: 'MONDAY' })
+    assert.deepEqual([mon.cur.amt, mon.cur.bills, mon.creditNotes?.count, mon.cancelled.count], [b1.total + rebilledTotal, 2, 1, 1])
+    const noDay = await salesReport(h.db, range, { day: '__none' })
+    assert.deepEqual([noDay.cur.amt, noDay.creditNotes?.count, noDay.cancelled.count], [b2.total, 0, 0])
+    const reg = await salesReport(h.db, range, { region: 'BHATAR' })
+    assert.deepEqual([reg.cur.bills, reg.prev.bills], [3, 1]) // V3 (Udhna) dropped from the period before
+    assert.equal((await salesReport(h.db, range, { region: '__none' })).cur.bills, 0)
+    const choices = await filterChoices(h.db)
+    assert.deepEqual(choices.regions.map((x) => x.toLowerCase()), ['bhatar', 'udhna'])
+    assert.deepEqual(choices.salesmen, [{ id: 'u:u-sm1', name: 'Ramesh' }])
   })
 })
