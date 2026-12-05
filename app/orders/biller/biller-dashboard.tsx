@@ -979,7 +979,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
         const s = saved[o.id]
         const lines = s && s.lines.length > 0 ? s.lines : (mrpLinesMap[o.id] ?? [])
         return {
-          vendor: { name: o.shopkeeperName, phone: o.shopkeeperPhone ?? null, address: o.shopkeeperAddress ?? null },
+          vendor: { name: o.shopkeeperName, phone: o.shopkeeperPhone ?? null, address: o.shopkeeperAddress ?? null, gstin: s?.partyGstin ?? null },
           order:  { orderNumber: o.orderNumber, billNo: o.billNo, billedAt: o.billedAt, bundles: s?.bundles ?? null },
           lines,
           lineDiscPct: s?.lineDiscPct ?? LINE_DISC,

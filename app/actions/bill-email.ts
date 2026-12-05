@@ -126,8 +126,9 @@ async function sendBills(u: SessionUser, input: { orderIds: number[]; to: string
 
   const [{ template, sender, senderError }, billRows] = await Promise.all([
     loadSettings(),
-    db.execute<{ id: number; orderNumber: string; billNo: string | null; shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null; billedAt: string | null; status: string; retailerId: string | null; amounts: SaleBillAmountRow | null; billDisc: string | null; lines: Array<{ artNumber: string; mrp: string; qty: number; disc: string; hsn: string | null }> }>(sql`
+    db.execute<{ id: number; orderNumber: string; billNo: string | null; shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null; billedAt: string | null; status: string; retailerId: string | null; partyGstin: string | null; amounts: SaleBillAmountRow | null; billDisc: string | null; lines: Array<{ artNumber: string; mrp: string; qty: number; disc: string; hsn: string | null }> }>(sql`
       SELECT o.id, o."orderNumber", o."billNo", o."shopkeeperName", o."shopkeeperPhone", o."shopkeeperAddress", o."billedAt", o.status, o."retailerId",
+             (SELECT r.gst FROM retailers r WHERE r.id = o."retailerId") AS "partyGstin",
              (SELECT row_to_json(x) FROM (SELECT ${sql.raw(SALE_BILL_AMOUNT_COLUMNS)} FROM sale_bills sb WHERE sb."orderId" = o.id AND sb.status = 'active' LIMIT 1) x) AS amounts,
              (SELECT sb."lineDiscPct" FROM sale_bills sb WHERE sb."orderId" = o.id AND sb.status = 'active' LIMIT 1) AS "billDisc",
              coalesce(json_agg(json_build_object('artNumber', b."artNumber", 'mrp', b.mrp, 'qty', b.qty, 'disc', b."lineDiscPct",
@@ -152,7 +153,7 @@ async function sendBills(u: SessionUser, input: { orderIds: number[]; to: string
     const disc = b.billDisc != null ? Number(b.billDisc) : Number(b.lines[0]?.disc ?? 30)
     const amounts = b.amounts ? amountsFromRow(b.amounts) : amountsFromLines(lines, disc, 'intra_state')
     const pdf = await buildBillPdf({
-      vendor: { name: b.shopkeeperName, phone: b.shopkeeperPhone, address: b.shopkeeperAddress },
+      vendor: { name: b.shopkeeperName, phone: b.shopkeeperPhone, address: b.shopkeeperAddress, gstin: b.partyGstin },
       order: { orderNumber: b.billNo || b.orderNumber, billedAt: b.billedAt }, lines, lineDiscPct: disc, template, amounts,
     })
     return { b, no: b.billNo || b.orderNumber, pdf, pairs: amounts.totalQty, net: rupees(amounts.grandTotalPaise) }
