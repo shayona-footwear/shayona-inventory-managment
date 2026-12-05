@@ -14,6 +14,13 @@ import { ArticleNoteChip } from '@/components/orders/article-note'
 /** CheckArticle.key of the box just scanned, or NOT_ORDERED_KEY; null = none. */
 export const NOT_ORDERED_KEY = '__not_ordered'
 
+// Size change (a size not ordered, in an ordered colour) and colour change (a colour not ordered) in
+// different colours (owner, 5 Dec 2026: both violet could not be told apart).
+const SIZE_TEXT = 'text-sky-700 dark:text-sky-300'
+const SIZE_CHIP = 'border-sky-400 bg-sky-500/10 text-sky-800 dark:text-sky-200'
+const COLOUR_TEXT = 'text-pink-700 dark:text-pink-300'
+const COLOUR_CHIP = 'border-pink-400 bg-pink-500/10 text-pink-800 dark:text-pink-200'
+
 type Filter = 'all' | 'short' | 'changed' | 'notOrdered'
 
 export function OrderCheckPanel({ check, notes, lastKey }: { check: OrderCheck; notes: ArticleNotes | null; lastKey: string | null }) {
@@ -77,8 +84,8 @@ export function OrderCheckPanel({ check, notes, lastKey }: { check: OrderCheck; 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="text-sm font-bold text-foreground" data-no-translate>{a.artNumber}</span>
                   {note && <ArticleNoteChip note={note} className="text-xs" />}
-                  {a.changes.size > 0 && <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">Size change</span>}
-                  {a.changes.colour > 0 && <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">Colour change</span>}
+                  {a.changes.size > 0 && <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${SIZE_TEXT} bg-sky-500/15`}>Size change</span>}
+                  {a.changes.colour > 0 && <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${COLOUR_TEXT} bg-pink-500/15`}>Colour change</span>}
                   {a.changes.more > 0 && <span className="rounded-full bg-orange-500/15 px-2 py-0.5 text-[11px] font-semibold text-orange-700 dark:text-orange-300">{`+${a.changes.more} more than ordered`}</span>}
                   <span className="flex-1" />
                   <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold tabular-nums ${done ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : a.got > 0 ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-muted text-muted-foreground'}`}>
@@ -88,14 +95,14 @@ export function OrderCheckPanel({ check, notes, lastKey }: { check: OrderCheck; 
                 <div className="mt-1.5 space-y-1">
                   {a.colours.map(c => (
                     <div key={`${c.ordered ? 'o' : 'x'}:${c.colour}`} className="flex items-start gap-2">
-                      <span className={`w-20 shrink-0 break-words pt-1 text-[11px] font-semibold uppercase leading-tight sm:w-28 ${c.ordered ? 'text-muted-foreground' : 'text-violet-700 dark:text-violet-300'}`} data-no-translate>
+                      <span className={`w-20 shrink-0 break-words pt-1 text-[11px] font-semibold uppercase leading-tight sm:w-28 ${c.ordered ? 'text-muted-foreground' : COLOUR_TEXT}`} data-no-translate>
                         {c.colour || '—'}
                         {!c.ordered && <span className="block text-[10px] font-medium normal-case">not ordered</span>}
                       </span>
                       <div className="flex min-w-0 flex-wrap gap-1">
                         {c.sizes.map(s => {
                           const full = s.ordered > 0 && s.got >= s.ordered
-                          const tone = s.ordered === 0 ? 'border-violet-400 bg-violet-500/10 text-violet-800 dark:text-violet-200'
+                          const tone = s.ordered === 0 ? (c.ordered ? SIZE_CHIP : COLOUR_CHIP)
                             : full ? 'border-emerald-400/60 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
                             : s.got > 0 ? 'border-amber-400 bg-amber-500/10 text-amber-900 dark:text-amber-200'
                             : 'border-dashed border-border text-muted-foreground'
@@ -137,7 +144,7 @@ export function OrderCheckPanel({ check, notes, lastKey }: { check: OrderCheck; 
         )}
       </div>
       <p className="border-t border-border px-4 py-1.5 text-[11px] text-muted-foreground">
-        <b>7 1/2</b> = 1 of 2 pairs · <b>✓</b> full · <span className="text-violet-700 dark:text-violet-300">violet</span> = size or colour not ordered · <span className="text-orange-700 dark:text-orange-300">+1</span> = more than ordered
+        <b>7 1/2</b> = 1 of 2 pairs · <b>✓</b> full · <span className={SIZE_TEXT}>blue</span> = size not ordered · <span className={COLOUR_TEXT}>pink</span> = colour not ordered · <span className="text-orange-700 dark:text-orange-300">+1</span> = more than ordered
       </p>
     </div>
   )
