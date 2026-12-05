@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, boolean, serial, integer, jsonb, numeric, unique, pgEnum, index, uniqueIndex, check, bigserial, bigint, uuid, primaryKey, type AnyPgColumn } from 'drizzle-orm/pg-core'
+import { pgTable, text, timestamp, boolean, serial, integer, jsonb, numeric, unique, pgEnum, index, uniqueIndex, check, bigserial, bigint, uuid, primaryKey, date, type AnyPgColumn } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import type { ArticleNotes } from '../orders/article-notes'
 
@@ -155,6 +155,8 @@ export const articles = pgTable('articles', {
   division:  text('division'),
   /** Gents, Ladies, Kids or Baby (from the article list; never derived from the code). Migration 0010. */
   segment:   text('segment'),
+  /** Shop type: Sandal, Slipper, School, Shoes … from the owner's list (migration 0029). NULL = not given. */
+  productType: text('productType'),
   /** HSN code for the bill (migration 0016); from Relaxo proforma invoices, editable in Master. '' = not known. */
   hsn:       text('hsn').notNull().default(''),
   catalogArticleId: integer('catalogArticleId').references(() => catalogArticles.id, { onDelete: 'restrict' }),
@@ -200,6 +202,34 @@ export const articlePhotos = pgTable('article_photos', {
 ])
 
 export type ArticlePhoto = typeof articlePhotos.$inferSelect
+
+/** Extra discount % off MRP in the retailer shop (migration 0029). color '' = every colour of the article name. */
+export const shopDiscounts = pgTable('shop_discounts', {
+  id:        serial('id').primaryKey(),
+  artName:   text('artName').notNull(),
+  color:     text('color').notNull().default(''),
+  pct:       numeric('pct', { precision: 5, scale: 2 }).notNull(),
+  /** Last day of the discount (YYYY-MM-DD); NULL = until removed. */
+  endsOn:    date('endsOn', { mode: 'string' }),
+  note:      text('note').notNull().default(''),
+  createdBy: text('createdBy').references(() => user.id, { onDelete: 'set null' }),
+  createdAt: timestamp('createdAt', { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: text('updatedBy').references(() => user.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updatedAt', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('shop_discounts_name_colour_key').on(sql`upper(btrim(${t.artName}))`, sql`lower(btrim(${t.color}))`),
+])
+
+/** Shop home page made in the editor (migration 0029): draft for staff, published for retailers. */
+export const shopPages = pgTable('shop_pages', {
+  slug:        text('slug').primaryKey(),
+  draft:       jsonb('draft'),
+  published:   jsonb('published'),
+  draftAt:     timestamp('draftAt', { withTimezone: true }),
+  draftBy:     text('draftBy').references(() => user.id, { onDelete: 'set null' }),
+  publishedAt: timestamp('publishedAt', { withTimezone: true }),
+  publishedBy: text('publishedBy').references(() => user.id, { onDelete: 'set null' }),
+})
 
 export const articleScanLinks = pgTable('article_scan_links', {
   id: serial('id').primaryKey(),

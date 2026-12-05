@@ -1,16 +1,47 @@
 // Placing a retailer shop order (owner, 21 Nov 2026). One transaction: check the retailer (still on,
-// same PIN as the session) and every item / size (1 query each), write the order (status
+// same PIN as the session) and every item / size (1 query each), the extra discounts shown (1), write the order (status
 // to_confirm, source retailer) and its lines (2), audit (1). Used by app/actions/shop.ts.
 
 import { sql } from 'drizzle-orm'
-import type { Db } from '@/lib/db/types'
+import type { Db, Tx } from '@/lib/db/types'
 import { audit } from '@/lib/audit'
 import { nextOrderNumber } from '@/lib/orders/order-number'
+import { NOTE_TEXT_MAX, noteKey, type ArticleNotes } from '@/lib/orders/article-notes'
+import { discountFor, todayInIndia } from './store-model'
 
 const MAX_LINES = 300
 const MAX_QTY = 999
 
 export interface ShopLine { itemId: number; size: string; qty: number }
+
+/**
+ * Extra discounts the shop showed for the ordered articles (owner, 4 Dec 2026), read here on the
+ * server (never taken from the phone), written as the article's note on the order so the staff who
+ * confirm, pick and bill it see "Shop extra discount 10%". 1 query.
+ */
+async function shopDiscountNotes(tx: Tx, arts: Array<{ artName: string; color: string }>): Promise<ArticleNotes | null> {
+  const names = [...new Set(arts.map((a) => a.artName.trim().toUpperCase()))]
+  const live = (await tx.execute<{ artName: string; color: string; pct: string }>(sql`
+    SELECT "artName", color, pct FROM shop_discounts
+    WHERE upper(btrim("artName")) IN (SELECT x FROM json_array_elements_text(${JSON.stringify(names)}::json) x)
+      AND ("endsOn" IS NULL OR "endsOn" >= (now() AT TIME ZONE 'Asia/Kolkata')::date)`)).rows
+  if (live.length === 0) return null
+  const today = todayInIndia()
+  const out: ArticleNotes = {}
+  for (const name of names) {
+    const ds = live.map((d) => ({ artName: d.artName, color: d.color, pct: Number(d.pct), endsOn: null }))
+    const parts = new Map<string, string[]>() // "10%" → colours
+    for (const a of arts.filter((x) => x.artName.trim().toUpperCase() === name)) {
+      const d = discountFor(ds, a.artName, a.color, today)
+      if (d) parts.set(`${d.pct}%`, [...(parts.get(`${d.pct}%`) ?? []), a.color.toUpperCase()])
+    }
+    if (parts.size === 0) continue
+    const coloursOf = new Set(arts.filter((x) => x.artName.trim().toUpperCase() === name).map((x) => x.color.toUpperCase()))
+    const text = [...parts].map(([pct, cols]) => (parts.size === 1 && cols.length === coloursOf.size ? pct : `${pct} ${[...new Set(cols)].join(', ')}`)).join('; ')
+    out[noteKey(name)] = { text: `Shop extra discount ${text}`.slice(0, NOTE_TEXT_MAX) }
+  }
+  return Object.keys(out).length ? out : null
+}
 
 
 export async function placeShopOrderFor(db: Db, s: { retailerId: string; pinSetAt: number }, input: { lines: ShopLine[]; notes?: string }): Promise<{ orderId: number; orderNumber: string; pairs: number }> {
@@ -46,11 +77,12 @@ export async function placeShopOrderFor(db: Db, s: { retailerId: string; pinSetA
       const k = `${l.itemId}|${l.size}`
       merged.set(k, { ...l, qty: (merged.get(k)?.qty ?? 0) + l.qty })
     }
+    const articleNotes = await shopDiscountNotes(tx, [...byId.values()])
     const number = await nextOrderNumber(tx) // ORD-1, ORD-2 … (lib/orders/order-number.ts)
     const [o] = (await tx.execute<{ id: number }>(sql`
-      INSERT INTO orders ("orderNumber", "shopkeeperName", "shopkeeperPhone", "shopkeeperAddress", "retailerId", status, source, notes)
+      INSERT INTO orders ("orderNumber", "shopkeeperName", "shopkeeperPhone", "shopkeeperAddress", "retailerId", status, source, notes, "articleNotes")
       VALUES (${number}, ${r.partyName}, ${r.phone || null}, ${[r.address, r.city].filter(Boolean).join(', ') || null}, ${r.id},
-              'to_confirm', 'retailer', ${notes || null})
+              'to_confirm', 'retailer', ${notes || null}, ${JSON.stringify(articleNotes ?? {})}::jsonb)
       RETURNING id`)).rows
     const rows = [...merged.values()].map((l) => {
       const a = byId.get(l.itemId)!
