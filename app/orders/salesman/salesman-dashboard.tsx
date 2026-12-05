@@ -1063,6 +1063,14 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     setDirectOrder(order)
     if (!billRates) getBillTemplate().then(t => setBillRates(templateRates(t))).catch(() => {})
   }
+  // The open Direct bill stays in the address (?direct=<order id>; owner, 5 Dec 2026: a reload went
+  // back to the Orders list). Reopened only for an admin and an order this screen has (open orders
+  // always are); its scans are saved as they go, so nothing is lost.
+  useUrlScreen('direct', directOrder ? String(directOrder.id) : '', (v) => {
+    if (!v) { setDirectOrder(null); return }
+    const o = canDirectBill ? orders.find(x => String(x.id) === v) : undefined
+    if (o) openDirectBill(o)
+  }, (v) => /^\d+$/.test(v), '')
   const [rowPicker, setRowPicker] = useState('')
   const [rowError, setRowError] = useState('')
   const [rowSaving, startRowSave] = useTransition()
