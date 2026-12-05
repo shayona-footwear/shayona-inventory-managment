@@ -18,11 +18,12 @@ import { isValidWarehouseQr, parseQr, type ParsedQr } from '@/lib/qr-parser'
 import { PageNav } from '@/components/page-nav'
 import { NewArticleDialog } from '@/components/scanner/new-article-dialog'
 import {
-  discardDirectBillDraft, generateDirectBillFromDraft, getOpenDirectBillDrafts, openAdminBillEditor, openDirectBillDraft, openDirectBillForOrder,
+  discardDirectBillDraft, generateDirectBillFromDraft, getOpenDirectBillDrafts, getOpenOrdersForParty, openAdminBillEditor, openDirectBillDraft, openDirectBillForOrder,
   removeFromDirectBill, saveAdminBillEditor, saveDirectBillDraft, scanIntoDirectBill, startDirectBillDraft,
 } from '@/app/actions/billing'
 import type { DraftDetail, DraftHeader, DraftSummary, GeneratedBill, MasterMatch, OrderForDirectBill } from '@/lib/billing/bill-stock'
 import type { AdminEditedBill, BillEditInfo } from '@/lib/billing/admin-edit-bill'
+import type { OpenPartyOrder } from '@/lib/billing/order-match'
 import { matchBoxesToOrder } from '@/lib/billing/order-receipt'
 import { mrpWarning, noteFor } from '@/lib/orders/article-notes'
 import { ArticleNoteChip } from '@/components/orders/article-note'
@@ -335,6 +336,18 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const credit = useCreditStatus((onBillGenerated || isEdit) && selectedVendor && !selectedVendor.id.startsWith('draft-') && !selectedVendor.id.startsWith('order-') ? { retailerId: selectedVendor.id } : null)
   const [allowHeld, setAllowHeld] = useState(false)
   useEffect(() => { setAllowHeld(false) }, [selectedVendor?.id])
+  // The party's open orders (owner, 4 Dec 2026: too many orders, or one forgotten): "Bill on ORD-…"
+  // bills that order instead of a new one beside it (rules: lib/billing/order-match.ts). 1 query per party.
+  const partyId = onBillGenerated && !forOrder && !isEdit && selectedVendor && !/^(bill|draft|order)-/.test(selectedVendor.id) ? selectedVendor.id : null
+  const [partyOrders, setPartyOrders] = useState<OpenPartyOrder[]>([])
+  const [matchOrderId, setMatchOrderId] = useState<number | null>(null)
+  useEffect(() => {
+    setPartyOrders([]); setMatchOrderId(null)
+    if (!partyId) return
+    let live = true
+    getOpenOrdersForParty(partyId).then((r) => { if (live) setPartyOrders(r) }).catch(() => { /* a hint only */ })
+    return () => { live = false }
+  }, [partyId])
   // Bill type (owner, 23 Nov 2026): from the retailer, changeable for this bill.
   const [taxType, setTaxType] = useState<TaxType>('intra_state')
   // Bill discount / GST typed on this bill (owner, 24 Nov 2026); empty = the defaults.
@@ -556,6 +569,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     if (forOrder) { chooseVendor(orderVendor); setPickedBy(order?.order.pickerId ?? '') }
     else { chooseVendor(null); setPickedBy('') }
     setBundles('')
+    setMatchOrderId(null)
     toggleWalkIn(false)
     setRateEdits({})
     setLineDiscPct(30)
@@ -1003,13 +1017,20 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         ].filter(Boolean)
         if (!(await askConfirm({ message: `This bill differs from the order: ${parts.join('; ')}. Bill it like this?`, confirmLabel: 'Bill it' }))) return
       }
+      // The party has an open order and it is not chosen: ask once, the order would stay open for picking.
+      const matchOn = !walkIn && matchOrderId != null && partyOrders.some(o => o.id === matchOrderId) ? matchOrderId : undefined
+      const waiting = !walkIn && matchOn == null ? partyOrders.filter(o => o.boxesElsewhere === 0) : []
+      if (waiting.length && !(await askConfirm({
+        message: `${selectedVendor?.name ?? 'This party'} has an open order ${waiting.map(o => o.orderNumber).join(', ')}. Make this bill without it? The order stays open for picking — or go back and tap "Bill on ${waiting[0].orderNumber}".`,
+        confirmLabel: 'Bill without the order',
+      }))) return
       setIsSaving(true)
       try {
         const id = await ensureDraft()
         const header = draftHeader()
         const res = await generateDirectBillFromDraft(id, header, walkIn
           ? { pickerId: pickedBy, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum }, bundles: bundlesNum }
-          : { pickerId: pickedBy, taxType, ...(rated.changed ? { rates: rated.rates } : {}), overrideCredit: allowHeld, bundles: bundlesNum })
+          : { pickerId: pickedBy, taxType, ...(rated.changed ? { rates: rated.rates } : {}), overrideCredit: allowHeld, bundles: bundlesNum, matchOrderId: matchOn })
         onBillGenerated(walkIn
           ? { ...res, shopkeeperName: walkName.trim(), shopkeeperPhone: walkPhone.trim() || null, shopkeeperAddress: null }
           : { ...res, shopkeeperName: header.shopkeeperName, shopkeeperPhone: header.shopkeeperPhone, shopkeeperAddress: header.shopkeeperAddress })
@@ -1267,6 +1288,39 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
 
             {directBill && !walkIn && credit && (credit.blocked || credit.balancePaise !== 0) && (
               <div className="min-w-0 basis-full"><CreditNote compact info={credit} allow={allowHeld} onAllow={setAllowHeld} /></div>
+            )}
+
+            {/* The party's open order: bill on it, so it is not picked and billed again (owner, 4 Dec 2026). */}
+            {partyId && !walkIn && partyOrders.length > 0 && (
+              <div role="status" className="min-w-0 basis-full space-y-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">
+                <p className="font-semibold">{partyOrders.length === 1 ? 'This party has an open order' : `This party has ${partyOrders.length} open orders`}</p>
+                {partyOrders.map(o => {
+                  const on = matchOrderId === o.id
+                  return (
+                    <div key={o.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <span className="min-w-0 flex-1 text-xs">
+                        <b className="font-mono">{o.orderNumber}</b>
+                        {` · ${new Date(o.orderedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · ${o.pairs} pairs`}
+                        {o.salesmanName ? ` · ${o.salesmanName}` : ''}
+                        {o.status === 'assigned' && o.pickerName ? ` · picker ${o.pickerName}` : ''}
+                      </span>
+                      {o.boxesElsewhere > 0 ? (
+                        <span className="text-xs">Being billed on another screen ({o.boxesElsewhere} box(es))</span>
+                      ) : (
+                        <button type="button" aria-pressed={on} onClick={() => setMatchOrderId(on ? null : o.id)}
+                          className={`h-9 shrink-0 rounded-lg border px-3 text-xs font-semibold ${on ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-amber-500 bg-background hover:bg-amber-100 dark:hover:bg-amber-900/40'}`}>
+                          {on ? `✓ Billing on ${o.orderNumber}` : `Bill on ${o.orderNumber}`}
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+                <p className="text-xs opacity-80">
+                  {matchOrderId != null
+                    ? 'This bill closes the order: it gets the order\'s number, and pairs that did not come stay marked on it.'
+                    : 'Bill on the order if these goods are for it — otherwise the order stays open and may be picked again.'}
+                </p>
+              </div>
             )}
 
             {directBill && !forOrder && (

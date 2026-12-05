@@ -7,6 +7,7 @@ import { applyAdvance } from '@/lib/payments/payments'
 import type { BillTotalsPaise } from '@/lib/billing/bill-totals'
 import { recordReceivedPairs } from '@/lib/billing/received-pairs'
 import { cleanBundles } from '@/lib/billing/bundles'
+import { openOrdersForParty, type OpenPartyOrder } from '@/lib/billing/order-match'
 import { assertPickerChoice } from '@/lib/orders/pickers'
 import { editBillByScan, loadBillForEdit, type BillForEdit, type EditedBill } from '@/lib/billing/edit-bill'
 import { cancelOrderBill, restoreCancelledBill, type RestoredBill } from '@/lib/billing/cancel-bill'
@@ -78,9 +79,21 @@ export async function discardDirectBillDraft(draftId: number): Promise<void> {
   await discardDraft(db, await biller(), draftId)
 }
 
-/** Generate a Direct Bill: a master retailer (bill type from it unless chosen), or a walk-in customer. */
+/**
+ * The party's open orders from the last 7 days (owner, 4 Dec 2026: too many orders, or one forgotten):
+ * Direct Billing offers "Bill on ORD-…" so the bill goes on the order, not beside it. 1 query.
+ */
+export async function getOpenOrdersForParty(retailerId: string): Promise<OpenPartyOrder[]> {
+  await biller()
+  return openOrdersForParty(db, String(retailerId ?? ''))
+}
+
+/**
+ * Generate a Direct Bill: a master retailer (bill type from it unless chosen), or a walk-in customer.
+ * matchOrderId: bill on the party's open order instead (rules in lib/billing/order-match.ts).
+ */
 export async function generateDirectBillFromDraft(
-  draftId: number, header: Partial<DraftHeader>, bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; rates?: BillRates; overrideCredit?: boolean; bundles?: number | null } = {},
+  draftId: number, header: Partial<DraftHeader>, bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; rates?: BillRates; overrideCredit?: boolean; bundles?: number | null; matchOrderId?: number } = {},
 ): Promise<GeneratedBill> {
   const { isAdmin, ...actor } = await biller()
   if (bill.taxType !== undefined && !isTaxType(bill.taxType)) throw new Error('Unknown bill type.')

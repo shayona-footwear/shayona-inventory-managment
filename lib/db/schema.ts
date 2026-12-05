@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, boolean, serial, integer, jsonb, numeric, unique, pgEnum, index, uniqueIndex, check, bigserial, bigint, uuid, primaryKey } from 'drizzle-orm/pg-core'
+import { pgTable, text, timestamp, boolean, serial, integer, jsonb, numeric, unique, pgEnum, index, uniqueIndex, check, bigserial, bigint, uuid, primaryKey, type AnyPgColumn } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import type { ArticleNotes } from '../orders/article-notes'
 
@@ -383,6 +383,8 @@ export const orders = pgTable('orders', {
   /** The saved driver who took it (migration 0026); NULL for a typed name. The name stays in deliveryAgentName. */
   deliveryPartnerId: integer('deliveryPartnerId').references(() => deliveryPartners.id),
   isEmergency:       boolean('isEmergency').notNull().default(false),
+  /** Billed on a Direct bill instead (migration 0028; lib/billing/order-match.ts): that bill's order row. The order is cancelled. */
+  billedOnOrderId:   integer('billedOnOrderId').references((): AnyPgColumn => orders.id),
   /** Who placed it (migration 0015): staff, or a retailer in the shop. */
   source:            text('source').$type<'staff' | 'retailer'>().notNull().default('staff'),
   /** Official sale bill number, given when billed (migration 0016; lib/billing/bill-number.ts). */

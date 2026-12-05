@@ -10,7 +10,9 @@ import { cleanArticleNotes, noteFor, noteKey, noteLabel, type ArticleNote, type 
 import { useState, useTransition, useRef, useEffect, useMemo, useId, useCallback, forwardRef, useImperativeHandle, Fragment } from 'react'
 import { useAutoRefresh } from '@/lib/use-auto-refresh'
 import { StatusPill, ChangeTag, fmt, PageHeader, StatButton, SegTabs, SidePanel, isInProgress, type SegTab } from '../_components/shared'
-import { createOrder, updateOrder, cancelOrder, getOlderSalesmanOrders, getSalesmanOrderWithItems, salesmanAssignPicker } from '@/app/actions/orders'
+import { createOrder, updateOrder, cancelOrder, getOlderSalesmanOrders, getSalesmanOrderWithItems, matchOrderToBill, salesmanAssignPicker } from '@/app/actions/orders'
+import type { DirectBillCandidate } from '@/lib/billing/order-match'
+import { askConfirm } from '@/components/confirm-dialog'
 import { BillingScannerPage } from '@/components/billing-scanner-page'
 import { getBillTemplate } from '@/app/actions/bill-template'
 import { templateRates } from '@/lib/bill-template'
@@ -941,6 +943,11 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   const [detailNotes, setDetailNotes] = useState<ArticleNotes>({})
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
+  // Billed on a Direct bill instead (matched; owner, 4 Dec 2026), and — admins, open orders — the
+  // party's Direct bills it may have been billed on (lib/billing/order-match.ts).
+  const [detailBilledOn, setDetailBilledOn] = useState<{ orderNumber: string; billNo: string | null; status: string } | null>(null)
+  const [detailDirectBills, setDetailDirectBills] = useState<DirectBillCandidate[]>([])
+  const [matching, startMatch] = useTransition()
 
   // ── Filter + sort state ──
   const [filterStatus, setFilterStatus] = useState<StatusFilter>('all')
@@ -1723,6 +1730,32 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     })
   }
 
+  // ── The order was billed on a Direct bill (admins): close it as billed there ──
+  async function handleMatchBill(order: ExistingOrder, b: DirectBillCandidate) {
+    const ok = await askConfirm({
+      message: `Was ${order.orderNumber} billed on bill ${b.billNo} (${b.orderNumber}, ${b.pairs} pairs)? The order is closed as billed there and is not picked again; pairs that did not come stay marked. The bill is not changed.`,
+      confirmLabel: 'Match',
+    })
+    if (!ok) return
+    setOrderActionError('')
+    startMatch(async () => {
+      try {
+        const res = await matchOrderToBill(order.id, b.id)
+        if (res.row) {
+          keepSaved(res.row, order.salesmanName ?? null)
+          setDetailOrder(prev => prev && prev.id === order.id ? { ...prev, ...res.row } : prev)
+        }
+        setDetailBilledOn({ orderNumber: res.billOrderNumber, billNo: res.billNo, status: 'billed' })
+        setDetailDirectBills([])
+        // Pairs received per line, now saved on the order.
+        getSalesmanOrderWithItems(order.id).then(({ items }) => setDetailItems(items as DetailItem[])).catch(() => {})
+        setNotice(`${res.orderNumber} matched to bill ${res.billNo}${res.shortLines ? ` · ${res.shortLines} line(s) short` : ''}`)
+      } catch (e: unknown) {
+        setOrderActionError(e instanceof Error ? e.message : 'Could not match. Check the connection and try again.')
+      }
+    })
+  }
+
   // ── Toggle selection of an order for printing ──
   async function handleTogglePrintOrder(order: ExistingOrder) {
     const id = order.id
@@ -1794,11 +1827,15 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     setDetailOrder(order)
     setDetailItems([])
     setDetailError('')
+    setDetailBilledOn(null)
+    setDetailDirectBills([])
     setDetailLoading(true)
     setView('detail')
     try {
-      const { order: o, items } = await getSalesmanOrderWithItems(order.id)
+      const { order: o, items, directBills } = await getSalesmanOrderWithItems(order.id, { matches: canDirectBill })
       setDetailNotes(cleanArticleNotes(o.articleNotes))
+      setDetailBilledOn(o.billedOn)
+      setDetailDirectBills(directBills)
       setDetailItems(items as DetailItem[])
     } catch (e: unknown) {
       setDetailError(e instanceof Error ? e.message : 'Failed to load order details.')
@@ -2082,8 +2119,37 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                     <span className="text-foreground italic">{detailOrder.notes}</span>
                   </>
                 )}
+                {detailBilledOn && (
+                  <>
+                    <span className="text-muted-foreground">Billed on</span>
+                    <span className="text-foreground font-medium">
+                      {`Bill ${detailBilledOn.billNo ?? '—'} (${detailBilledOn.orderNumber}, Direct bill)`}
+                      {detailBilledOn.status === 'cancelled' && <span className="text-red-600 dark:text-red-400"> — that bill is cancelled</span>}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
+
+            {/* Admins: the party was billed directly — was this order on that bill? (owner, 4 Dec 2026) */}
+            {detailDirectBills.length > 0 && (detailOrder.status === 'pending' || detailOrder.status === 'assigned') && (
+              <div role="status" className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">
+                <p className="font-semibold">This party was billed directly — was this order on that bill?</p>
+                {detailDirectBills.map(b => (
+                  <div key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="min-w-0 flex-1 text-xs">
+                      <b>{`Bill ${b.billNo}`}</b>
+                      {` · ${b.orderNumber} · ${new Date(b.billedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · ${b.pairs} pairs · ${b.common} of ${b.ordered} ordered articles on it`}
+                    </span>
+                    <button type="button" disabled={matching} onClick={() => handleMatchBill(detailOrder, b)}
+                      className="h-9 shrink-0 rounded-lg border border-amber-500 bg-background px-3 text-xs font-semibold hover:bg-amber-100 disabled:opacity-50 dark:hover:bg-amber-900/40">
+                      {matching ? 'Matching…' : 'Match'}
+                    </button>
+                  </div>
+                ))}
+                <p className="text-xs opacity-80">Match closes the order as billed on that bill, so it is not picked again. Only bills of the last 7 days, made within 7 days of the order.</p>
+              </div>
+            )}
 
             {/* Items */}
             <div className="rounded-xl border border-border bg-card overflow-hidden">
@@ -2100,8 +2166,9 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                 <p className="px-4 py-6 text-sm text-muted-foreground text-center">No items found.</p>
               )}
               {!detailLoading && detailItems.length > 0 && (() => {
-                const showPacked = ['packed', 'billed', 'dispatched', 'delivered'].includes(detailOrder.status)
-                const isBilled   = ['billed', 'dispatched', 'delivered'].includes(detailOrder.status)
+                // A matched order (billed on a Direct bill) shows what came, like a billed one.
+                const showPacked = ['packed', 'billed', 'dispatched', 'delivered'].includes(detailOrder.status) || detailBilledOn != null
+                const isBilled   = ['billed', 'dispatched', 'delivered'].includes(detailOrder.status) || detailBilledOn != null
                 // Group: artNumber → colorNumber → items
                 const artMap = new Map<string, Map<string, DetailItem[]>>()
                 for (const item of detailItems) {

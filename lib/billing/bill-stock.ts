@@ -24,7 +24,9 @@ import { normalizeArticleValue } from '@/lib/article-utils'
 import { mainLocationId } from '@/lib/inventory/ledger'
 import { assertPickerChoice } from '@/lib/orders/pickers'
 import { nextOrderNumber } from '@/lib/orders/order-number'
-import { matchBoxesToOrder, type ReceiptItem } from './order-receipt'
+import { matchBoxesToOrder } from './order-receipt'
+import { orderLinesWithColour, type OrderLineWithColour } from './order-lines' // order lines + colour codes
+import { claimOrderForDraft } from './order-match'
 import { recordReceivedPairs } from './received-pairs'
 import { billingPartyFor } from './sale-bill'
 import type { ArticleNotes } from '@/lib/orders/article-notes'
@@ -97,29 +99,12 @@ export async function createDraft(db: DbOrTx, actor: Actor, header: Partial<Draf
   return row.id
 }
 
-/**
- * An order's lines with the colour code of each line's colour (article master: same article code,
- * or same name when the line has no code; same colour name). None when the colour has no code yet.
- * One query. Used to check a box's colour against the line (lib/billing/order-receipt.ts).
- */
-async function orderLinesWithColour(db: DbOrTx, orderId: number): Promise<OrderForDirectBill['items']> {
-  const r = await db.execute<{ id: number; artNumber: string; artCode: string | null; colorNumber: string | null; sizeNumber: string | null; quantityOrdered: number; colourCode: string | null }>(sql`
-    SELECT i.id, i."artNumber", i."artCode", i."colorNumber", i."sizeNumber", i."quantityOrdered",
-      (SELECT nullif(btrim(a."colorCode"), '') FROM articles a
-        WHERE (CASE WHEN nullif(btrim(i."artCode"), '') IS NOT NULL THEN upper(a."artCode") = upper(btrim(i."artCode"))
-                    ELSE upper(a."artName") = upper(btrim(i."artNumber")) END)
-          AND upper(btrim(a.color)) = upper(btrim(i."colorNumber")) AND btrim(a."colorCode") <> ''
-        ORDER BY a.active DESC, a.id LIMIT 1) AS "colourCode"
-    FROM order_items i WHERE i."orderId" = ${orderId} ORDER BY i.id`)
-  return r.rows.map((x) => ({ ...x, id: Number(x.id), quantityOrdered: Number(x.quantityOrdered) }))
-}
-
 export interface OrderForDirectBill {
   draftId: number
   order: { id: number; orderNumber: string; shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null; pickerId: string | null; retailerId: string | null; taxType: TaxType | null
     /** Per-article notes (lib/orders/article-notes.ts): "MRP 499 only" → a box of another MRP is warned about. */
     articleNotes: ArticleNotes }
-  items: (ReceiptItem & { colorNumber: string | null; colourCode: string | null })[]
+  items: OrderLineWithColour[]
 }
 
 /**
@@ -425,7 +410,10 @@ export interface GeneratedBill {
  * not taxed, paid at once). One transaction; ~12 statements whatever the number of boxes.
  */
 export async function generateDirectBill(
-  db: Db, actor: Actor, draftId: number, header: Partial<DraftHeader>, bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; rates?: BillRates; credit?: { allowed: boolean; requested: boolean }; bundles?: number | null } = {},
+  db: Db, actor: Actor, draftId: number, header: Partial<DraftHeader>,
+  bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; rates?: BillRates; credit?: { allowed: boolean; requested: boolean }; bundles?: number | null
+    /** Bill on the party's open order (lib/billing/order-match.ts) instead of a new order. */
+    matchOrderId?: number } = {},
 ): Promise<GeneratedBill> {
   const walk = bill.walkIn ? cleanWalkIn(bill.walkIn) : null
   const h = cleanHeader(walk ? { ...header, shopkeeperName: walk.name, shopkeeperPhone: walk.phone || null } : header)
@@ -440,6 +428,13 @@ export async function generateDirectBill(
     const r = walk ? null : (await tx.execute<{ id: string; taxType: TaxType }>(sql`
       SELECT id, "taxType" FROM retailers WHERE lower(btrim("partyName")) = lower(btrim(${h.shopkeeperName})) ORDER BY id LIMIT 1`)).rows[0]
     if (!walk && !r) throw new Error(notInMasterMessage(h.shopkeeperName))
+    // "Bill on ORD-512" (owner, 4 Dec 2026): the party's open order is billed with these boxes,
+    // instead of a new order next to it (lib/billing/order-match.ts checks the rules).
+    if (bill.matchOrderId != null) {
+      if (!r) throw new Error('A walk-in bill cannot be billed on an order.')
+      await claimOrderForDraft(tx, actor, draftId, Math.floor(Number(bill.matchOrderId)), r.id)
+      return billOrderFromDraft(tx, actor, draftId, Math.floor(Number(bill.matchOrderId)), h, bill)
+    }
     // Credit hold (owner, 22 Nov 2026): unpaid past the party's credit days → no Direct bill unless an admin allows it.
     const held = r ? await enforceCredit(tx, { retailerId: r.id }, bill.credit ?? { allowed: false, requested: false }) : null
     if (held) {
