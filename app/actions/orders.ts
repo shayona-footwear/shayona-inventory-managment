@@ -18,6 +18,7 @@ import { nextOrderNumber } from '@/lib/orders/order-number'
 import { assertPickerChoice } from '@/lib/orders/pickers'
 import { enforceCredit } from '@/lib/payments/credit'
 import { cleanArticleNotes } from '@/lib/orders/article-notes'
+import { orderLinesWithColour } from '@/lib/billing/order-lines'
 
 // ── Auth helpers ──────────────────────────────────────────────────────────────
 
@@ -354,6 +355,18 @@ export async function getOrderWithItems(orderId: number) {
   if (!order) throw new Error('Order not found')
   const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId))
   return { order, items }
+}
+
+/**
+ * The biller's scan window: the order's notes and its lines with each colour's code from the article
+ * master, so a box of a colour that was not ordered is caught (owner, 5 Dec 2026). 2 queries, like
+ * getOrderWithItems, with only the columns the scan window uses.
+ */
+export async function getOrderForScan(orderId: number) {
+  await requireRole('picker', 'dispatcher', 'admin', 'salesman', 'accountant', 'biller')
+  const [order] = await db.select({ articleNotes: orders.articleNotes }).from(orders).where(eq(orders.id, orderId)).limit(1)
+  if (!order) throw new Error('Order not found')
+  return { articleNotes: order.articleNotes, items: await orderLinesWithColour(db, orderId) }
 }
 
 export async function updateItemPacked(itemId: number, quantityPacked: number) {
