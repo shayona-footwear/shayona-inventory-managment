@@ -104,6 +104,8 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
 
   const readyIds = orders.filter(o => o.status === 'billed').map(o => o.id)
   const tickedReady = readyIds.filter(id => ticked.has(id))
+  // Bundles the biller put on the ticked bills (a bill without bundles counts once filled in on Pick Up).
+  const tickedBundles = orders.filter(o => ticked.has(o.id) && o.status === 'billed').reduce((s, o) => s + (o.totalBundles ?? 0), 0)
 
   function handleDeliver(orderId: number) {
     setActiveId(orderId)
@@ -153,7 +155,7 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
         {readyIds.length > 1 && (
           <div className={`mb-3 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${tickedReady.length ? 'sticky top-2 z-20 border-orange-500/50 bg-background shadow-md' : 'border-border'}`}>
             <span className="text-muted-foreground">
-              {tickedReady.length ? `${tickedReady.length} bill${tickedReady.length === 1 ? '' : 's'} ticked` : 'Tick bills to give them to one driver'}
+              {tickedReady.length ? `${tickedReady.length} bill${tickedReady.length === 1 ? '' : 's'} ticked${tickedBundles ? ` · ${tickedBundles} bundles` : ''}` : 'Tick bills to give them to one driver'}
             </span>
             {tickedReady.length > 0 && (
               <button type="button" onClick={() => setTicked(new Set())} className="rounded-lg px-2 py-1 font-medium text-muted-foreground hover:bg-muted">Clear</button>
@@ -193,6 +195,9 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
                     )}
                     {order.shopkeeperAddress && <p className="text-xs text-muted-foreground mt-0.5">{order.shopkeeperAddress}</p>}
                     {order.area && <p className="mt-1 flex w-fit rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">{order.area}</p>}
+                    {order.status === 'billed' && order.totalBundles ? (
+                      <p className="mt-0.5 text-xs text-muted-foreground"><span className="font-semibold text-foreground">{order.totalBundles}</span> bundle{order.totalBundles === 1 ? '' : 's'}</p>
+                    ) : null}
                     {order.status === 'dispatched' && order.deliveryAgentName && (
                       <p className="mt-0.5 text-xs text-muted-foreground">Driver: <span className="text-foreground">{order.deliveryAgentName}</span>{order.totalBundles ? ` · ${order.totalBundles} bundles` : ''}</p>
                     )}

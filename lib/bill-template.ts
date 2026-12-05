@@ -26,6 +26,12 @@ export interface BillTemplate {
   showBank: boolean
   /** Retailer name also in Hindi (looked up when printing). */
   showHindiName: boolean
+  /**
+   * Tear-off receiving copy at the bottom of the bill (owner, 4 Dec 2026, as on the old ERP bill): a small
+   * summary the retailer signs and the tempo driver tears off and keeps as proof of delivery.
+   * Not on cash walk-in bills (the customer takes the goods at the counter).
+   */
+  showReceivingCopy: boolean
   /** One per line, printed small above the signatures. */
   terms: string
   footer: string
@@ -74,6 +80,7 @@ export const DEFAULT_BILL_TEMPLATE: BillTemplate = {
   showQr: true,
   showBank: true,
   showHindiName: true,
+  showReceivingCopy: true,
   terms: 'Goods once sold will not be taken back.\nSubject to Surat jurisdiction.',
   footer: 'Thank you for your business',
   defaultPageSize: 'A4',
@@ -96,7 +103,7 @@ export function normalizeBillTemplate(raw: unknown): BillTemplate {
   for (const [k, max] of Object.entries(LIMITS) as [keyof BillTemplate, number][]) {
     if (typeof r[k] === 'string') (out as Record<string, unknown>)[k] = (r[k] as string).replace(/\r\n/g, '\n').trim().slice(0, max)
   }
-  for (const k of ['showQr', 'showBank', 'showHindiName'] as const) if (typeof r[k] === 'boolean') out[k] = r[k] as boolean
+  for (const k of ['showQr', 'showBank', 'showHindiName', 'showReceivingCopy'] as const) if (typeof r[k] === 'boolean') out[k] = r[k] as boolean
   if (r.defaultPageSize === 'A4' || r.defaultPageSize === 'A5') out.defaultPageSize = r.defaultPageSize
   if (typeof r.qrImage === 'string' && (r.qrImage === '' || (/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(r.qrImage) && r.qrImage.length <= MAX_QR_CHARS))) out.qrImage = r.qrImage
   if (!out.shopName) out.shopName = DEFAULT_BILL_TEMPLATE.shopName

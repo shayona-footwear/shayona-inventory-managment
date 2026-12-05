@@ -28,9 +28,9 @@ export const retailerColumns = {
 }
 
 /** A retailer row → the party list of the billing screens (with its bill type for the default). */
-export function toBillingVendor(v: { id: string; partyName: string; area: string | null; phone: string | null; address: string | null; city: string | null; taxType: BillingVendor['taxType'] }): BillingVendor {
+export function toBillingVendor(v: { id: string; partyName: string; area: string | null; phone: string | null; address: string | null; city: string | null; gst?: string | null; taxType: BillingVendor['taxType'] }): BillingVendor {
   return {
     id: v.id, name: v.partyName, code: v.area || null, phone: v.phone || null,
-    address: [v.address, v.city].filter(Boolean).join(', ') || null, taxType: v.taxType,
+    address: [v.address, v.city].filter(Boolean).join(', ') || null, gst: (v.gst ?? '').trim() || null, taxType: v.taxType,
   }
 }

@@ -12,7 +12,7 @@ import { DEFAULT_UPI_QR } from './bill-default-qr'
 import { normalizeBillTemplate, templateForBill, type BillTemplate } from './bill-template'
 
 export interface BillPdfInput {
-  vendor: { name: string; phone?: string | null; address?: string | null }
+  vendor: { name: string; phone?: string | null; address?: string | null; gstin?: string | null }
   order: { orderNumber: string; billedAt?: Date | string | null }
   lines: MrpLine[]
   lineDiscPct: number
@@ -73,6 +73,7 @@ export async function buildBillPdf(input: BillPdfInput): Promise<Uint8Array> {
 
   const A = input.amounts ?? amountsFromLines(input.lines, input.lineDiscPct, 'intra_state')
   const untaxed = A.taxType === 'untaxed'
+  const partyGstin = untaxed ? '' : (input.vendor.gstin ?? '').trim().toUpperCase()
   const net = rupees(A.grandTotalPaise)
   const pctTxt = (p: number) => String(Number(p.toFixed(2)))
   const when = input.order.billedAt ? new Date(input.order.billedAt) : new Date()
@@ -111,8 +112,11 @@ export async function buildBillPdf(input: BillPdfInput): Promise<Uint8Array> {
     // party
     text(pg, 'BILL TO', M, y - 12, 7, bold, GREY)
     text(pg, `${A.walkIn ? '' : 'M/s. '}${input.vendor.name}`, M, y - 25, 11, bold)
+    // The party's GSTIN, bold, before phone and address (GST bills only, as on the printed bill).
+    let sx = M
+    if (partyGstin) { const g = `GSTIN ${partyGstin}`; text(pg, g, sx, y - 37, 8, bold); sx += bold.widthOfTextAtSize(clean(g), 8) + 10 }
     const sub = [input.vendor.phone, input.vendor.address].filter(Boolean).join('  -  ')
-    if (sub) text(pg, sub.slice(0, 110), M, y - 37, 8, font, GREY)
+    if (sub) text(pg, sub.slice(0, partyGstin ? 80 : 110), sx, y - 37, 8, font, GREY)
     right(pg, 'PAIRS', A4.w - M, y - 12, 7, bold, GREY)
     right(pg, String(A.totalQty), A4.w - M, y - 26, 12, bold)
     y -= 44

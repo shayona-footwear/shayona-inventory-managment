@@ -33,6 +33,18 @@ Orders as "to confirm". Owner decisions are kept in this file as the shop is bui
   which works with both. Without either variable the Photos dialog says the store is not connected.
 - Deleted files can still be served from Vercel's CDN for about a minute.
 
+### Catalogue photos (owner, 4 Dec 2026)
+
+- Photos cut out of a supplier e-catalogue (Flite Nov 2026: 801 photos → 881 article colours; one
+  photo goes to every code of the same design + colour) are imported by
+  `scripts/catalog/catalogue-photos.ts`: `upload` puts each file once at `catalogue/<batch>/…`,
+  `link` adds the rows (dry run unless `--confirm <endpoint>`), with an `article_photo.added` audit row
+  so the monthly upload counter counts them.
+- Development and production link the SAME Blob files (the Hobby quota is shared by both). So
+  deleting a photo whose path starts with `catalogue/` removes only the row, never the file
+  (`SHARED_PHOTO_PREFIX`). Such files stay in Blob until removed by hand.
+- Colours are matched to the master without guessing; unmatched ones go to the owner's check list.
+
 ## Step 2 — sign-in, shop, cart, order (migration 0015)
 
 - **Shop access** (Master → Retailers → Shop): staff switch the shop on, set the 10-digit mobile the
@@ -52,8 +64,15 @@ Orders as "to confirm". Owner decisions are kept in this file as the shop is bui
 - **Catalogue** (`lib/shop/catalogue.ts`): cached (`unstable_cache`, tag `shop-catalogue`, 30 min);
   refreshed at once by photo / article / assortment / set changes. Building it: 3 queries in parallel.
   Browsing: 0 queries most of the time.
-- **Latest MRP**: `article_mrps."mfgYm"` (newest manufacture month) and `"lastSeenAt"`, kept by every
-  scan and billed box; shop shows the MRP of the newest manufacture, then the most recently seen.
+- **Latest MRP** (updated 4 Dec 2026 — most tiles said "MRP on request"): per article code, the
+  newest of the MRP on purchase bills (bill date, not cancelled; on one bill the same colour first)
+  and of scanned boxes with a manufacture month (`article_mrps."mfgYm"`). Only when neither exists:
+  the MRP seen most recently (`"lastSeenAt"`, receiving / billing). Never another code's MRP (child /
+  gents codes of one article differ). A new purchase bill shows within the 30-minute cache.
+- **Article sheet** (4 Dec 2026): the New Order style size matrix (1–5 buttons, Qty box, pairs);
+  set buttons fill the matrix and stay lit green while it matches; pairs typed for each colour are
+  kept while switching colours, and one button puts every colour into the cart. The list loads the
+  next 60 articles by itself near the bottom (no server call).
 - **/shop/orders**: the retailer's last 30 shop orders with plain status words (1 query).
 
 ## Step 3 — staff confirm

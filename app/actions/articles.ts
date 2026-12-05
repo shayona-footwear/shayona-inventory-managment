@@ -208,7 +208,7 @@ function cleanHsn(value: string): string {
   return v
 }
 
-type SaveArticleInput = Omit<Article, 'id' | 'reviewStatus' | 'active' | 'source' | 'division' | 'segment' | 'hsn' | 'catalogArticleId' | 'retiredAt' | 'retiredReason'> & { id?: number; customSizes?: string; division?: string | null; segment?: string | null; hsn?: string }
+type SaveArticleInput = Omit<Article, 'id' | 'reviewStatus' | 'active' | 'source' | 'division' | 'segment' | 'hsn' | 'productType' | 'catalogArticleId' | 'retiredAt' | 'retiredReason'> & { id?: number; customSizes?: string; division?: string | null; segment?: string | null; hsn?: string }
 
 export async function saveArticle(
   input: SaveArticleInput,

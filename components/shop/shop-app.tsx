@@ -1,16 +1,19 @@
 'use client'
 
 // Retailer shop (owner, 21 Nov 2026): article colours with photos and the latest MRP; tap one for its
-// photos, other colours and a size grid (pairs per size, or + a Master set, or + a carton); cart kept
-// on this phone; Place order → staff confirm it before picking. No database queries while browsing.
+// photos, other colours and the New Order style size matrix (1–5 buttons + Qty, a Master set, or +
+// a carton); pairs of every colour kept while switching colours, added together; more articles load
+// near the bottom of the list; cart kept on this phone; Place order → staff confirm it before
+// picking. No database queries while browsing.
 
-import { useEffect, useMemo, useState, useTransition } from 'react'
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { ChevronLeft, LogOut, Minus, Package, Plus, Search, ShoppingBag, X } from 'lucide-react'
+import { ChevronLeft, Layers, LogOut, Minus, Package, Plus, Search, ShoppingBag, X } from 'lucide-react'
 import { placeShopOrder, shopSignOut } from '@/app/actions/shop'
 import { rankAssortments } from '@/lib/catalog/assortments'
 import type { ShopCarton, ShopCatalogue, ShopItem, ShopSet } from '@/lib/shop/catalogue'
+import { ShopSizeMatrix } from './shop-size-matrix'
 
 type Cart = Record<string, number> // "itemId|size" → pairs
 const PAGE = 60
@@ -66,6 +69,18 @@ export function ShopApp({ catalogue, retailerId, retailerName }: { catalogue: Sh
       && (!n || norm(`${i.name} ${i.code} ${i.color} ${i.colorCode}`).includes(n)))
   }, [items, q, segment, division])
   useEffect(() => { setShown(PAGE) }, [q, segment, division])
+
+  // Next page as the bottom comes near (owner, 4 Dec 2026). Photos are browser-lazy; no server call.
+  // Re-observed after each page, so a short page that still shows the bottom loads the next one too.
+  const moreRef = useRef<HTMLDivElement>(null)
+  const hasMore = filtered.length > shown
+  useEffect(() => {
+    const el = moreRef.current
+    if (!el || !hasMore || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setShown((n) => n + PAGE) }, { rootMargin: '0px 0px 800px 0px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [hasMore, shown])
 
   // Cart lines that still exist in the catalogue
   const cartLines = useMemo(() => Object.entries(cart).map(([k, qty]) => {
@@ -134,10 +149,13 @@ export function ShopApp({ catalogue, retailerId, retailerName }: { catalogue: Sh
             )
           })}
         </ul>
-        {filtered.length > shown && (
-          <button type="button" onClick={() => setShown((n) => n + PAGE)} className="mx-auto mt-4 block h-11 rounded-xl border border-border px-5 text-sm font-semibold hover:bg-muted">
-            {`Show more (${filtered.length - shown} more)`}
-          </button>
+        {hasMore && (
+          <div ref={moreRef} className="mt-4">
+            {/* Loads by itself near the bottom; the button is for phones without that browser feature. */}
+            <button type="button" onClick={() => setShown((n) => n + PAGE)} className="mx-auto block h-11 rounded-xl border border-border px-5 text-sm font-semibold hover:bg-muted">
+              {`Show more (${filtered.length - shown} more)`}
+            </button>
+          </div>
         )}
       </main>
 
@@ -152,18 +170,20 @@ export function ShopApp({ catalogue, retailerId, retailerName }: { catalogue: Sh
 
       {open && (
         <ArticleSheet
-          item={open}
+          key={open.id}
+          startId={open.id}
           colours={items.filter((x) => x.name === open.name)}
-          sets={setsFor(open, catalogue.sets)}
-          cartons={cartonsFor(open, catalogue.cartons)}
-          inCart={Object.fromEntries(cartLines.filter((l) => l.item.id === open.id).map((l) => [l.size, l.qty]))}
-          onPick={(id) => setOpenId(id)}
+          sets={catalogue.sets}
+          cartons={catalogue.cartons}
+          cart={cart}
           onClose={() => setOpenId(null)}
-          onSave={(qty) => {
+          onSave={(drafts) => {
             setCart((c) => {
               const next = { ...c }
-              for (const k of Object.keys(next)) if (k.startsWith(`${open.id}|`)) delete next[k]
-              for (const [size, n] of Object.entries(qty)) if (n > 0) next[`${open.id}|${size}`] = n
+              for (const [id, qty] of Object.entries(drafts)) {
+                for (const k of Object.keys(next)) if (k.startsWith(`${id}|`)) delete next[k]
+                for (const [size, n] of Object.entries(qty)) if (n > 0) next[`${id}|${size}`] = n
+              }
               return next
             })
             setOpenId(null)
@@ -198,20 +218,47 @@ function Stepper({ value, onChange, label }: { value: number; onChange: (n: numb
   )
 }
 
-function ArticleSheet({ item, colours, sets, cartons, inCart, onPick, onClose, onSave }: {
-  item: ShopItem; colours: ShopItem[]; sets: ShopSet[]; cartons: ShopCarton[]; inCart: Record<string, number>
-  onPick: (id: number) => void; onClose: () => void; onSave: (qty: Record<string, number>) => void
+type Drafts = Record<number, Record<string, number>> // article colour id → size → pairs
+
+/** Pairs of one colour from the cart (only sizes it still has). */
+function cartQty(cart: Cart, item: ShopItem) {
+  const out: Record<string, number> = {}
+  for (const s of item.sizes) { const n = cart[`${item.id}|${s}`] ?? 0; if (n > 0) out[s] = n }
+  return out
+}
+const pairsOf = (q: Record<string, number> | undefined) => Object.values(q ?? {}).reduce((t, n) => t + (n > 0 ? n : 0), 0)
+const sameQty = (a: Record<string, number>, b: Record<string, number>) =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => (a[k] ?? 0) === (b[k] ?? 0))
+
+/**
+ * One article: its colours, photos and the size matrix. Pairs typed for a colour stay when another
+ * colour is opened (owner, 4 Dec 2026); one button puts every colour into the cart.
+ */
+function ArticleSheet({ startId, colours, sets, cartons, cart, onClose, onSave }: {
+  startId: number; colours: ShopItem[]; sets: ShopSet[]; cartons: ShopCarton[]; cart: Cart
+  onClose: () => void; onSave: (drafts: Drafts) => void
 }) {
-  const [qty, setQty] = useState<Record<string, number>>(inCart)
+  const [currentId, setCurrentId] = useState(startId)
+  const item = colours.find((c) => c.id === currentId) ?? colours[0]
+  const [drafts, setDrafts] = useState<Drafts>(() => Object.fromEntries(colours.map((c) => [c.id, cartQty(cart, c)])))
   const [photo, setPhoto] = useState(0)
-  useEffect(() => { setQty(inCart); setPhoto(0) }, [item.id]) // reset when another colour is opened
+  useEffect(() => { setPhoto(0) }, [currentId])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-  const total = Object.values(qty).reduce((t, n) => t + n, 0)
-  const addAll = (add: Record<string, number>) => setQty((q) => { const n = { ...q }; for (const [s, v] of Object.entries(add)) n[s] = Math.min(999, (n[s] ?? 0) + v); return n })
+
+  const qty = drafts[item.id] ?? {}
+  const setQty = (next: Record<string, number>) => setDrafts((d) => ({ ...d, [item.id]: next }))
+  const fitSets = useMemo(() => setsFor(item, sets), [item, sets])
+  const fitCartons = useMemo(() => cartonsFor(item, cartons), [item, cartons])
+  const total = colours.reduce((t, c) => t + pairsOf(drafts[c.id]), 0)
+  const colourCount = colours.filter((c) => pairsOf(drafts[c.id]) > 0).length
+  const hadCart = colours.some((c) => pairsOf(cartQty(cart, c)) > 0)
+  const addAll = (add: Record<string, number>) => { const n = { ...qty }; for (const [s, v] of Object.entries(add)) n[s] = Math.min(999, (n[s] ?? 0) + v); setQty(n) }
+  const label = total === 0 ? (hadCart ? 'Remove from cart' : 'Choose sizes')
+    : `${hadCart ? 'Update cart' : 'Add to cart'} · ${total} pairs${colourCount > 1 ? ` · ${colourCount} colours` : ''}`
 
   return (
     <div className="fixed inset-0 z-50 flex justify-center bg-black/60 sm:items-center sm:p-4" onClick={onClose}>
@@ -229,7 +276,7 @@ function ArticleSheet({ item, colours, sets, cartons, inCart, onPick, onClose, o
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="bg-white">
             {/* eslint-disable-next-line @next/next/no-img-element -- photos already small (Blob) */}
-            <img src={item.photos[photo] ?? item.photos[0]} alt={`${item.name} ${item.color} photo ${photo + 1}`} className="mx-auto aspect-square max-h-[48vh] w-full object-contain" />
+            <img src={item.photos[photo] ?? item.photos[0]} alt={`${item.name} ${item.color} photo ${photo + 1}`} className="mx-auto aspect-square max-h-[40vh] w-full object-contain" />
           </div>
           {item.photos.length > 1 && (
             <div className="no-scrollbar flex gap-2 overflow-x-auto px-3 py-2">
@@ -246,59 +293,63 @@ function ArticleSheet({ item, colours, sets, cartons, inCart, onPick, onClose, o
           <div className="space-y-4 p-3">
             {colours.length > 1 && (
               <div>
-                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Colours</p>
-                <div className="no-scrollbar flex gap-2 overflow-x-auto">
-                  {colours.map((c) => (
-                    <button key={c.id} type="button" onClick={() => onPick(c.id)} aria-pressed={c.id === item.id}
-                      className={`flex shrink-0 items-center gap-2 rounded-xl border p-1.5 pr-3 text-left ${c.id === item.id ? 'border-primary bg-primary/10' : 'border-border'}`}>
-                      {/* eslint-disable-next-line @next/next/no-img-element -- thumbnail */}
-                      <img src={c.photos[0]} alt="" className="h-10 w-10 rounded-lg bg-white object-contain" />
-                      <span className="text-xs font-semibold">{c.color}<span className="block font-normal text-muted-foreground">{c.code}</span></span>
-                    </button>
-                  ))}
+                <p className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Colours</p>
+                <div className="no-scrollbar flex gap-2 overflow-x-auto pr-1 pt-1.5">
+                  {colours.map((c) => {
+                    const n = pairsOf(drafts[c.id])
+                    return (
+                      <button key={c.id} type="button" onClick={() => setCurrentId(c.id)} aria-pressed={c.id === item.id}
+                        aria-label={`${c.color} ${c.code}${n ? `, ${n} pairs` : ''}`}
+                        className={`relative flex shrink-0 items-center gap-2 rounded-xl border p-1.5 pr-3 text-left ${c.id === item.id ? 'border-primary bg-primary/10 ring-1 ring-primary' : n > 0 ? 'border-green-500' : 'border-border'}`}>
+                        {/* eslint-disable-next-line @next/next/no-img-element -- thumbnail */}
+                        <img src={c.photos[0]} alt="" className="h-10 w-10 rounded-lg bg-white object-contain" />
+                        <span className="text-xs font-semibold">{c.color}<span className="block font-normal text-muted-foreground">{c.code}</span></span>
+                        {n > 0 && <span className="absolute -right-1 -top-1 rounded-full bg-green-600 px-1.5 text-[11px] font-bold text-white tabular-nums">{n}</span>}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             )}
 
-            {(sets.length > 0 || cartons.length > 0) && (
-              <div>
-                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Quick fill</p>
-                <div className="flex flex-wrap gap-2">
-                  {sets.map((s) => (
-                    <button key={`s${s.id}`} type="button" onClick={() => addAll(s.quantities)} className="rounded-xl border border-border px-3 py-2 text-left text-xs hover:bg-muted">
-                      <span className="block text-sm font-semibold">{`+ Set: ${s.name}`}</span>
-                      {Object.entries(s.quantities).filter(([, n]) => n > 0).map(([z, n]) => `${z}×${n}`).join('  ')}
-                    </button>
-                  ))}
-                  {cartons.map((c) => (
-                    <button key={`c${c.id}`} type="button" onClick={() => addAll(Object.fromEntries(c.sizes.map((z) => [z.size, z.pairs])))} className="rounded-xl border border-border px-3 py-2 text-left text-xs hover:bg-muted">
-                      <span className="flex items-center gap-1.5 text-sm font-semibold"><Package className="h-4 w-4" aria-hidden />{`+ Carton (${c.pairs} pairs)`}</span>
-                      {c.sizes.map((z) => `${z.size}×${z.pairs}`).join('  ')}
+            <div className="space-y-3 rounded-2xl border border-border p-3">
+              <p className="text-sm font-semibold">{`Colour: ${item.color}`}<span className="font-normal text-muted-foreground">{` · ${item.code}`}</span></p>
+              {(fitSets.length > 0 || fitCartons.length > 0) && (
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Sets and cartons">
+                  {fitSets.map((s) => {
+                    const used = Object.entries(s.quantities).filter(([, n]) => n > 0)
+                    const pairs = used.reduce((t, [, n]) => t + n, 0)
+                    const sizes = used.map(([z, n]) => `${z}×${n}`).join('  ')
+                    // Lit while the matrix holds exactly this set; a change by hand turns it off.
+                    const on = sameQty(Object.fromEntries(used), qty)
+                    return (
+                      <button key={`s${s.id}`} type="button" aria-pressed={on} onClick={() => setQty(Object.fromEntries(used))}
+                        className={`rounded-lg border px-2.5 py-1.5 text-left text-xs ${on ? 'border-green-500 bg-green-500/15 ring-1 ring-green-500' : 'border-primary/40 bg-primary/5 active:bg-primary/10'}`}>
+                        <span className="flex items-center gap-1.5 text-sm font-semibold"><Layers className={`h-3.5 w-3.5 ${on ? 'text-green-500' : 'text-primary'}`} aria-hidden />
+                          {s.name}{!new RegExp(`\\s${pairs}$`).test(s.name.trim()) && <span className="font-normal text-muted-foreground tabular-nums">{`· ${pairs}`}</span>}</span>
+                        <span className="text-muted-foreground">{sizes}</span>
+                      </button>
+                    )
+                  })}
+                  {fitCartons.map((c) => (
+                    <button key={`c${c.id}`} type="button" onClick={() => addAll(Object.fromEntries(c.sizes.map((z) => [z.size, z.pairs])))}
+                      className="rounded-lg border border-border px-2.5 py-1.5 text-left text-xs active:bg-muted">
+                      <span className="flex items-center gap-1.5 text-sm font-semibold"><Package className="h-3.5 w-3.5" aria-hidden />{`+ Carton (${c.pairs} pairs)`}</span>
+                      <span className="text-muted-foreground">{c.sizes.map((z) => `${z.size}×${z.pairs}`).join('  ')}</span>
                     </button>
                   ))}
                 </div>
-              </div>
-            )}
-
-            <div>
-              <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Pairs per size</p>
-              <ul className="divide-y divide-border rounded-2xl border border-border">
-                {item.sizes.map((s) => (
-                  <li key={s} className="flex items-center justify-between px-3 py-2">
-                    <span className="text-base font-bold">{`Size ${s}`}</span>
-                    <Stepper value={qty[s] ?? 0} onChange={(n) => setQty((q) => ({ ...q, [s]: n }))} label={`size ${s}`} />
-                  </li>
-                ))}
-              </ul>
-              {total > 0 && <button type="button" onClick={() => setQty({})} className="mt-2 text-xs font-semibold text-muted-foreground underline">Clear all sizes</button>}
+              )}
+              <ShopSizeMatrix key={item.id} sizes={item.sizes} quantities={qty} onChange={setQty} />
+              {pairsOf(qty) > 0 && <button type="button" onClick={() => setQty({})} className="text-xs font-semibold text-muted-foreground underline">Clear this colour</button>}
             </div>
           </div>
         </div>
 
         <div className="border-t border-border p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-          <button type="button" onClick={() => onSave(qty)} disabled={total === 0 && Object.keys(inCart).length === 0}
+          <button type="button" onClick={() => onSave(drafts)} disabled={total === 0 && !hadCart}
             className="h-12 w-full rounded-xl bg-primary text-base font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-            {total === 0 ? (Object.keys(inCart).length ? 'Remove from cart' : 'Choose sizes') : Object.keys(inCart).length ? `Update cart · ${total} pairs` : `Add to cart · ${total} pairs`}
+            {label}
           </button>
         </div>
       </section>

@@ -3,12 +3,13 @@
 import { db } from '@/lib/db'
 import { orders, orderItems, retailers } from '@/lib/db/schema'
 import type { OrderStatus } from '@/lib/db/schema'
-import { eq, desc, inArray, sql, and, ilike, gte, lte } from 'drizzle-orm'
+import { eq, desc, inArray, sql, and, ilike, gte, lte, getTableColumns } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import { requireAnyRole } from '@/lib/authz'
 import type { Role } from '@/lib/permissions'
 import type { Tx } from '@/lib/db/types'
 import { releaseOrderScans } from '@/lib/billing/bill-stock'
+import { directBillsForOrder, matchOrderToDirectBill, type DirectBillCandidate } from '@/lib/billing/order-match'
 import { cancelSaleBill, type TaxType } from '@/lib/billing/sale-bill'
 import { audit } from '@/lib/audit'
 import { loadBillsForPrint, type PrintableBill } from '@/lib/billing/bill-print-data'
@@ -187,13 +188,39 @@ export async function getOlderSalesmanOrders(beforeId: number | null) {
   return olderOrders(db, orderScope(u), beforeId)
 }
 
-export async function getSalesmanOrderWithItems(orderId: number) {
-  await requireRole('salesman', 'admin', 'picker', 'dispatcher', 'accountant')
-  const [order] = await db.select().from(orders)
-    .where(eq(orders.id, orderId)).limit(1)
+/**
+ * One order with its lines. billedOn: the Direct bill it was billed on instead (matched, migration
+ * 0028). directBills (admins, the order page asks with matches; pending / assigned orders): the party's Direct bills it may have been
+ * billed on (lib/billing/order-match.ts). 2–3 queries, sent together.
+ */
+export async function getSalesmanOrderWithItems(orderId: number, opts: { matches?: boolean } = {}) {
+  const u = await requireRole('salesman', 'admin', 'picker', 'dispatcher', 'accountant')
+  const id = Math.floor(Number(orderId))
+  const [[order], items, directBills] = await Promise.all([
+    db.select({
+      ...getTableColumns(orders),
+      billedOn: sql<{ orderNumber: string; billNo: string | null; status: string } | null>`(
+        SELECT json_build_object('orderNumber', b."orderNumber", 'billNo', b."billNo", 'status', b.status)
+        FROM orders b WHERE b.id = ${orders.billedOnOrderId})`,
+    }).from(orders).where(eq(orders.id, id)).limit(1),
+    db.select().from(orderItems).where(eq(orderItems.orderId, id)),
+    opts?.matches === true && u.roles.includes('admin') ? directBillsForOrder(db, id) : Promise.resolve([] as DirectBillCandidate[]),
+  ])
   if (!order) throw new Error('Order not found')
-  const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId))
-  return { order, items }
+  return { order, items, directBills }
+}
+
+/**
+ * The order was billed on this Direct bill (admins; owner, 4 Dec 2026): the order is closed as billed
+ * there, with the pairs received per line; the bill is not touched. Rules: lib/billing/order-match.ts.
+ * One transaction (~6 statements) + the saved row.
+ */
+export async function matchOrderToBill(orderId: number, billOrderId: number) {
+  const u = await requireRole('admin')
+  const id = Math.floor(Number(orderId))
+  const out = await db.transaction((tx) => matchOrderToDirectBill(tx, { id: u.id, name: u.name }, id, Math.floor(Number(billOrderId))))
+  const [row] = await db.select(LIST_ROW).from(orders).where(eq(orders.id, id)).limit(1)
+  return { ...out, row }
 }
 
 /**

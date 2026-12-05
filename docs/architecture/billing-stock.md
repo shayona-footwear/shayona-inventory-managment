@@ -195,6 +195,15 @@ Every page repeats the shop header, party, bill no. with "Page x of y" and the c
 non-last pages end "Continued on page n". The totals block prints once on the last page; when it does
 not fit under the last lines, the lines stay and the totals go to the next page. The first line on a
 page repeats its article name. Without scripts the browser paginates instead.
+
+Party GSTIN and receiving copy (owner, 4 Dec 2026, as on the old ERP bill). GST bills print the
+party's GSTIN under the party (`retailers.gst`, today's value: read in the same print query, no extra
+round trip; not stored on the bill). Bills without GST print no GSTIN, as for the shop's own. At the
+bottom of the last page, below a dashed "tear here" line, a **receiving copy** strip: bill no, date,
+party, pairs, bundles (a blank when none was given), amount and a box for the retailer's name,
+signature and stamp. The tempo driver tears it off and keeps it as proof of delivery. It is part of the
+totals block, so pagination allows for it. Not on walk-in bills; switch: Master → Bill template
+(`showReceivingCopy`, on by default). The emailed PDF has the GSTIN but no receiving copy.
  The bill number
 printed is the order / bill number (was a time stamp).
 

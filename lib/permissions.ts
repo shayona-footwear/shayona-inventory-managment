@@ -66,6 +66,9 @@ export const PERMISSIONS = {
   'sets.view': STAFF,
   'orders.view': ['admin', 'accountant', 'salesman', 'picker', 'biller', 'dispatcher'],
   'sets.edit': ['admin'],
+  // Retailer shop store (owner, 4 Dec 2026): Master → Shop. The home page editor and extra discounts
+  // are admin only; article types (Sandal, Slipper …) follow articles.edit.
+  'shop.edit': ['admin'],
   'users.view': ['admin', 'accountant'],
   'users.manage': ['admin'],
   // Payments (owner, 22–23 Nov 2026): admin + accountant record; salesmen see every party's balance.

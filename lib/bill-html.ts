@@ -32,6 +32,8 @@ export interface InvoiceVendor {
   phone?:    string | null
   area?:     string | null
   address?:  string | null
+  /** The party's GSTIN (retailers.gst; owner, 4 Dec 2026). Printed under the party on GST bills. */
+  gstin?:    string | null
 }
 
 export interface InvoiceOrder {
@@ -202,6 +204,25 @@ function css(isA5: boolean): string {
   .sig { text-align: center; font-size: ${base - 2}px; color: #444; min-width: ${isA5 ? 90 : 120}px; }
   .sig .line { border-top: 1px solid #555; margin-bottom: 2px; height: ${isA5 ? 18 : 26}px; }
   .foot { text-align: center; font-size: ${base - 2}px; color: #666; letter-spacing: 1px; text-transform: uppercase; margin-top: 6px; border-top: 1px solid #ddd; padding-top: 3px; }
+  .party-gst { font-size: ${base - 0.5}px; margin-top: 1px; }
+
+  /* Receiving copy (owner, 4 Dec 2026): torn off along the dashed line; the driver keeps it, signed. */
+  /* One strip, the retailer's signature box in the same row, so it costs few bill lines (A5 too). */
+  .rc { margin-top: ${isA5 ? 7 : 10}px; }
+  .rc-cut { border-top: 1.5px dashed #555; text-align: center; height: 0; margin-bottom: ${isA5 ? 6 : 8}px; }
+  .rc-cut span { position: relative; top: -${(base - 2) / 2 + 2}px; background: #fff; padding: 0 6px; font-size: ${base - 2.5}px; color: #444; letter-spacing: 1px; text-transform: uppercase; }
+  .rc-row { display: flex; gap: ${isA5 ? 6 : 12}px; border: 1px solid #999; padding: 2px 0 2px 6px; align-items: stretch; line-height: 1.25; }
+  .rc-row > div { flex: none; }
+  .rc-row .rc-party { flex: 1; min-width: 0; }
+  .rc-party > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* The name may take two lines: the signature box makes the strip that tall anyway. */
+  .rc-party > .v { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .rc-title { font-weight: 900; letter-spacing: ${isA5 ? 0.5 : 1}px; font-size: ${base - 1.5}px; }
+  .rc-shop { font-size: ${base - 3}px; color: #555; font-weight: 600; }
+  .rc-blank { border-bottom: 1px solid #999; min-width: 30px; height: ${base + 2}px; }
+  .rc-row .rc-sig { width: ${isA5 ? 100 : 150}px; min-height: ${isA5 ? 44 : 50}px; margin: -2px 0; border-left: 1px solid #999; padding: 2px 4px;
+                    display: flex; flex-direction: column; justify-content: flex-end;
+                    font-size: ${base - 3.5}px; color: #444; text-align: center; line-height: 1.2; }
 `
 }
 
@@ -256,6 +277,25 @@ function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
       ${t.showQr ? `<div class="qr"><img src="${qrSrc}" alt="UPI QR" />Scan to pay</div>` : ''}
     </div>` : ''
 
+  // The party's GSTIN: GST bills only (a bill without GST does not carry GST numbers, like the shop's).
+  const partyGstin = untaxed ? '' : (v.gstin ?? '').trim().toUpperCase()
+  const partyName = `${A.walkIn ? '' : 'M/s. '}${esc(v.name)}`
+  // Receiving copy (owner, 4 Dec 2026, as on the old ERP bill): torn off at the dashed line, signed by the
+  // retailer, kept by the tempo driver. Not on walk-in bills (goods taken at the counter).
+  const receivingCopy = t.showReceivingCopy && !A.walkIn ? `<div class="rc">
+      <div class="rc-cut"><span>✂ Tear here · Receiving copy</span></div>
+      <div class="rc-row">
+        <div><div class="rc-title">RECEIVING COPY</div><div class="rc-shop">${esc(t.shopName)}</div></div>
+        <div><div class="k">Bill No</div><div class="v">${esc(billNo)}</div></div>
+        <div><div class="k">Date</div><div class="v">${dateStr}</div></div>
+        <div class="rc-party"><div class="k">Party</div><div class="v">${partyName}</div>${v.area ? `<div class="party-sub">${esc(v.area)}</div>` : ''}</div>
+        <div><div class="k">Pairs</div><div class="v">${A.totalQty}</div></div>
+        <div><div class="k">Bundles</div>${bundles ? `<div class="v">${bundles}</div>` : '<div class="rc-blank"></div>'}</div>
+        <div style="text-align:right"><div class="k">Amount</div><div class="v">₹${fmt(net)}</div></div>
+        <div class="rc-sig">Goods received in good condition<br/>Name, signature &amp; stamp</div>
+      </div>
+    </div>` : ''
+
   return `<section class="bill" data-ph="${isA5 ? PAGE_H_MM.A5 : PAGE_H_MM.A4}">
   <div class="bill-top">
   ${t.tagline ? `<div class="tag">${esc(t.tagline)}</div>` : ''}
@@ -270,7 +310,8 @@ function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
   <div class="party">
     <div><div class="k">Bill to</div>
       <div class="party-name">${A.walkIn ? '' : 'M/s. '}${esc(v.name)}${t.showHindiName && v.nameHindi ? ` (${esc(v.nameHindi)})` : ''}</div>
-      <div class="party-sub">${[v.phone, v.area, v.address].filter(Boolean).map(esc).join(' · ') || '&nbsp;'}</div></div>
+      <div class="party-sub">${[v.phone, v.area, v.address].filter(Boolean).map(esc).join(' · ') || '&nbsp;'}</div>${partyGstin ? `
+      <div class="party-gst"><span class="k">GSTIN </span><span class="v">${esc(partyGstin)}</span></div>` : ''}</div>
     <div style="text-align:right"><div class="k">Bill No</div><div class="party-name">${esc(billNo)}</div></div>
   </div>
   </div>
@@ -301,6 +342,7 @@ function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
       <div class="sig"><div class="line"></div>For ${esc(t.shopName)}</div>
     </div>
     ${t.footer ? `<div class="foot">${esc(t.footer)}</div>` : ''}
+    ${receivingCopy}
   </div>
 </section>`
 }

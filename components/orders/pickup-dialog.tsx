@@ -45,7 +45,10 @@ export function PickupDialog({ bills, drivers, onClose, onDone, onAreaSet }: Pro
   const chosen = drivers.find(d => normPlace(d.name) === normPlace(driverName)) ?? null
 
   const bundleNums = bills.map(b => Number(bundles[b.id]))
-  const bundlesOk = bundleNums.every(n => Number.isInteger(n) && n >= 1 && n <= MAX_BUNDLES)
+  const goodBundle = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_BUNDLES
+  const bundlesOk = bundleNums.every(goodBundle)
+  const totalBundles = bundleNums.filter(goodBundle).reduce((s, n) => s + n, 0)
+  const missingBundles = bundleNums.filter(n => !goodBundle(n)).length
   const canConfirm = bundlesOk && driverName.trim() !== '' && !saving
 
   async function confirm() {
@@ -102,6 +105,11 @@ export function PickupDialog({ bills, drivers, onClose, onDone, onAreaSet }: Pro
                       placeholder="—" className="w-20 rounded-lg border border-border bg-card px-2 py-1.5 text-sm text-right focus:outline-none focus:ring-2 focus:ring-orange-500" />
                   </label>
                 ))}
+                {/* What the driver loads: the sum of the bundles typed (bills left empty are counted when filled) */}
+                <div className="flex items-center gap-3 bg-muted/40 px-3 py-2">
+                  <span className="flex-1 text-sm font-semibold">Total{missingBundles > 0 && <span className="ml-1 text-[11px] font-normal text-muted-foreground">({missingBundles} bill{missingBundles === 1 ? '' : 's'} still empty)</span>}</span>
+                  <span className="shrink-0 whitespace-nowrap text-right text-base font-bold tabular-nums" aria-live="polite">{totalBundles} <span className="text-xs font-medium text-muted-foreground">bundles</span></span>
+                </div>
               </div>
             </div>
           )}
@@ -152,7 +160,7 @@ export function PickupDialog({ bills, drivers, onClose, onDone, onAreaSet }: Pro
           </button>
           <button type="button" data-primary onClick={confirm} disabled={!canConfirm}
             className="flex-1 rounded-lg bg-orange-500 px-4 py-2 text-sm font-medium text-white hover:bg-orange-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
-            {saving ? 'Saving…' : single ? 'Confirm Pick Up' : `Pick up ${bills.length} bills`}
+            {saving ? 'Saving…' : single ? 'Confirm Pick Up' : `Pick up ${bills.length} bills${bundlesOk ? ` · ${totalBundles} bundles` : ''}`}
           </button>
         </div>
       </div>
