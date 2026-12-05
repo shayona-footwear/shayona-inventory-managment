@@ -50,14 +50,15 @@ describe('delivery partners and pick up (integration)', { skip: !harnessEnabled(
   })
 
   test('several bills to one saved driver at once; open edits of them are thrown away', async () => {
-    const done = await dispatchBills(h.db, 'd-1', { bills: [{ orderId: ids['ORD-1'], bundles: 4 }, { orderId: ids['ORD-2'], bundles: 2 }], driverName: 'ramesh', partnerId: null })
+    // ORD-1: 4 bundles + 1 carton (4B/1K); ORD-2: cartons only (2K).
+    const done = await dispatchBills(h.db, 'd-1', { bills: [{ orderId: ids['ORD-1'], bundles: 4, cartons: 1 }, { orderId: ids['ORD-2'], bundles: 0, cartons: 2 }], driverName: 'ramesh', partnerId: null })
     assert.deepEqual(done.sort(), [ids['ORD-1'], ids['ORD-2']].sort())
-    const rows = (await h.db.execute<{ orderNumber: string; status: string; totalBundles: number; deliveryAgentName: string; deliveryPartnerId: number; dispatcherId: string }>(sql`
-      SELECT "orderNumber", status, "totalBundles", "deliveryAgentName", "deliveryPartnerId", "dispatcherId" FROM orders WHERE "orderNumber" IN ('ORD-1', 'ORD-2') ORDER BY "orderNumber"`)).rows
+    const rows = (await h.db.execute<{ orderNumber: string; status: string; totalBundles: number | null; totalCartons: number | null; deliveryAgentName: string; deliveryPartnerId: number; dispatcherId: string }>(sql`
+      SELECT "orderNumber", status, "totalBundles", "totalCartons", "deliveryAgentName", "deliveryPartnerId", "dispatcherId" FROM orders WHERE "orderNumber" IN ('ORD-1', 'ORD-2') ORDER BY "orderNumber"`)).rows
     // The typed "ramesh" links to the saved Ramesh and is saved with his spelling.
-    assert.deepEqual(rows.map((r) => [r.orderNumber, r.status, r.totalBundles, r.deliveryAgentName, Number(r.deliveryPartnerId), r.dispatcherId]), [
-      ['ORD-1', 'dispatched', 4, 'Ramesh', ramesh, 'd-1'],
-      ['ORD-2', 'dispatched', 2, 'Ramesh', ramesh, 'd-1'],
+    assert.deepEqual(rows.map((r) => [r.orderNumber, r.status, r.totalBundles, r.totalCartons, r.deliveryAgentName, Number(r.deliveryPartnerId), r.dispatcherId]), [
+      ['ORD-1', 'dispatched', 4, 1, 'Ramesh', ramesh, 'd-1'],
+      ['ORD-2', 'dispatched', null, 2, 'Ramesh', ramesh, 'd-1'],
     ])
     const [draft] = (await h.db.execute<{ status: string }>(sql`SELECT status FROM direct_bill_drafts WHERE "orderId" = ${ids['ORD-1']}`)).rows
     assert.equal(draft.status, 'discarded')

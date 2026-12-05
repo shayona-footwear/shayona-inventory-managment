@@ -15,6 +15,8 @@ export interface PrintableBill {
   unpaidPaise: number | null
   /** Total bundles (orders."totalBundles"), printed big for the tempo driver; null = none given. */
   bundles: number | null
+  /** Cartons (orders."totalCartons", migration 0030), printed with the bundles as "7B/2K"; null = none. */
+  cartons: number | null
   /** The party's GSTIN (retailers.gst, today's value), printed on GST bills; '' = none / walk-in. */
   partyGstin: string
 }
@@ -33,8 +35,8 @@ export async function loadBillsForPrint(db: DbOrTx, orderIds: number[], opts: { 
   const pick = opts.cancelled === true
     ? sql`(sb.status = 'active' OR o.status = 'cancelled') ORDER BY (sb.status = 'active') DESC, sb.id DESC`
     : sql`sb.status = 'active'`
-  const rows = (await db.execute<{ id: number; lines: Array<{ artNumber: string; mrp: string; qty: number; disc: string; hsn: string | null }>; amounts: SaleBillAmountRow | null; unpaid: string | null; billDisc: string | null; bundles: number | null; partyGstin: string | null }>(sql`
-    SELECT o.id, o."totalBundles" AS bundles,
+  const rows = (await db.execute<{ id: number; lines: Array<{ artNumber: string; mrp: string; qty: number; disc: string; hsn: string | null }>; amounts: SaleBillAmountRow | null; unpaid: string | null; billDisc: string | null; bundles: number | null; cartons: number | null; partyGstin: string | null }>(sql`
+    SELECT o.id, o."totalBundles" AS bundles, o."totalCartons" AS cartons,
       (SELECT r.gst FROM retailers r WHERE r.id = o."retailerId") AS "partyGstin",
       (SELECT sb."lineDiscPct" FROM sale_bills sb WHERE sb."orderId" = o.id AND ${pick} LIMIT 1) AS "billDisc",
       coalesce((SELECT json_agg(json_build_object('artNumber', b."artNumber", 'mrp', b.mrp, 'qty', b.qty, 'disc', b."lineDiscPct",
@@ -53,6 +55,7 @@ export async function loadBillsForPrint(db: DbOrTx, orderIds: number[], opts: { 
       amounts: r.amounts ? amountsFromRow(r.amounts) : null,
       unpaidPaise: r.unpaid == null ? null : Number(r.unpaid),
       bundles: r.bundles == null ? null : Number(r.bundles),
+      cartons: r.cartons == null ? null : Number(r.cartons),
       partyGstin: (r.partyGstin ?? '').trim(),
     }
   }

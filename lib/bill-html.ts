@@ -22,7 +22,7 @@ import { openPrintPreview, type PrintPreviewHandle } from './print-preview'
 import { DEFAULT_BILL_TEMPLATE, normalizeBillTemplate, templateForBill, type BillTemplate } from './bill-template'
 import { amountsFromLines, rupees, type BillAmounts } from './billing/bill-amounts'
 import { hasItemDiscounts, lineDiscOf, ratePaise } from './billing/bill-totals'
-import { cleanBundles } from './billing/bundles'
+import { cleanBundles, cleanCartons, packagesLabel } from './billing/bundles'
 
 // ─── Public interfaces ────────────────────────────────────────────────────────
 
@@ -43,6 +43,8 @@ export interface InvoiceOrder {
   billedAt?:      Date | null
   /** Total bundles (owner, 4 Dec 2026): printed big at the top of every page for the tempo driver. */
   bundles?:       number | null
+  /** Cartons (owner, 5 Dec 2026): printed with the bundles as "7B/2K" (7 bundles, 2 cartons). */
+  cartons?:       number | null
 }
 
 /** One line in the financial invoice — artNumber + MRP + qty */
@@ -166,7 +168,7 @@ function css(isA5: boolean): string {
   .bundles { border: 3px solid #111; border-radius: 4px; padding: 0 ${isA5 ? 7 : 10}px; text-align: center; min-width: ${isA5 ? 58 : 74}px;
              display: flex; flex-direction: column; justify-content: center; }
   .bundles .bl { font-size: ${base - 3}px; font-weight: 900; letter-spacing: 1.5px; line-height: 1; }
-  .bundles .bn { font-size: ${isA5 ? 24 : 32}px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
+  .bundles .bn { font-size: ${isA5 ? 24 : 32}px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
   table { width: 100%; border-collapse: collapse; margin-top: 4px; }
   table.lines { table-layout: fixed; } /* same columns on every page, even the totals-only one */
@@ -243,6 +245,10 @@ function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
   const billNo  = o.order.billNo || o.order.orderNumber || `${String(refDate.getFullYear()).slice(2)}${p2(refDate.getMonth() + 1)}${p2(refDate.getDate())}${p2(refDate.getHours())}${p2(refDate.getMinutes())}${p2(refDate.getSeconds())}`
   const dateStr = `${p2(refDate.getDate())}/${p2(refDate.getMonth() + 1)}/${refDate.getFullYear()}`
   const bundles = cleanBundles(o.order.bundles)
+  const cartons = cleanCartons(o.order.cartons)
+  // Bundles only: "BUNDLES 7" as before. With cartons: "PACKAGES 7B/2K" (or "2K" for cartons only).
+  const packages = cartons ? packagesLabel(bundles, cartons) : bundles ? String(bundles) : ''
+  const packagesTitle = cartons ? 'PACKAGES' : 'BUNDLES'
 
   const v = o.vendor
   const shopLine = [t.address, t.gstin && `GSTIN ${t.gstin}`, t.phone && `Ph ${t.phone}`, t.email].filter(Boolean).map(esc).join(' · ')
@@ -290,7 +296,7 @@ function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
         <div><div class="k">Date</div><div class="v">${dateStr}</div></div>
         <div class="rc-party"><div class="k">Party</div><div class="v">${partyName}</div>${v.area ? `<div class="party-sub">${esc(v.area)}</div>` : ''}</div>
         <div><div class="k">Pairs</div><div class="v">${A.totalQty}</div></div>
-        <div><div class="k">Bundles</div>${bundles ? `<div class="v">${bundles}</div>` : '<div class="rc-blank"></div>'}</div>
+        <div><div class="k">${cartons ? 'Packages' : 'Bundles'}</div>${packages ? `<div class="v">${packages}</div>` : '<div class="rc-blank"></div>'}</div>
         <div style="text-align:right"><div class="k">Amount</div><div class="v">₹${fmt(net)}</div></div>
         <div class="rc-sig">Goods received in good condition<br/>Name, signature &amp; stamp</div>
       </div>
@@ -304,8 +310,8 @@ function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
     <div class="head-r"><div class="doc"><div class="doc-title">${untaxed ? esc(t.untaxedHeading) : 'TAX INVOICE'}</div>
       ${A.taxType === 'inter_state' ? '<div class="doc-badge">OUTSIDE CITY</div>' : ''}
       <div><span class="k">Bill No </span><span class="v">${esc(billNo)}</span><span class="pg"></span></div>
-      <div><span class="k">Date </span><span class="v">${dateStr}</span></div></div>${bundles ? `
-      <div class="bundles"><div class="bl">BUNDLES</div><div class="bn">${bundles}</div></div>` : ''}</div>
+      <div><span class="k">Date </span><span class="v">${dateStr}</span></div></div>${packages ? `
+      <div class="bundles"><div class="bl">${packagesTitle}</div><div class="bn">${packages}</div></div>` : ''}</div>
   </div>
   <div class="party">
     <div><div class="k">Bill to</div>

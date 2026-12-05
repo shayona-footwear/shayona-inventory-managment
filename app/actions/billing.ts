@@ -6,7 +6,7 @@ import type { BillRates } from '@/lib/billing/bill-totals'
 import { applyAdvance } from '@/lib/payments/payments'
 import type { BillTotalsPaise } from '@/lib/billing/bill-totals'
 import { recordReceivedPairs } from '@/lib/billing/received-pairs'
-import { cleanBundles } from '@/lib/billing/bundles'
+import { cleanBundles, cleanCartons } from '@/lib/billing/bundles'
 import { openOrdersForParty, type OpenPartyOrder } from '@/lib/billing/order-match'
 import { assertPickerChoice } from '@/lib/orders/pickers'
 import { editBillByScan, loadBillForEdit, type BillForEdit, type EditedBill } from '@/lib/billing/edit-bill'
@@ -93,7 +93,7 @@ export async function getOpenOrdersForParty(retailerId: string): Promise<OpenPar
  * matchOrderId: bill on the party's open order instead (rules in lib/billing/order-match.ts).
  */
 export async function generateDirectBillFromDraft(
-  draftId: number, header: Partial<DraftHeader>, bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; rates?: BillRates; overrideCredit?: boolean; bundles?: number | null; matchOrderId?: number } = {},
+  draftId: number, header: Partial<DraftHeader>, bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; rates?: BillRates; overrideCredit?: boolean; bundles?: number | null; cartons?: number | null; matchOrderId?: number } = {},
 ): Promise<GeneratedBill> {
   const { isAdmin, ...actor } = await biller()
   if (bill.taxType !== undefined && !isTaxType(bill.taxType)) throw new Error('Unknown bill type.')
@@ -117,7 +117,7 @@ export async function billOrder(
   scannedQrs: string[],
   lines: { artNumber: string; mrp: number; qty: number }[],
   lineDiscPct: number,
-  opts: { taxType?: TaxType; packed?: { itemId: number; qty: number }[]; rates?: BillRates; pickerId?: string; bundles?: number | null } = {},
+  opts: { taxType?: TaxType; packed?: { itemId: number; qty: number }[]; rates?: BillRates; pickerId?: string; bundles?: number | null; cartons?: number | null } = {},
 ): Promise<StockOutCounts & { skipped: number; billNo: string; taxType: TaxType; totals: BillTotalsPaise }> {
   const actor = await biller()
   if (opts.taxType !== undefined && !isTaxType(opts.taxType)) throw new Error('Unknown bill type.')
@@ -134,8 +134,8 @@ export async function billOrder(
     const pickerId = o.pickerId ?? await assertPickerChoice(tx, opts.pickerId)
     if (o.status === 'billed') await cancelSaleBill(tx, actor, orderId, 'billed again')
     // isEmergency is kept: true = billed without the picker (Direct bill icon on Receipts).
-    // Total bundles (optional): printed big on the bill for the tempo driver (owner, 4 Dec 2026).
-    await tx.update(orders).set({ status: 'billed', billerId: actor.id, pickerId, billedAt: sql`now()`, retailerId: o.retailerId, totalBundles: cleanBundles(opts.bundles), updatedAt: sql`now()` })
+    // Total bundles + cartons (optional): printed big on the bill for the tempo driver (owner, 4–5 Dec 2026).
+    await tx.update(orders).set({ status: 'billed', billerId: actor.id, pickerId, billedAt: sql`now()`, retailerId: o.retailerId, totalBundles: cleanBundles(opts.bundles), totalCartons: cleanCartons(opts.cartons), updatedAt: sql`now()` })
       .where(and(eq(orders.id, orderId)))
     // Pairs received per order line; what was not received stays marked on the order.
     if (opts.packed?.length) await recordReceivedPairs(tx, actor, orderId, opts.packed)

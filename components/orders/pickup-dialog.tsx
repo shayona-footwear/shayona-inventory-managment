@@ -11,16 +11,20 @@ import { Phone, Truck } from 'lucide-react'
 import { DialogKeys } from '@/components/dialog-keys'
 import { pickUpBills, setRetailerArea } from '@/app/actions/delivery'
 import { driverAreas, normPlace, suggestDrivers } from '@/lib/delivery/match'
+import { packagesLabel } from '@/lib/billing/bundles'
 import type { DeliveryDriver, DispatchOrder } from '@/lib/delivery/queue'
 
 const MAX_BUNDLES = 999
+
+/** Bundles and cartons one bill goes out as (owner, 5 Dec 2026: shown together as "7B/2K"). */
+export type Packages = { bundles: number; cartons: number }
 
 interface Props {
   bills: DispatchOrder[]
   drivers: DeliveryDriver[]
   onClose: () => void
   /** After saving: the bills picked up now (others were picked up by someone else meanwhile). */
-  onDone: (result: { doneIds: number[]; skipped: number; bundles: Record<number, number>; driverName: string }) => void
+  onDone: (result: { doneIds: number[]; skipped: number; packages: Record<number, Packages>; driverName: string }) => void
   /** A shop's area was saved. */
   onAreaSet: (retailerId: string, area: string) => void
 }
@@ -29,9 +33,11 @@ const place = (b: DispatchOrder) => [b.area, b.city].filter(Boolean).join(', ')
 
 export function PickupDialog({ bills, drivers, onClose, onDone, onAreaSet }: Props) {
   const single = bills.length === 1
-  // The bundles the biller put on the bill, if any (changeable here).
-  const [bundles, setBundles] = useState<Record<number, string>>(() =>
-    Object.fromEntries(bills.map(b => [b.id, b.totalBundles ? String(b.totalBundles) : ''])))
+  // The bundles / cartons the biller put on the bill, if any (changeable here).
+  const [counts, setCounts] = useState<Record<number, { b: string; k: string }>>(() =>
+    Object.fromEntries(bills.map(b => [b.id, { b: b.totalBundles ? String(b.totalBundles) : '', k: b.totalCartons ? String(b.totalCartons) : '' }])))
+  const setCount = (id: number, kind: 'b' | 'k', v: string) =>
+    setCounts(prev => ({ ...prev, [id]: { ...prev[id], [kind]: v.replace(/\D/g, '').slice(0, 3) } }))
   const [driverName, setDriverName] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -44,22 +50,24 @@ export function PickupDialog({ bills, drivers, onClose, onDone, onAreaSet }: Pro
   const others = drivers.filter(d => !suggestedIds.has(d.id))
   const chosen = drivers.find(d => normPlace(d.name) === normPlace(driverName)) ?? null
 
-  const bundleNums = bills.map(b => Number(bundles[b.id]))
-  const goodBundle = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_BUNDLES
-  const bundlesOk = bundleNums.every(goodBundle)
-  const totalBundles = bundleNums.filter(goodBundle).reduce((s, n) => s + n, 0)
-  const missingBundles = bundleNums.filter(n => !goodBundle(n)).length
-  const canConfirm = bundlesOk && driverName.trim() !== '' && !saving
+  // Each bill: bundles and/or cartons (empty = 0), at least one of them.
+  const asNum = (s: string | undefined) => (s ? Number(s) : 0)
+  const packs: Packages[] = bills.map(b => ({ bundles: asNum(counts[b.id]?.b), cartons: asNum(counts[b.id]?.k) }))
+  const goodPack = (p: Packages) => p.bundles + p.cartons >= 1 && p.bundles <= MAX_BUNDLES && p.cartons <= MAX_BUNDLES
+  const packsOk = packs.every(goodPack)
+  const totalLabel = packagesLabel(packs.reduce((s, p) => s + p.bundles, 0), packs.reduce((s, p) => s + p.cartons, 0))
+  const missing = packs.filter(p => !goodPack(p)).length
+  const canConfirm = packsOk && driverName.trim() !== '' && !saving
 
   async function confirm() {
     if (!canConfirm) return
     setSaving(true)
     setError('')
     try {
-      const list = bills.map(b => ({ orderId: b.id, bundles: Number(bundles[b.id]) }))
+      const list = bills.map((b, i) => ({ orderId: b.id, bundles: packs[i].bundles, cartons: packs[i].cartons }))
       const name = chosen?.name ?? driverName.replace(/\s+/g, ' ').trim()
       const doneIds = await pickUpBills(list, name, chosen?.id ?? null)
-      onDone({ doneIds, skipped: bills.length - doneIds.length, bundles: Object.fromEntries(list.map(l => [l.orderId, l.bundles])), driverName: name })
+      onDone({ doneIds, skipped: bills.length - doneIds.length, packages: Object.fromEntries(list.map(l => [l.orderId, { bundles: l.bundles, cartons: l.cartons }])), driverName: name })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.')
       setSaving(false)
@@ -80,35 +88,51 @@ export function PickupDialog({ bills, drivers, onClose, onDone, onAreaSet }: Pro
         )}
 
         <div className="space-y-4">
-          {/* Bundles: one box for one bill, one per bill when several */}
+          {/* Bundles + cartons: two boxes for one bill, two per bill when several. Shown as 7B/2K. */}
           {single ? (
             <div>
-              <label className="block text-xs font-medium mb-1.5" htmlFor="totalBundles">
-                Total No. of Bundles <span className="text-red-500">*</span>
-              </label>
-              <input id="totalBundles" type="number" inputMode="numeric" min="1" max={MAX_BUNDLES} required
-                value={bundles[bills[0].id]} onChange={e => setBundles({ [bills[0].id]: e.target.value })}
-                placeholder="e.g. 5" className={inputCls} />
+              <p className="text-xs font-medium mb-1.5">Bundles / cartons <span className="text-red-500">*</span> <span className="font-normal text-muted-foreground">(at least one)</span></p>
+              <div className="flex items-center gap-3">
+                <label className="flex flex-1 items-center gap-2 text-xs text-muted-foreground" htmlFor="totalBundles">
+                  Bundles
+                  <input id="totalBundles" type="number" inputMode="numeric" min="0" max={MAX_BUNDLES}
+                    value={counts[bills[0].id].b} onChange={e => setCount(bills[0].id, 'b', e.target.value)}
+                    placeholder="—" className={`${inputCls} text-center text-base font-bold`} />
+                </label>
+                <label className="flex flex-1 items-center gap-2 text-xs text-muted-foreground" htmlFor="totalCartons">
+                  Cartons
+                  <input id="totalCartons" type="number" inputMode="numeric" min="0" max={MAX_BUNDLES}
+                    value={counts[bills[0].id].k} onChange={e => setCount(bills[0].id, 'k', e.target.value)}
+                    placeholder="—" className={`${inputCls} text-center text-base font-bold`} />
+                </label>
+              </div>
+              {totalLabel && <p className="mt-1.5 text-right text-sm font-bold tabular-nums" aria-live="polite">{totalLabel}</p>}
             </div>
           ) : (
             <div>
-              <p className="text-xs font-medium mb-1.5">Bundles per bill <span className="text-red-500">*</span></p>
+              <p className="text-xs font-medium mb-1.5">Bundles / cartons per bill <span className="text-red-500">*</span></p>
               <div className="rounded-xl border border-border divide-y divide-border">
+                <div className="flex items-center gap-2 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <span className="flex-1">Bill</span><span className="w-14 text-center">Bundles</span><span className="w-14 text-center">Cartons</span>
+                </div>
                 {bills.map(b => (
-                  <label key={b.id} className="flex items-center gap-3 px-3 py-2">
+                  <div key={b.id} className="flex items-center gap-2 px-3 py-2">
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm">{b.shopkeeperName}</span>
                       <span className="block truncate text-[11px] text-muted-foreground">{[b.orderNumber, place(b)].filter(Boolean).join(' · ')}</span>
                     </span>
-                    <input type="number" inputMode="numeric" min="1" max={MAX_BUNDLES} required aria-label={`Bundles for ${b.shopkeeperName}`}
-                      value={bundles[b.id]} onChange={e => setBundles(prev => ({ ...prev, [b.id]: e.target.value }))}
-                      placeholder="—" className="w-20 rounded-lg border border-border bg-card px-2 py-1.5 text-sm text-right focus:outline-none focus:ring-2 focus:ring-orange-500" />
-                  </label>
+                    <input type="number" inputMode="numeric" min="0" max={MAX_BUNDLES} aria-label={`Bundles for ${b.shopkeeperName}`}
+                      value={counts[b.id].b} onChange={e => setCount(b.id, 'b', e.target.value)}
+                      placeholder="—" className="w-14 rounded-lg border border-border bg-card px-1 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-orange-500" />
+                    <input type="number" inputMode="numeric" min="0" max={MAX_BUNDLES} aria-label={`Cartons for ${b.shopkeeperName}`}
+                      value={counts[b.id].k} onChange={e => setCount(b.id, 'k', e.target.value)}
+                      placeholder="—" className="w-14 rounded-lg border border-border bg-card px-1 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-orange-500" />
+                  </div>
                 ))}
-                {/* What the driver loads: the sum of the bundles typed (bills left empty are counted when filled) */}
+                {/* What the driver loads: the sum typed (bills left empty are counted when filled) */}
                 <div className="flex items-center gap-3 bg-muted/40 px-3 py-2">
-                  <span className="flex-1 text-sm font-semibold">Total{missingBundles > 0 && <span className="ml-1 text-[11px] font-normal text-muted-foreground">({missingBundles} bill{missingBundles === 1 ? '' : 's'} still empty)</span>}</span>
-                  <span className="shrink-0 whitespace-nowrap text-right text-base font-bold tabular-nums" aria-live="polite">{totalBundles} <span className="text-xs font-medium text-muted-foreground">bundles</span></span>
+                  <span className="flex-1 text-sm font-semibold">Total{missing > 0 && <span className="ml-1 text-[11px] font-normal text-muted-foreground">({missing} bill{missing === 1 ? '' : 's'} still empty)</span>}</span>
+                  <span className="shrink-0 whitespace-nowrap text-right text-base font-bold tabular-nums" aria-live="polite">{totalLabel || '—'}</span>
                 </div>
               </div>
             </div>
@@ -160,7 +184,7 @@ export function PickupDialog({ bills, drivers, onClose, onDone, onAreaSet }: Pro
           </button>
           <button type="button" data-primary onClick={confirm} disabled={!canConfirm}
             className="flex-1 rounded-lg bg-orange-500 px-4 py-2 text-sm font-medium text-white hover:bg-orange-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
-            {saving ? 'Saving…' : single ? 'Confirm Pick Up' : `Pick up ${bills.length} bills${bundlesOk ? ` · ${totalBundles} bundles` : ''}`}
+            {saving ? 'Saving…' : single ? 'Confirm Pick Up' : `Pick up ${bills.length} bills${packsOk && totalLabel ? ` · ${totalLabel}` : ''}`}
           </button>
         </div>
       </div>
