@@ -8,9 +8,10 @@
 import { useState, useTransition } from 'react'
 import { DialogKeys } from '@/components/dialog-keys'
 import { PartyPicker } from './party-picker'
-import { recordCollectionAction } from '@/app/actions/collections'
 import { formatRs } from '@/lib/billing/bill-amounts'
 import { toPaise } from '@/lib/billing/bill-totals'
+import { putItem, removeItem, uuid, type OutboxItem } from '@/lib/outbox'
+import { sendItem } from '@/lib/outbox-send'
 import type { PartyChoice } from '@/lib/payments/queries'
 import type { RecordedCollection } from '@/lib/payments/collections'
 import type { CollectMode } from '@/lib/payments/receipt-message'
@@ -19,13 +20,6 @@ import { dayText, istToday } from './print'
 const MODES: Array<{ id: CollectMode; label: string }> = [{ id: 'cash', label: 'Cash' }, { id: 'upi', label: 'UPI' }, { id: 'cheque', label: 'Cheque' }]
 const inputCls = 'mt-1 h-12 w-full rounded-xl border border-border bg-background px-3 text-base focus:outline-none focus:ring-2 focus:ring-ring'
 
-function uuid(): string {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  const b = crypto.getRandomValues(new Uint8Array(16))
-  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80
-  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
-}
 function paiseOf(text: string): number | null {
   const t = text.replace(/,/g, '').trim()
   if (!t) return null
@@ -39,11 +33,14 @@ export function messageLine(r: Pick<RecordedCollection, 'messageStatus' | 'toAdd
   return `Receipt email is going to ${r.toAddress}.`
 }
 
-export function CollectPayment({ parties, initialPartyId, onClose, onSaved }: {
+export function CollectPayment({ userId, parties, initialPartyId, onClose, onSaved }: {
+  /** The phone's outbox belongs to this user (lib/outbox.ts). */
+  userId: string
   parties: PartyChoice[]
   initialPartyId?: string | null
   onClose: () => void
-  onSaved: (r: RecordedCollection) => void
+  /** Sent, or saved on the phone to send later. */
+  onSaved: () => void
 }) {
   const [clientId, setClientId] = useState(uuid)
   const [party, setParty] = useState<PartyChoice | null>(() => parties.find((p) => p.id === initialPartyId) ?? null)
@@ -56,33 +53,49 @@ export function CollectPayment({ parties, initialPartyId, onClose, onSaved }: {
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<RecordedCollection | null>(null)
+  /** Saved on the phone, not sent yet. */
+  const [waiting, setWaiting] = useState<{ partyName: string; amountPaise: number; mode: CollectMode; message: string; signIn: boolean } | null>(null)
   const [saving, start] = useTransition()
 
   const amountPaise = paiseOf(amount)
   const problem = !party ? 'Choose the party.'
     : !amountPaise ? 'Type the amount.'
-      : mode === 'cheque' && (!chequeNo.trim() || !chequeBank.trim()) ? 'Type the cheque number and bank.'
+      : mode === 'cheque' && (!chequeNo.trim() || !chequeBank.trim() || !chequeDate) ? 'Type the cheque number, date and bank.'
         : ''
 
+  // Saved on the phone first, then sent: with no signal it waits in the outbox and goes by itself
+  // (components/outbox-sync.tsx). The phone's time is the day the money was taken.
   const save = () => {
-    if (problem || saving) { setError(problem); return }
+    if (problem || saving || !party || !amountPaise) { setError(problem); return }
     setError('')
+    const item: OutboxItem = {
+      clientId, kind: 'collection', savedAt: Date.now(), label: party.name, summary: `${formatRs(amountPaise)} ${mode.toUpperCase()}`, status: 'waiting',
+      payload: {
+        clientId, savedBy: userId, collectedAt: Date.now(), retailerId: party.id, mode, amountPaise,
+        chequeNo: mode === 'cheque' ? chequeNo : undefined, chequeBank: mode === 'cheque' ? chequeBank : undefined,
+        chequeDate: mode === 'cheque' ? chequeDate : undefined, reference: mode === 'upi' ? reference : undefined, note,
+      },
+    }
+    const kept = putItem(userId, item)
     start(async () => {
-      try {
-        const r = await recordCollectionAction({
-          clientId, retailerId: party!.id, mode, amountPaise,
-          chequeNo: mode === 'cheque' ? chequeNo : undefined, chequeBank: mode === 'cheque' ? chequeBank : undefined,
-          chequeDate: mode === 'cheque' ? chequeDate : undefined, reference: mode === 'upi' ? reference : undefined, note,
-        })
-        setSaved(r)
-        onSaved(r)
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'Not saved. Check the connection and try again.')
+      const o = await sendItem(userId, item)
+      if (o.state === 'sent') {
+        setSaved(o.value as RecordedCollection)
+        onSaved()
+      } else if (o.state === 'refused') {
+        // He is here: show why and let him correct it (nothing was saved on the server).
+        removeItem(userId, clientId)
+        setError(o.message)
+      } else if (kept) {
+        setWaiting({ partyName: party.name, amountPaise, mode, message: o.message, signIn: o.signIn })
+        onSaved()
+      } else {
+        setError('No signal, and this phone would not keep it (storage full or private window). Write it down and save it again later.')
       }
     })
   }
   const another = () => {
-    setClientId(uuid()); setSaved(null); setParty(null); setAmount(''); setChequeNo(''); setChequeBank('')
+    setClientId(uuid()); setSaved(null); setWaiting(null); setParty(null); setAmount(''); setChequeNo(''); setChequeBank('')
     setChequeDate(istToday()); setReference(''); setNote(''); setMode('cash'); setError('')
   }
 
@@ -96,7 +109,24 @@ export function CollectPayment({ parties, initialPartyId, onClose, onSaved }: {
           <button type="button" onClick={onClose} aria-label="Close" className="flex h-10 w-10 items-center justify-center rounded-lg border border-border hover:bg-muted">✕</button>
         </div>
 
-        {saved ? (
+        {waiting ? (
+          <div className="flex-1 space-y-4 overflow-y-auto p-4">
+            <div role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/30">
+              <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">Saved on this phone — not sent yet</p>
+              <p className="mt-1 text-2xl font-bold tabular-nums">{formatRs(waiting.amountPaise)}</p>
+              <p className="mt-1 text-sm" data-no-translate>{waiting.partyName}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">{`${waiting.mode.toUpperCase()} · ${dayText(istToday())}`}</p>
+            </div>
+            <p className="text-sm">{waiting.signIn
+              ? 'Sign in again and it will be sent. The receipt number and the shopkeeper\'s receipt come then.'
+              : 'It will send itself when the phone has signal. The receipt number and the shopkeeper\'s receipt come then.'}</p>
+            <p className="text-xs text-muted-foreground">Do not clear this browser&apos;s data until it is sent.</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={another} className="h-12 rounded-xl bg-primary text-sm font-bold text-primary-foreground">Collect another</button>
+              <button type="button" onClick={onClose} className="h-12 rounded-xl border border-border text-sm font-semibold hover:bg-muted">Done</button>
+            </div>
+          </div>
+        ) : saved ? (
           <div className="flex-1 space-y-4 overflow-y-auto p-4">
             <div role="status" className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950/30">
               <p className="text-sm text-emerald-900 dark:text-emerald-200">{saved.repeated ? 'Already saved (nothing new)' : 'Saved — hand this money to the office'}</p>
@@ -150,7 +180,7 @@ export function CollectPayment({ parties, initialPartyId, onClose, onSaved }: {
               <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} className={inputCls} />
             </label>
 
-            <p className="text-xs text-muted-foreground">Saved for today. It cannot be changed afterwards — check the amount. The shopkeeper gets a receipt.</p>
+            <p className="text-xs text-muted-foreground">It cannot be changed afterwards — check the amount. The shopkeeper gets a receipt. No signal? It is kept on the phone and sent later.</p>
             {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
             <div className="sticky bottom-0 -mx-4 border-t border-border bg-card px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3">
               <button type="submit" data-primary disabled={saving}

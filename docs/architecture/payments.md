@@ -164,6 +164,13 @@ Bill template → Credit note numbers).
   unchanged.
 - Cost: record 1 transaction, 6 statements (+2 for the email afterwards); accept ~8; not handed
   over 5; the list 1 query (≤ 300 rows, `payments_collected_idx`).
+- **No signal** (owner, 6 Dec 2026): Collect saves to the phone's outbox first (`lib/outbox.ts`,
+  localStorage, one list per user), then sends (`sendCollectionAction` answers sent / try later /
+  refused instead of throwing). `components/outbox-sync.tsx` sends what waits when the app opens,
+  comes online or comes to the front, and once a minute only while something waits; a badge shows
+  "n waiting" / "n not accepted". The day of the money is the phone's (`collectedAt`; at most 7
+  days back, never ahead); a late one also lists on the day it arrived, marked "Sent late". The
+  salesman's Payments page saves itself for offline once a day (`lib/offline-page.ts`).
 
 ## Screens — `/payments` (`payments.view`: admin, accountant, salesman; record: admin, accountant)
 

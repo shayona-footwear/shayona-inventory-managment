@@ -72,6 +72,21 @@ describe('salesman collections (integration)', { skip: !harnessEnabled() && 'set
     await healthy()
   })
 
+  test('sent later from the phone: the phone\'s day (up to 7 days), never ahead; it also lists on the day it arrived', async () => {
+    const twoDaysAgo = Date.now() - 2 * 86_400_000
+    const late = await collect({ retailerId: 'C1', amountPaise: 22200, collectedAt: twoDaysAgo })
+    assert.equal(late.receivedOn, istDay(twoDaysAgo))
+    const ahead = await collect({ retailerId: 'C1', amountPaise: 22300, collectedAt: Date.now() + 3 * 86_400_000 })
+    assert.equal(ahead.receivedOn, today, 'a clock running ahead counts as now')
+    await assert.rejects(collect({ retailerId: 'C1', amountPaise: 22400, collectedAt: Date.now() - 8 * 86_400_000 }), /more than 7 days/)
+    const arrivedToday = await listCollections(h.db, { day: today, salesmanId: 'u-sales' })
+    assert.ok(arrivedToday.some((x) => x.paymentId === late.paymentId), 'arrived today: on today\'s list')
+    const takenThatDay = await listCollections(h.db, { day: istDay(twoDaysAgo), salesmanId: 'u-sales' })
+    assert.ok(takenThatDay.some((x) => x.paymentId === late.paymentId), 'and on the day it was taken')
+    await h.db.transaction((tx) => notHandedOver(tx, acct, late.paymentId, 'test row'))
+    await h.db.transaction((tx) => notHandedOver(tx, acct, ahead.paymentId, 'test row'))
+  })
+
   test('a party without email: still queued while testing (shop inbox); "bank" mode refused', async () => {
     const r = await collect({ retailerId: 'C2', amountPaise: 10000 })
     assert.equal(r.messageStatus, 'queued')
@@ -173,7 +188,7 @@ describe('salesman collections (integration)', { skip: !harnessEnabled() && 'set
   test('lists: the salesman sees his own day; the office sees all / waiting; cheque lists leave them out', async () => {
     const mine = await listCollections(h.db, { day: today, salesmanId: 'u-sales' })
     assert.ok(mine.length >= 6)
-    assert.ok(mine.every((x) => x.salesmanId === 'u-sales' && x.receivedOn === today))
+    assert.ok(mine.every((x) => x.salesmanId === 'u-sales' && (x.receivedOn === today || istDay(Date.parse(x.createdAt)) === today)))
     assert.ok(mine.some((x) => x.message?.kind === 'correction'))
     const other = await listCollections(h.db, { day: today, salesmanId: 'u-acct' })
     assert.equal(other.length, 0)

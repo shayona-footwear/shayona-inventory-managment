@@ -86,13 +86,27 @@ async function queueMessage(tx: Tx, paymentId: number, kind: 'receipt' | 'correc
   return { messageId: Number(row.id), status, toAddress: to, testInbox: test }
 }
 
+/** How long a collection may wait on a phone without signal. */
+export const MAX_WAIT_DAYS = 7
+
+/**
+ * The day the money was taken: the phone's clock when the salesman saved it (it may reach the server
+ * later, sent from the phone's outbox), never ahead of now and at most MAX_WAIT_DAYS back. Anything
+ * else the screen sends is ignored, so a salesman cannot date money back or forward.
+ */
+export function collectedDay(collectedAt: unknown, now = Date.now()): string {
+  const t = Number(collectedAt)
+  if (!Number.isFinite(t) || t <= 0 || t > now) return istDay(now)
+  if (now - t > MAX_WAIT_DAYS * 86_400_000) throw new Error(`Saved on the phone more than ${MAX_WAIT_DAYS} days ago: give it to the office by hand.`)
+  return istDay(t)
+}
+
 /** The salesman records money handed to him at the shop. 6 statements, one transaction. */
 export async function recordCollection(tx: Tx, actor: Actor, raw: unknown, now = Date.now()): Promise<RecordedCollection> {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const mode = r.mode as CollectMode
   if (!COLLECT_MODES.includes(mode)) throw new Error('Choose how it was paid: cash, UPI or cheque.')
-  // Always today (IST): a salesman cannot date money back or forward.
-  const p = cleanPaymentInput({ ...r, receivedOn: istDay(now), allocations: [], discounts: [], into: undefined })
+  const p = cleanPaymentInput({ ...r, receivedOn: collectedDay(r.collectedAt, now), allocations: [], discounts: [], into: undefined })
   const party = await lockPartyForMessage(tx, p.retailerId)
 
   const prev = (await tx.execute<{ id: string; receiptNo: string; retailerId: string; amountPaise: string; receivedOn: string; mode: CollectMode; m: string | null; ms: MessageStatus | null; mt: string | null; mi: boolean | null }>(sql`
@@ -248,7 +262,8 @@ export interface CollectionRow {
 }
 
 /**
- * Salesman collections of one day (or, `pendingOnly`, every one not yet accepted), newest first.
+ * Salesman collections of one day — collected that day or arriving late from a phone that day — (or,
+ * `pendingOnly`, every one not yet accepted), newest first.
  * `salesmanId` limits it to one salesman (his own screen). 1 query, at most 300 rows.
  */
 export async function listCollections(db: DbOrTx, o: { day: string; salesmanId?: string; pendingOnly?: boolean }): Promise<CollectionRow[]> {
@@ -264,7 +279,10 @@ export async function listCollections(db: DbOrTx, o: { day: string; salesmanId?:
     JOIN retailers r ON r.id = p."retailerId"
     LEFT JOIN receipt_slips s ON s.id = p."slipId"
     WHERE p.source = 'salesman'
-      AND ${o.pendingOnly ? sql`p.status = 'pending'` : sql`p."receivedOn" = ${o.day}::date`}
+      -- A day: collected that day, or collected earlier and sent from a phone's outbox that day.
+      AND ${o.pendingOnly ? sql`p.status = 'pending'` : sql`(p."receivedOn" = ${o.day}::date
+        OR (p."receivedOn" BETWEEN ${o.day}::date - ${MAX_WAIT_DAYS}::int AND ${o.day}::date - 1
+            AND (p."createdAt" AT TIME ZONE 'Asia/Kolkata')::date = ${o.day}::date))`}
       AND ${o.salesmanId ? sql`p."collectedBy" = ${o.salesmanId}` : sql`true`}
     ORDER BY p."receivedOn" DESC, p.id DESC
     LIMIT 300`)).rows

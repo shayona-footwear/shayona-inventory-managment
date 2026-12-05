@@ -20,6 +20,6 @@ export default async function Payments() {
     withDbRetry(() => listPartyChoices(db)),
     withDbRetry(() => listBanks(db, { activeOnly: true })),
   ])
-  return <PaymentsPage initialOutstanding={outstanding} parties={parties} banks={banks} canRecord={canRecord}
+  return <PaymentsPage userId={u.id} initialOutstanding={outstanding} parties={parties} banks={banks} canRecord={canRecord}
     canCollect={hasPermission(u.roles, 'payments.collect')} />
 }

@@ -13,6 +13,7 @@ import {
   type MessageStatus, type RecordedCollection,
 } from '@/lib/payments/collections'
 import type { PartySummary } from '@/lib/payments/payments'
+import { assertSavedBy, sendFailure, type SendResult } from '@/lib/outbox-server'
 import type { SlipInto } from '@/lib/payments/slips'
 
 const actorOf = (u: { id: string; name: string }) => ({ id: u.id, name: u.name })
@@ -30,11 +31,17 @@ const sendLater = (messageId: number | null, status: MessageStatus | null) => {
   }
 }
 
-export async function recordCollectionAction(input: unknown): Promise<RecordedCollection> {
-  const u = await requirePermission('payments.collect')
-  const r = await db.transaction((tx) => recordCollection(tx, actorOf(u), input))
-  if (!r.repeated) sendLater(r.messageId, r.messageStatus)
-  return r
+/** From the phone's outbox (lib/outbox.ts): answers instead of throwing (lib/outbox-server.ts). */
+export async function sendCollectionAction(input: unknown): Promise<SendResult<RecordedCollection>> {
+  try {
+    const u = await requirePermission('payments.collect')
+    assertSavedBy(u, input)
+    const r = await db.transaction((tx) => recordCollection(tx, actorOf(u), input))
+    if (!r.repeated) sendLater(r.messageId, r.messageStatus)
+    return { ok: true, value: r }
+  } catch (e) {
+    return sendFailure(e)
+  }
 }
 
 export async function acceptCollectionAction(paymentId: number, into: SlipInto, day: string): Promise<{ receiptNo: string; slipNo: string; allocatedPaise: number; party: PartySummary }> {

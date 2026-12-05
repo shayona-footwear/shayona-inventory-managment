@@ -6,9 +6,11 @@
 // counted; the shopkeeper is sent a correction) and Resend for a receipt that did not go.
 // One GET per load (/api/payments?view=collections); actions update the list in place.
 
-import { useCallback, useEffect, useMemo, useState, useTransition } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { acceptCollectionAction, notHandedOverAction, resendMessageAction } from '@/app/actions/collections'
 import { formatRs } from '@/lib/billing/bill-amounts'
+import { onOutboxChange, readOutbox, removeItem, type OutboxItem } from '@/lib/outbox'
+import { flushOutbox } from '@/lib/outbox-send'
 import type { CollectionRow, MessageStatus } from '@/lib/payments/collections'
 import type { BankAccount, SlipInto } from '@/lib/payments/slips'
 import { dayText, istToday } from './print'
@@ -26,6 +28,7 @@ const MSG: Record<MessageStatus, { label: string; cls: string }> = {
   no_address: { label: 'No email', cls: 'text-amber-700 dark:text-amber-400' },
 }
 const timeText = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
+const istDayOf = (ms: number) => new Date(ms + 5.5 * 3600_000).toISOString().slice(0, 10)
 
 async function getJson<T>(url: string): Promise<T> {
   const r = await fetch(url, { cache: 'no-store' })
@@ -47,7 +50,9 @@ function totalsOf(rows: CollectionRow[]): Totals {
   return t
 }
 
-export function CollectionsTab({ banks, office, version, onCollect, onChanged }: {
+export function CollectionsTab({ userId, banks, office, version, onCollect, onChanged }: {
+  /** Whose phone outbox to show (collections saved here, not sent yet). */
+  userId: string
   banks: BankAccount[]
   /** The office (payments.record): every salesman, with Accept / Not handed over / Resend. */
   office: boolean
@@ -61,14 +66,32 @@ export function CollectionsTab({ banks, office, version, onCollect, onChanged }:
   const [rows, setRows] = useState<CollectionRow[] | null>(null)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(false)
+  const [onPhone, setOnPhone] = useState<OutboxItem[]>([])
+  const [sending, setSending] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true); setErr('')
     try {
       setRows(await getJson<CollectionRow[]>(`/api/payments?view=collections&date=${day}${pendingOnly ? '&pending=1' : ''}`))
-    } catch (e) { setErr(e instanceof Error ? e.message : 'Could not load.') } finally { setLoading(false) }
+    } catch (e) {
+      setErr(navigator.onLine === false ? 'No signal: showing only what is saved on this phone.' : e instanceof Error ? e.message : 'Could not load.')
+    } finally { setLoading(false) }
   }, [day, pendingOnly])
   useEffect(() => { void load() }, [load, version])
+
+  // The phone's outbox: when something on it was sent, the list is loaded again (1 query).
+  const phoneCount = useRef(0)
+  useEffect(() => {
+    const read = () => {
+      const mine = readOutbox(userId).filter((x) => x.kind === 'collection')
+      if (mine.length < phoneCount.current) void load()
+      phoneCount.current = mine.length
+      setOnPhone(mine)
+    }
+    read()
+    return onOutboxChange(read)
+  }, [userId, load])
+  const sendNow = async () => { setSending(true); try { await flushOutbox(userId) } finally { setSending(false) } }
 
   const totals = useMemo(() => totalsOf(rows ?? []), [rows])
   const bySalesman = useMemo(() => {
@@ -103,6 +126,34 @@ export function CollectionsTab({ banks, office, version, onCollect, onChanged }:
           <button type="button" onClick={onCollect} className="h-10 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">+ Collect</button>
         )}
       </div>
+
+      {onPhone.length > 0 && (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/30">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="flex-1 text-sm font-semibold text-amber-900 dark:text-amber-200">On this phone, not sent yet</p>
+            {onPhone.some((x) => x.status === 'waiting') && (
+              <button type="button" onClick={() => void sendNow()} disabled={sending} className="h-9 rounded-lg border border-amber-400 px-3 text-sm font-semibold disabled:opacity-50 dark:border-amber-700">
+                {sending ? 'Sending…' : 'Send now'}
+              </button>
+            )}
+          </div>
+          <ul className="mt-2 space-y-1">
+            {onPhone.map((x) => (
+              <li key={x.clientId} className="flex flex-wrap items-center gap-x-2 text-sm">
+                <span className="font-medium" data-no-translate>{x.label}</span>
+                <span className="tabular-nums">{x.summary}</span>
+                <span className="text-xs text-muted-foreground">{`saved ${dayText(istDayOf(x.savedAt))} ${timeText(new Date(x.savedAt).toISOString())}`}</span>
+                {x.status === 'refused' ? (
+                  <>
+                    <span className="basis-full text-xs text-red-600 dark:text-red-400">{`Not accepted: ${x.error ?? ''}`}</span>
+                    <button type="button" onClick={() => removeItem(userId, x.clientId)} className="text-xs font-semibold underline">Remove from phone</button>
+                  </>
+                ) : <span className="text-xs text-amber-800 dark:text-amber-300">waiting</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {rows?.some((r) => r.message?.testInbox) && (
         <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
@@ -197,6 +248,9 @@ function CollectionItem({ r, office, banks, onDone }: { r: CollectionRow; office
             {r.mode === 'cheque' && ` no. ${r.chequeNo}, ${r.chequeBank}${r.chequeDate ? `, ${dayText(r.chequeDate)}` : ''}`}
             {r.mode === 'upi' && r.reference && ` ref ${r.reference}`}
           </p>
+          {istDayOf(Date.parse(r.createdAt)) > r.receivedOn && (
+            <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">{`Sent late from the phone: taken ${dayText(r.receivedOn)}, arrived ${dayText(istDayOf(Date.parse(r.createdAt)))}`}</p>
+          )}
           {r.note && <p className="text-xs text-muted-foreground">{r.note}</p>}
           {r.status === 'returned' && r.reason && <p className="text-xs text-red-600 dark:text-red-400">{`Reason: ${r.reason}`}</p>}
           {r.status === 'active' && r.slipNo && <p className="text-xs text-muted-foreground">{`On slip ${r.slipNo}${r.countedOn ? `, ${dayText(r.countedOn)}` : ''}`}</p>}

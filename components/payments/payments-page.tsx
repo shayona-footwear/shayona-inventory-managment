@@ -26,6 +26,7 @@ import { BankStatementTab } from './bank-statement-tab'
 import { RecordPayment } from './record-payment'
 import { CollectPayment } from './collect-payment'
 import { CollectionsTab } from './collections-tab'
+import { savePageForOffline } from '@/lib/offline-page'
 import { dayText, istToday, printSlip, printStatement, statementText, whatsappLink } from './print'
 import type { BankAccount, SlipInto, SlipView } from '@/lib/payments/slips'
 
@@ -53,7 +54,8 @@ function fyStart(iso: string): string {
   return `${m >= 4 ? y : y - 1}-04-01`
 }
 
-export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecord, canCollect }: {
+export function PaymentsPage({ userId, initialOutstanding, parties, banks = [], canRecord, canCollect }: {
+  userId: string
   /** Null for a salesman (no Outstanding tab). */
   initialOutstanding: OutstandingPage | null; parties: PartyChoice[]; banks?: BankAccount[]; canRecord: boolean; canCollect: boolean
 }) {
@@ -62,6 +64,8 @@ export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecor
   useTabKeys(tabs.map((t) => ({ value: t, label: LABEL[t] })), setTab, { group: 'Payments tabs' })
   const [recordFor, setRecordFor] = useState<{ partyId: string | null; into?: SlipInto; date?: string } | null>(null)
   const [collecting, setCollecting] = useState(false)
+  // A salesman can open Payments and Collect with no signal (the party list is as of the saved copy).
+  useEffect(() => { if (canCollect && !canRecord) savePageForOffline('/payments') }, [canCollect, canRecord])
   const [statementParty, setStatementParty] = useState<PartyChoice | null>(null)
   // A reload keeps the party whose statement is open (?party=<id>).
   useUrlScreen('party', statementParty?.id ?? '',
@@ -103,7 +107,7 @@ export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecor
 
       {tab === 'outstanding' && initialOutstanding && <OutstandingTab initial={initialOutstanding} version={version} canRecord={canRecord}
         onStatement={openStatement} onRecord={(id) => setRecordFor({ partyId: id })} />}
-      {tab === 'collections' && <CollectionsTab banks={banks} office={canRecord} version={version}
+      {tab === 'collections' && <CollectionsTab userId={userId} banks={banks} office={canRecord} version={version}
         onCollect={canCollect ? () => setCollecting(true) : undefined} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'slips' && <SlipsTab banks={banks} version={version} canRecord={canRecord}
         onAdd={(into, date) => setRecordFor({ partyId: null, into, date })} onChanged={() => setVersion((v) => v + 1)} />}
@@ -114,7 +118,7 @@ export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecor
       {tab === 'statement' && <StatementTab parties={parties} party={statementParty} onParty={setStatementParty} version={version} />}
 
       {collecting && (
-        <CollectPayment parties={parties} initialPartyId={statementParty?.id ?? null}
+        <CollectPayment userId={userId} parties={parties} initialPartyId={statementParty?.id ?? null}
           onClose={() => setCollecting(false)} onSaved={() => setVersion((v) => v + 1)} />
       )}
       {recordFor && (
