@@ -4,6 +4,7 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { cleanAreas, driverAreas, normPlace, placeMatch, suggestDrivers } from '../../lib/delivery/match'
 import { cleanPickup } from '../../lib/delivery/dispatch'
+import { cleanCartons, packagesLabel } from '../../lib/billing/bundles'
 
 const ramesh = { id: 1, name: 'Ramesh', phone: '98250 11111', areas: ['Varachha', 'Kapodra'] }
 const suresh = { id: 2, name: 'Suresh', phone: '', areas: ['varachha road', 'Katargam'] }
@@ -56,12 +57,29 @@ describe('delivery partner suggestions', () => {
 })
 
 describe('pick up checks', () => {
-  test('a driver and whole bundles 1–999 per bill are required', () => {
-    assert.deepEqual(cleanPickup([{ orderId: 5, bundles: 3 }], '  Ramesh  bhai '), { bills: [{ orderId: 5, bundles: 3 }], driverName: 'Ramesh bhai' })
+  test('a driver and, per bill, whole bundles and/or cartons (at least one) are required', () => {
+    assert.deepEqual(cleanPickup([{ orderId: 5, bundles: 3 }], '  Ramesh  bhai '), { bills: [{ orderId: 5, bundles: 3, cartons: 0 }], driverName: 'Ramesh bhai' })
+    // Cartons only, or both (owner, 5 Dec 2026: "7B/2K").
+    assert.deepEqual(cleanPickup([{ orderId: 5, bundles: 0, cartons: 2 }, { orderId: 6, bundles: 7, cartons: 2 }], 'Ramesh').bills,
+      [{ orderId: 5, bundles: 0, cartons: 2 }, { orderId: 6, bundles: 7, cartons: 2 }])
     assert.throws(() => cleanPickup([{ orderId: 5, bundles: 3 }], '  '), /driver/)
     assert.throws(() => cleanPickup([], 'Ramesh'), /at least one bill/)
-    assert.throws(() => cleanPickup([{ orderId: 5, bundles: 0 }], 'Ramesh'), /Bundles/)
-    assert.throws(() => cleanPickup([{ orderId: 5, bundles: 1.5 }], 'Ramesh'), /Bundles/)
+    assert.throws(() => cleanPickup([{ orderId: 5, bundles: 0 }], 'Ramesh'), /bundles or cartons/)
+    assert.throws(() => cleanPickup([{ orderId: 5, bundles: 0, cartons: 0 }], 'Ramesh'), /bundles or cartons/)
+    assert.throws(() => cleanPickup([{ orderId: 5, bundles: 1.5 }], 'Ramesh'), /whole numbers/)
+    assert.throws(() => cleanPickup([{ orderId: 5, bundles: 1, cartons: -1 }], 'Ramesh'), /whole numbers/)
     assert.throws(() => cleanPickup([{ orderId: 5, bundles: 1 }, { orderId: 5, bundles: 2 }], 'Ramesh'), /twice/)
+  })
+})
+
+describe('bundles and cartons label', () => {
+  test('"7B/2K": bundles B, cartons K, either alone, nothing when neither', () => {
+    assert.equal(packagesLabel(7, 2), '7B/2K')
+    assert.equal(packagesLabel(7, null), '7B')
+    assert.equal(packagesLabel(0, 2), '2K')
+    assert.equal(packagesLabel('3', '1'), '3B/1K')
+    assert.equal(packagesLabel(null, 0), '')
+    assert.equal(cleanCartons(''), null)
+    assert.equal(cleanCartons(5000), 999)
   })
 })

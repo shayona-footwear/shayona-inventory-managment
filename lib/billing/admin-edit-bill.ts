@@ -27,7 +27,7 @@ import { assertPickerChoice } from '@/lib/orders/pickers'
 import { stampBillLineHsn } from './bill-number'
 import { createDraft, loadDraft, postOrderScans, releaseOrderScans, type DraftDetail, type DraftHeader, type StockOutCounts } from './bill-stock'
 import { readBoxLabel } from './box-label'
-import { cleanBundles } from './bundles'
+import { cleanBundles, cleanCartons } from './bundles'
 import { handRemainder, reattachAmounts, rebuildBillLines, type EditLine } from './bill-edit'
 import { cancelSaleBill, cleanWalkIn, freezeSaleBill, isTaxType, notInMasterMessage, type BillParty, type TaxType, type WalkIn } from './sale-bill'
 import { cleanLineDiscounts, lineDiscKey, type BillRates, type BillTotalsPaise } from './bill-totals'
@@ -53,6 +53,8 @@ export interface BillEditInfo {
   walkIn: { name: string; phone: string; paidMode: 'cash' | 'upi'; discountPct: number } | null
   /** Total bundles printed on the bill (orders."totalBundles"); null = none given. */
   bundles: number | null
+  /** Cartons next to the bundles (orders."totalCartons", migration 0030); null = none given. */
+  cartons: number | null
 }
 
 export interface BillEditOpen {
@@ -92,7 +94,7 @@ function handLines(remainder: EditLine[], typed: DraftManualLine[]): DraftManual
 export async function openAdminBillEdit(db: DbOrTx, actor: Actor, orderId: number): Promise<BillEditOpen> {
   const r = (await db.execute<{
     orderNumber: string; status: string; pickerId: string | null; shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null
-    totalBundles: number | null
+    totalBundles: number | null; totalCartons: number | null
     billNo: string | null; billDate: string | null; taxType: TaxType | null; retailerId: string | null; customerName: string; customerPhone: string; paidMode: 'cash' | 'upi' | null
     lineDiscPct: string | null; discountPct: string | null; cgstPct: string | null; sgstPct: string | null; igstPct: string | null; hasDiscount: boolean
     lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null; disc: string | number | null }[]
@@ -100,7 +102,7 @@ export async function openAdminBillEdit(db: DbOrTx, actor: Actor, orderId: numbe
     openDraftId: number | null
     typed: DraftManualLine[] | null
   }>(sql`
-    SELECT o."orderNumber", o.status, o."pickerId", o."shopkeeperName", o."shopkeeperPhone", o."shopkeeperAddress", o."totalBundles",
+    SELECT o."orderNumber", o.status, o."pickerId", o."shopkeeperName", o."shopkeeperPhone", o."shopkeeperAddress", o."totalBundles", o."totalCartons",
       b."billNo", b."billDate"::text AS "billDate", b."taxType", b."retailerId", b."customerName", b."customerPhone", b."paidMode",
       b."lineDiscPct", b."discountPct", b."cgstPct", b."sgstPct", b."igstPct",
       EXISTS (SELECT 1 FROM party_ledger_entries e WHERE e."saleBillId" = b.id AND e.kind = 'discount'
@@ -133,7 +135,7 @@ export async function openAdminBillEdit(db: DbOrTx, actor: Actor, orderId: numbe
   const bill: BillEditInfo = {
     orderId, orderNumber: r.orderNumber, billNo: r.billNo, billDate: r.billDate, retailerId: r.retailerId,
     shopkeeperName: walkIn ? walkIn.name : r.shopkeeperName, shopkeeperPhone: walkIn ? (walkIn.phone || null) : r.shopkeeperPhone, shopkeeperAddress: walkIn ? null : r.shopkeeperAddress,
-    taxType: r.taxType, lineDiscPct, pickerId: r.pickerId, walkIn, bundles: r.totalBundles == null ? null : Number(r.totalBundles),
+    taxType: r.taxType, lineDiscPct, pickerId: r.pickerId, walkIn, bundles: r.totalBundles == null ? null : Number(r.totalBundles), cartons: r.totalCartons == null ? null : Number(r.totalCartons),
     rates: { discountPct: Number(r.discountPct ?? 0), cgstPct: Number(r.cgstPct ?? 0), sgstPct: Number(r.sgstPct ?? 0), igstPct: Number(r.igstPct ?? 0) },
   }
 
@@ -162,6 +164,8 @@ export interface AdminEditInput {
   overrideCredit?: boolean
   /** Total bundles on the bill; null clears it, absent leaves it as it is. */
   bundles?: number | null
+  /** Cartons on the bill; null clears them, absent leaves them as they are. */
+  cartons?: number | null
   /** Boxes on the bill taken off (their labels). */
   remove: string[]
 }
@@ -314,7 +318,10 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
       : partyChanged
         ? { shopkeeperName: retailer!.partyName, shopkeeperPhone: retailer!.phone, shopkeeperAddress: retailer!.address }
         : { shopkeeperName: cur.shopkeeperName, shopkeeperPhone: cur.shopkeeperPhone, shopkeeperAddress: cur.shopkeeperAddress }
-    const bundles = input.bundles === undefined ? {} : { totalBundles: cleanBundles(input.bundles) }
+    const bundles = {
+      ...(input.bundles === undefined ? {} : { totalBundles: cleanBundles(input.bundles) }),
+      ...(input.cartons === undefined ? {} : { totalCartons: cleanCartons(input.cartons) }),
+    }
     await tx.update(orders).set({ retailerId: newRetailerId, pickerId, ...shop, ...bundles, updatedAt: sql`now()` }).where(eq(orders.id, orderId))
     const savedRates: BillRates = { discountPct: Number(cur.discountPct), cgstPct: Number(cur.cgstPct), sgstPct: Number(cur.sgstPct), igstPct: Number(cur.igstPct) }
     const bill = await freezeSaleBill(tx, actor, { orderId, source: cur.source, lines, lineDiscPct: h.lineDiscPct, party, billDate: cur.billDate, rates: input.rates ?? savedRates })

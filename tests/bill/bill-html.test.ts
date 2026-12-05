@@ -120,3 +120,14 @@ test('total bundles print big at the top of the bill, only when given (4 Dec 202
   const a5 = buildInvoiceHtml({ ...base, pageSize: 'A5', order: { orderNumber: 'B-1', bundles: 3 } })
   assert.ok(a5.includes('class="bn">3<'))
 })
+
+test('cartons print with the bundles as 7B/2K (5 Dec 2026)', () => {
+  const strip = (h: string) => h.replace(/<style>[\s\S]*?<\/style>/g, '').replace(/<script>[\s\S]*?<\/script>/g, '')
+  const base = { vendor: { name: 'X' }, lines, template: DEFAULT_BILL_TEMPLATE }
+  assert.match(strip(buildInvoiceHtml({ ...base, order: { orderNumber: 'B-1', bundles: 7, cartons: 2 } })),
+    /class="bundles"><div class="bl">PACKAGES<\/div><div class="bn">7B\/2K<\/div>/)
+  // Cartons only.
+  assert.match(strip(buildInvoiceHtml({ ...base, order: { orderNumber: 'B-1', cartons: 2 } })), /<div class="bn">2K<\/div>/)
+  // No cartons: the bundles box as before.
+  assert.match(strip(buildInvoiceHtml({ ...base, order: { orderNumber: 'B-1', bundles: 7, cartons: null } })), /<div class="bl">BUNDLES<\/div><div class="bn">7<\/div>/)
+})

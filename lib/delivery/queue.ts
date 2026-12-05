@@ -18,6 +18,8 @@ export type DispatchOrder = {
   status: string
   packedAt: Date | null
   totalBundles: number | null
+  /** Cartons (migration 0030); shown with the bundles as "7B/2K". */
+  totalCartons: number | null
   dispatcherId: string | null
   deliveryAgentName: string | null
   shopkeeperPhone: string | null
@@ -35,10 +37,10 @@ export async function loadDispatchQueue(conn: DbOrTx = db): Promise<{ dispatchOr
   const [orderRows, drivers] = await Promise.all([
     conn.execute<{
       id: number; orderNumber: string; shopkeeperName: string; status: string; packedAt: Date | null
-      totalBundles: number | null; dispatcherId: string | null; deliveryAgentName: string | null
+      totalBundles: number | null; totalCartons: number | null; dispatcherId: string | null; deliveryAgentName: string | null
       retailerId: string | null; phone: string | null; address: string | null; city: string | null; area: string | null
     }>(sql`
-      SELECT o.id, o."orderNumber", o."shopkeeperName", o.status, o."packedAt", o."totalBundles",
+      SELECT o.id, o."orderNumber", o."shopkeeperName", o.status, o."packedAt", o."totalBundles", o."totalCartons",
              o."dispatcherId", o."deliveryAgentName",
              r.id AS "retailerId", r.phone, r.address, r.city, r.area
       FROM orders o
@@ -61,6 +63,7 @@ export async function loadDispatchQueue(conn: DbOrTx = db): Promise<{ dispatchOr
       status: o.status,
       packedAt: o.packedAt,
       totalBundles: o.totalBundles,
+      totalCartons: o.totalCartons,
       dispatcherId: o.dispatcherId,
       deliveryAgentName: o.deliveryAgentName,
       shopkeeperPhone: o.phone || null,

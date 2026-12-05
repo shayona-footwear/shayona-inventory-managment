@@ -409,6 +409,8 @@ export const orders = pgTable('orders', {
   /** Per-article note (migration 0025; lib/orders/article-notes.ts): { "<ARTICLE>": { mrp? | mix?, text? } }. */
   articleNotes:      jsonb('articleNotes').$type<ArticleNotes>().notNull().default({}),
   totalBundles:      integer('totalBundles'),
+  /** Cartons next to the bundles (migration 0030), shown as "7B/2K" (lib/billing/bundles.ts); NULL = none. */
+  totalCartons:      integer('totalCartons'),
   deliveryAgentName: text('deliveryAgentName'),
   /** The saved driver who took it (migration 0026); NULL for a typed name. The name stays in deliveryAgentName. */
   deliveryPartnerId: integer('deliveryPartnerId').references(() => deliveryPartners.id),
