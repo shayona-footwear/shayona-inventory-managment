@@ -9,6 +9,13 @@ export const PHOTO_CONTENT_TYPES = ['image/webp', 'image/jpeg']
 /** Longest side after shrinking on the phone / laptop before upload. */
 export const PHOTO_MAX_SIDE = 1000
 
+/**
+ * Catalogue photos imported by scripts/catalog/catalogue-photos.ts (owner, 4 Dec 2026). Their files are
+ * uploaded once and shared by the development and production databases, so deleting such a photo
+ * removes only the link (article_photos row), never the Blob file the other database still uses.
+ */
+export const SHARED_PHOTO_PREFIX = 'catalogue/'
+
 /** Blob path of an article photo: articles/<article id>/<anything>.webp|jpg */
 export function isArticlePhotoPath(pathname: string, articleId: number): boolean {
   return new RegExp(`^articles/${articleId}/[A-Za-z0-9._-]+\\.(webp|jpe?g)$`).test(pathname)

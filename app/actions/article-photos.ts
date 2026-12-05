@@ -9,7 +9,7 @@ import { db } from '@/lib/db'
 import { articlePhotos, articles } from '@/lib/db/schema'
 import { requirePermission } from '@/lib/authz'
 import { audit } from '@/lib/audit'
-import { PHOTO_MAX_BYTES, PHOTO_MONTHLY_UPLOAD_LIMIT, isArticlePhotoPath, isBlobUrl } from '@/lib/photos/limits'
+import { PHOTO_MAX_BYTES, PHOTO_MONTHLY_UPLOAD_LIMIT, SHARED_PHOTO_PREFIX, isArticlePhotoPath, isBlobUrl } from '@/lib/photos/limits'
 import { photoUploadsThisMonth } from '@/lib/photos/uploads-this-month'
 import { revalidateShopCatalogue } from '@/lib/shop/cache'
 import { blobAuth, blobStoreReady } from '@/lib/photos/store'
@@ -74,13 +74,16 @@ export async function deleteArticlePhoto(photoId: number): Promise<ArticlePhotoL
   const u = await requirePermission('articles.edit')
   const row = await db.transaction(async (tx) => {
     const [r] = await tx.delete(articlePhotos).where(and(eq(articlePhotos.id, photoId)))
-      .returning({ articleId: articlePhotos.articleId, url: articlePhotos.url })
+      .returning({ articleId: articlePhotos.articleId, url: articlePhotos.url, pathname: articlePhotos.pathname })
     if (!r) throw new Error('Photo not found.')
     await audit(tx, { actor: { id: u.id, name: u.name }, action: 'article_photo.deleted', entityType: 'article', entityId: r.articleId, before: { photoId, url: r.url } })
     return r
   })
   // The link is already gone from the shop; a file left behind only takes storage.
-  try { await del(row.url, blobAuth()) } catch (e) { console.error('[article-photos] Blob delete failed', row.url, e) }
+  // Shared catalogue files are also used by the other database: keep them.
+  if (!row.pathname.startsWith(SHARED_PHOTO_PREFIX)) {
+    try { await del(row.url, blobAuth()) } catch (e) { console.error('[article-photos] Blob delete failed', row.url, e) }
+  }
   revalidateShopCatalogue()
   return getArticlePhotos(row.articleId)
 }
