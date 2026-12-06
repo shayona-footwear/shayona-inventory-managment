@@ -1,20 +1,18 @@
 'use server'
 
-// Salesman collections (migration 0031; lib/payments/collections.ts).
-// Record: salesman + admin (payments.collect). Accept / not handed over / resend: the office
-// (payments.record). Each write is one transaction; the receipt email is sent after the answer
-// (next/server after), so the salesman's screen shows "Saved" without waiting for Gmail.
+// Salesman collections and day sheets (migrations 0031, 0033; lib/payments/collections.ts,
+// lib/payments/day-sheets.ts). Collect, expenses, other firm's money: salesman + admin
+// (payments.collect), sent from the phone's outbox. Not handed over / resend: the office
+// (payments.record). Counting is done from the bank statement. Each write is one transaction; the
+// receipt email is sent after the answer (next/server after), so the salesman never waits for Gmail.
 
 import { after } from 'next/server'
 import { db } from '@/lib/db'
 import { requirePermission } from '@/lib/authz'
-import {
-  acceptCollection, notHandedOver, recordCollection, sendMessage,
-  type MessageStatus, type RecordedCollection,
-} from '@/lib/payments/collections'
-import type { PartySummary } from '@/lib/payments/payments'
+import { hasPermission } from '@/lib/permissions'
+import { notHandedOver, recordCollection, sendMessage, type MessageStatus, type RecordedCollection } from '@/lib/payments/collections'
+import { addDayEntry, removeDayEntry } from '@/lib/payments/day-sheets'
 import { assertSavedBy, sendFailure, type SendResult } from '@/lib/outbox-server'
-import type { SlipInto } from '@/lib/payments/slips'
 
 const actorOf = (u: { id: string; name: string }) => ({ id: u.id, name: u.name })
 const idOf = (v: unknown, what = 'Collection') => {
@@ -44,10 +42,23 @@ export async function sendCollectionAction(input: unknown): Promise<SendResult<R
   }
 }
 
-export async function acceptCollectionAction(paymentId: number, into: SlipInto, day: string): Promise<{ receiptNo: string; slipNo: string; allocatedPaise: number; party: PartySummary }> {
-  const u = await requirePermission('payments.record')
-  const i: SlipInto = into?.kind === 'bank' ? { kind: 'bank', bankAccountId: idOf(into.bankAccountId, 'Bank') } : { kind: 'cash' }
-  return db.transaction((tx) => acceptCollection(tx, actorOf(u), idOf(paymentId), i, String(day ?? '')))
+/** An expense or another firm's money, from the phone's outbox. */
+export async function sendDayEntryAction(input: unknown): Promise<SendResult<{ id: number; day: string; repeated: boolean }>> {
+  try {
+    const u = await requirePermission('payments.collect')
+    assertSavedBy(u, input)
+    return { ok: true, value: await db.transaction((tx) => addDayEntry(tx, actorOf(u), input)) }
+  } catch (e) {
+    return sendFailure(e)
+  }
+}
+
+/** Take off a wrong expense / other firm's money (the salesman his own; the office any), while not deposited. */
+export async function removeDayEntryAction(id: number): Promise<void> {
+  const u = await requirePermission('payments.view')
+  const office = hasPermission(u.roles, 'payments.record')
+  if (!office && !hasPermission(u.roles, 'payments.collect')) throw new Error('Forbidden')
+  await db.transaction((tx) => removeDayEntry(tx, actorOf(u), idOf(id, 'Entry'), { office }))
 }
 
 export async function notHandedOverAction(paymentId: number, reason: string): Promise<{ receiptNo: string; messageStatus: MessageStatus }> {

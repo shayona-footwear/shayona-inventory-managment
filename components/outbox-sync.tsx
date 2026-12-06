@@ -51,7 +51,7 @@ export function OutboxSync({ userId }: { userId: string }) {
   }, [waiting, flush])
 
   if (!waiting && !refused.length) return null
-  const refusedHref = refused.some((x) => x.kind === 'collection') ? '/payments#collections' : '/orders/salesman'
+  const refusedHref = refused.some((x) => x.kind !== 'order') ? '/payments#collections' : '/orders/salesman'
   return (
     <div role="status" className="fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-3 md:bottom-4 md:left-auto md:right-4 md:justify-end">
       <div className="flex max-w-md flex-wrap items-center gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 shadow-lg dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">

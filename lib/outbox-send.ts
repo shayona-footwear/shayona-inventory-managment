@@ -7,7 +7,7 @@
 // longer exists) → the item keeps waiting. The server's answer decides the rest: sent → removed;
 // "try later" (no session, database asleep) → waiting; refused → kept as refused with the reason.
 
-import { sendCollectionAction } from '@/app/actions/collections'
+import { sendCollectionAction, sendDayEntryAction } from '@/app/actions/collections'
 import { sendOrderAction } from '@/app/actions/orders'
 import type { CreateOrderInput } from './orders/new-order'
 import { isNetworkError, markRefused, readOutbox, removeItem, type OutboxItem } from './outbox'
@@ -34,6 +34,7 @@ function callServer(item: OutboxItem): Promise<SendResult<unknown>> {
   switch (item.kind) {
     case 'collection': return sendCollectionAction(item.payload)
     case 'order': return sendOrderAction(item.payload as unknown as CreateOrderInput)
+    case 'day_entry': return sendDayEntryAction(item.payload)
     default: return Promise.resolve({ ok: false, retry: true, signIn: false, message: 'This app version cannot send it yet: open the app again later.' })
   }
 }

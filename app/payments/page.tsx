@@ -2,7 +2,7 @@ import { requirePageUser } from '@/lib/authz'
 import { hasPermission } from '@/lib/permissions'
 import { db, withDbRetry } from '@/lib/db'
 import { listOutstanding, listPartyChoices } from '@/lib/payments/queries'
-import { listBanks } from '@/lib/payments/slips'
+import { listBanks } from '@/lib/payments/banks'
 import { PaymentsPage } from '@/components/payments/payments-page'
 
 export const metadata = {

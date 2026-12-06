@@ -2,13 +2,13 @@
 // Server only. Model: ERPNext's Payment Ledger — a payment is a ledger credit, set against bills
 // through allocations; nothing is ever edited or deleted (a mistake is a reversal row).
 //
-//   recordPayment   cash / UPI / bank: counted at once — ledger credit, early-payment discounts
-//                   (each against its bill), then the payment set against bills (as typed, else
-//                   oldest first); the rest is advance. A cheque is only "received" (pending, not
-//                   counted, no ledger entry) until it is deposited. The browser's clientId makes a
-//                   retry or double tap record once. ~7 statements + audit, one transaction.
-//   depositCheque   pending cheque → counted on its deposit date (same posting as above).
-//   returnCheque    pending cheque given back / torn up → never counted.
+//   recordPayment   cash at the office, or UPI / transfer / cheque from the bank statement: counted
+//                   at once — ledger credit, early-payment discounts (each against its bill), then
+//                   the payment set against bills (as typed, else oldest first); the rest is advance.
+//                   The browser's clientId makes a retry or double tap record once. ~6 statements +
+//                   audit, one transaction. Salesmen's collections wait (pending) until the bank
+//                   statement shows them (lib/payments/statements.ts, lib/payments/day-sheets.ts).
+//   returnCheque    an older cheque in hand (before 6 Dec 2026) given back → never counted.
 //   bouncePayment   deposited cheque bounced → its ledger rows reversed (bills unpaid again) and an
 //                   optional bounce charge.
 //   reversePayment  recorded by mistake → its ledger rows reversed, with a reason.
@@ -22,7 +22,6 @@
 import { sql } from 'drizzle-orm'
 import type { Actor, DbOrTx, Tx } from '@/lib/db/types'
 import { audit } from '@/lib/audit'
-import { slipForDay, type SlipInto } from './slips'
 
 export const PAY_MODES = ['cash', 'upi', 'cheque', 'bank'] as const
 export type PayMode = (typeof PAY_MODES)[number]
@@ -47,12 +46,11 @@ export interface PaymentInput {
   allocations?: AllocationInput[]
   /** Early-payment discounts, each against its bill. Counted payments only. */
   discounts?: DiscountInput[]
-  /**
-   * Into cash or a bank (owner, 24 Nov 2026): the payment goes on that day's cash / bank slip and is
-   * counted at once (a cheque on a bank slip is a deposited cheque). Receipt no. = slip no. + line.
-   */
-  into?: SlipInto
+  /** Cash at the office, or the bank it came into (the bank statement import). Counted at once. */
+  into?: PaymentInto
 }
+
+export type PaymentInto = { kind: 'cash' } | { kind: 'bank'; bankAccountId: number }
 
 export interface PartySummary { retailerId: string; balancePaise: number; unpaidPaise: number; advancePaise: number }
 
@@ -67,8 +65,6 @@ export interface RecordedPayment {
   /** True when this clientId was already recorded (a retry): nothing new was written. */
   repeated: boolean
   party: PartySummary
-  /** The slip it went on (payments "into" cash / a bank). */
-  slipNo?: string
 }
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -123,8 +119,8 @@ export function cleanPaymentInput(raw: unknown): PaymentInput {
     if (into.kind === 'cash') out.into = { kind: 'cash' }
     else if (into.kind === 'bank' && Number.isInteger(Number(into.bankAccountId)) && Number(into.bankAccountId) > 0) out.into = { kind: 'bank', bankAccountId: Number(into.bankAccountId) }
     else throw new Error('Choose cash or a bank.')
-    if (out.into.kind === 'cash' && mode !== 'cash') throw new Error('A cash slip takes cash only.')
-    if (out.into.kind === 'bank' && mode === 'cash') throw new Error('Choose UPI, bank transfer or cheque for a bank slip.')
+    if (out.into.kind === 'cash' && mode !== 'cash') throw new Error('Only cash is taken at the office; UPI, transfers and cheques are confirmed from the bank statement.')
+    if (out.into.kind === 'bank' && mode === 'cash') throw new Error('Choose UPI, bank transfer or cheque for money into a bank.')
   }
   if (mode === 'cheque') {
     out.chequeNo = text(r.chequeNo, 20)
@@ -285,9 +281,9 @@ async function lockPayment(tx: Tx, paymentId: number): Promise<PaymentRow> {
   return p
 }
 
-/** A salesman's collection still waiting is settled only in Payments → Collections (it goes onto a slip). */
+/** A salesman's collection still waiting counts only when the bank statement shows it (or is "Not handed over"). */
 function notWaitingCollection(p: PaymentRow) {
-  if (p.source === 'salesman' && p.status === 'pending') throw new Error(`Receipt ${p.receiptNo} is a salesman's collection: accept it in Payments → Collections.`)
+  if (p.source === 'salesman' && p.status === 'pending') throw new Error(`Receipt ${p.receiptNo} is a salesman's collection: it counts when the bank statement shows it, or mark it "Not handed over" in Payments → Collections.`)
 }
 
 function reasonText(v: unknown): string {
@@ -309,58 +305,31 @@ export async function recordPayment(tx: Tx, actor: Actor, raw: unknown, opts: { 
     if (prev.retailerId !== p.retailerId || Number(prev.amountPaise) !== p.amountPaise) throw new Error('This payment form was already used for another payment. Reload the page.')
     return { paymentId: Number(prev.id), receiptNo: prev.receiptNo, status: prev.status, amountPaise: p.amountPaise, allocatedPaise: 0, discountPaise: 0, repeated: true, party: await partySummary(tx, p.retailerId) }
   }
-  // A cheque in hand waits (pending) until deposited; a cheque on a bank slip is deposited already.
-  const cheque = p.mode === 'cheque' && !p.into
-  if (cheque && (p.allocations?.length || p.discounts?.length)) throw new Error('A cheque is set against bills when it is deposited.')
-  let receiptNo: string, slip: { id: number; slipNo: string } | null = null
-  if (p.into) {
-    slip = await slipForDay(tx, actor, p.into, p.receivedOn)
-    const n = Number((await tx.execute<{ n: string }>(sql`SELECT count(*) AS n FROM payments WHERE "slipId" = ${slip.id}`)).rows[0].n) + 1
-    receiptNo = `${slip.slipNo}-${n}`
-  } else {
-    const seq = (await tx.execute<{ prefix: string; n: string; padding: number }>(sql`
-      UPDATE document_sequences SET next = next + 1 WHERE name = 'payment_receipt' RETURNING prefix, next - 1 AS n, padding`)).rows[0]
-    if (!seq) throw new Error('Receipt numbering is not set up (document_sequences).')
-    receiptNo = `${seq.prefix}${String(seq.n).padStart(seq.padding, '0')}`
-  }
+  // Counted at once: cash at the office, or money the bank statement shows (UPI / transfer / cheque).
+  // There are no cheques in hand any more (owner, 6 Dec 2026): a cheque counts when the bank shows it.
+  if (!p.into) throw new Error('Choose cash or the bank it came into.')
+  const seq = (await tx.execute<{ prefix: string; n: string; padding: number }>(sql`
+    UPDATE document_sequences SET next = next + 1 WHERE name = 'payment_receipt' RETURNING prefix, next - 1 AS n, padding`)).rows[0]
+  if (!seq) throw new Error('Receipt numbering is not set up (document_sequences).')
+  const receiptNo = `${seq.prefix}${String(seq.n).padStart(seq.padding, '0')}`
   const row = (await tx.execute<{ id: string }>(sql`
     INSERT INTO payments ("clientId", "receiptNo", "retailerId", "receivedOn", "countedOn", mode, "amountPaise", "chequeNo", "chequeBank", "chequeDate",
-      reference, note, status, "countedBy", "countedByName", "createdBy", "createdByName", "slipId", "bankAccountId", "statementLineId")
-    VALUES (${p.clientId}, ${receiptNo}, ${p.retailerId}, ${p.receivedOn}::date, ${cheque ? null : p.receivedOn}::date, ${p.mode}, ${p.amountPaise},
+      reference, note, status, "countedBy", "countedByName", "createdBy", "createdByName", "bankAccountId", "statementLineId")
+    VALUES (${p.clientId}, ${receiptNo}, ${p.retailerId}, ${p.receivedOn}::date, ${p.receivedOn}::date, ${p.mode}, ${p.amountPaise},
       ${p.chequeNo ?? ''}, ${p.chequeBank ?? ''}, ${p.chequeDate ?? null}::date, ${p.reference ?? ''}, ${p.note ?? ''},
-      ${cheque ? 'pending' : 'active'}, ${cheque ? null : actor.id}, ${cheque ? '' : actor.name}, ${actor.id}, ${actor.name},
-      ${slip?.id ?? null}, ${p.into?.kind === 'bank' ? p.into.bankAccountId : null}, ${opts.statementLineId ?? null})
+      'active', ${actor.id}, ${actor.name}, ${actor.id}, ${actor.name},
+      ${p.into.kind === 'bank' ? p.into.bankAccountId : null}, ${opts.statementLineId ?? null})
     RETURNING id`)).rows[0]
   const paymentId = Number(row.id)
-  const posted = cheque
-    ? { allocatedPaise: 0, discountPaise: 0 }
-    : await postCounted(tx, actor, { id: paymentId, retailerId: p.retailerId, receiptNo, amountPaise: p.amountPaise, countedOn: p.receivedOn }, p.allocations ?? [], p.discounts ?? [])
+  const posted = await postCounted(tx, actor, { id: paymentId, retailerId: p.retailerId, receiptNo, amountPaise: p.amountPaise, countedOn: p.receivedOn }, p.allocations ?? [], p.discounts ?? [])
   await audit(tx, {
     actor, action: 'payment.recorded', entityType: 'payment', entityId: paymentId,
-    after: { receiptNo, slipNo: slip?.slipNo, retailerId: p.retailerId, partyName: party.partyName, mode: p.mode, amountPaise: p.amountPaise, status: cheque ? 'pending' : 'active', ...posted },
+    after: { receiptNo, retailerId: p.retailerId, partyName: party.partyName, mode: p.mode, amountPaise: p.amountPaise, into: p.into, status: 'active', ...posted },
   })
-  return { paymentId, receiptNo, status: cheque ? 'pending' : 'active', amountPaise: p.amountPaise, ...posted, repeated: false, party: await partySummary(tx, p.retailerId), slipNo: slip?.slipNo }
+  return { paymentId, receiptNo, status: 'active', amountPaise: p.amountPaise, ...posted, repeated: false, party: await partySummary(tx, p.retailerId) }
 }
 
-/** A cheque in hand is deposited: counted from the deposit date and set against bills. */
-export async function depositCheque(
-  tx: Tx, actor: Actor, paymentId: number, depositDate: string, allocations: unknown = [], discounts: unknown = [],
-): Promise<{ receiptNo: string; allocatedPaise: number; discountPaise: number; party: PartySummary }> {
-  const p = await lockPayment(tx, paymentId)
-  notWaitingCollection(p)
-  if (p.status !== 'pending' || p.mode !== 'cheque') throw new Error(`Receipt ${p.receiptNo} is not a cheque waiting to be deposited.`)
-  const on = day(depositDate, 'Deposit date')
-  if (on < p.receivedOn) throw new Error('The deposit date cannot be before the cheque was received.')
-  const allocs = cleanList<AllocationInput>(allocations, 'entryId', 'Set against')
-  const discs = cleanList<DiscountInput>(discounts, 'saleBillId', 'Discount')
-  await lockParty(tx, p.retailerId)
-  await tx.execute(sql`UPDATE payments SET status = 'active', "countedOn" = ${on}::date, "countedBy" = ${actor.id}, "countedByName" = ${actor.name} WHERE id = ${paymentId}`)
-  const posted = await postCounted(tx, actor, { id: paymentId, retailerId: p.retailerId, receiptNo: p.receiptNo, amountPaise: Number(p.amountPaise), countedOn: on }, allocs, discs)
-  await audit(tx, { actor, action: 'payment.cheque_deposited', entityType: 'payment', entityId: paymentId, after: { receiptNo: p.receiptNo, depositDate: on, ...posted } })
-  return { receiptNo: p.receiptNo, ...posted, party: await partySummary(tx, p.retailerId) }
-}
-
-/** A cheque in hand is given back / torn up: never counted. */
+/** An older cheque in hand (before 6 Dec 2026) that never reached the bank: given back / torn up, never counted. */
 export async function returnCheque(tx: Tx, actor: Actor, paymentId: number, reason: unknown): Promise<{ receiptNo: string }> {
   const why = reasonText(reason)
   const p = await lockPayment(tx, paymentId)

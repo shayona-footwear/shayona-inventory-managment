@@ -8,8 +8,9 @@
 //   sendMessage        sends one queued / failed message (email now, WhatsApp later). Runs after the
 //                      save has answered (next/server after), so the salesman never waits for Gmail.
 //                      2 statements around the send.
-//   acceptCollection   the office got the money: counted on the chosen day, onto that day's cash /
-//                      bank slip, set against the oldest bills (the same posting as an office payment).
+//   (counting)         the bank statement shows the money: a UPI / cheque line links its collection, a
+//                      cash deposit line counts the salesman's day (lib/payments/statements.ts,
+//                      lib/payments/day-sheets.ts) — on the statement date, oldest bills first.
 //   notHandedOver      the office did NOT get it: never counted (status 'returned', with the reason) and
 //                      the shopkeeper is sent a correction — he knows at once if he did pay.
 //
@@ -22,9 +23,8 @@ import { audit } from '@/lib/audit'
 import { normalizeBillTemplate, SETTING_BILL_TEMPLATE } from '@/lib/bill-template'
 import { SETTING_BILL_EMAIL_SENDER, senderFromSetting, sendMail } from '@/lib/bill-email'
 import { isEmail } from '@/lib/email-address'
-import { cleanPaymentInput, partySummary, postCounted, type PartySummary } from './payments'
-import { slipForDay, type SlipInto } from './slips'
-import { correctionText, dayWords, receiptText, testInboxText, textToHtml, type CollectMode, type ReceiptFacts } from './receipt-message'
+import { cleanPaymentInput } from './payments'
+import { correctionText, receiptText, testInboxText, textToHtml, type CollectMode, type ReceiptFacts } from './receipt-message'
 
 export const COLLECT_MODES: readonly CollectMode[] = ['cash', 'upi', 'cheque']
 
@@ -191,30 +191,8 @@ async function lockCollection(tx: Tx, paymentId: number): Promise<CollectionLock
            "chequeNo", "chequeBank", "chequeDate"::text AS "chequeDate", reference, "createdByName"
     FROM payments WHERE id = ${paymentId} FOR UPDATE`)).rows[0]
   if (!p || p.source !== 'salesman') throw new Error('Collection not found.')
-  if (p.status !== 'pending') throw new Error(`Receipt ${p.receiptNo} is already ${p.status === 'active' ? 'accepted' : p.status}.`)
+  if (p.status !== 'pending') throw new Error(`Receipt ${p.receiptNo} is already ${p.status === 'active' ? 'counted' : p.status}.`)
   return p
-}
-
-/**
- * The office got the money: counted on `day`, onto that day's cash / bank slip, set against the
- * oldest bills. Cash goes to the cash slip; UPI and cheques to a bank. ~8 statements + audit.
- */
-export async function acceptCollection(tx: Tx, actor: Actor, paymentId: number, into: SlipInto, day: string): Promise<{ receiptNo: string; slipNo: string; allocatedPaise: number; party: PartySummary }> {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('Choose the date.')
-  const p = await lockCollection(tx, paymentId)
-  if (p.mode === 'cash' && into.kind !== 'cash') throw new Error('Cash goes on the cash slip.')
-  if (p.mode !== 'cash' && into.kind !== 'bank') throw new Error('Choose the bank the UPI / cheque went into.')
-  if (day < p.receivedOn) throw new Error('It cannot be counted before the day it was collected.')
-  if (p.mode === 'cheque' && p.chequeDate && day < p.chequeDate) throw new Error(`Cheque ${p.chequeNo} is dated ${dayWords(p.chequeDate)}: accept it on or after that day.`)
-  await tx.execute(sql`SELECT 1 FROM retailers WHERE id = ${p.retailerId} FOR UPDATE`)
-  const slip = await slipForDay(tx, actor, into, day)
-  await tx.execute(sql`
-    UPDATE payments SET status = 'active', "countedOn" = ${day}::date, "countedBy" = ${actor.id}, "countedByName" = ${actor.name},
-      "slipId" = ${slip.id}, "bankAccountId" = ${into.kind === 'bank' ? into.bankAccountId : null}
-    WHERE id = ${paymentId}`)
-  const posted = await postCounted(tx, actor, { id: paymentId, retailerId: p.retailerId, receiptNo: p.receiptNo, amountPaise: Number(p.amountPaise), countedOn: day }, [], [])
-  await audit(tx, { actor, action: 'payment.collection_accepted', entityType: 'payment', entityId: paymentId, after: { receiptNo: p.receiptNo, slipNo: slip.slipNo, countedOn: day, ...posted } })
-  return { receiptNo: p.receiptNo, slipNo: slip.slipNo, allocatedPaise: posted.allocatedPaise, party: await partySummary(tx, p.retailerId) }
 }
 
 /** The office did NOT get the money: never counted; the shopkeeper is sent a correction. 5 statements. */
@@ -256,33 +234,31 @@ export interface CollectionRow {
   note: string
   reason: string | null
   countedOn: string | null
-  slipNo: string | null
+  /** The bank whose statement line counted it. */
+  bankName: string | null
   /** Latest message (correction if any, else receipt). */
   message: { id: number; kind: 'receipt' | 'correction'; status: MessageStatus; toAddress: string; testInbox: boolean; error: string; attempts: number } | null
 }
 
 /**
- * Salesman collections of one day — collected that day or arriving late from a phone that day — (or,
- * `pendingOnly`, every one not yet accepted), newest first.
- * `salesmanId` limits it to one salesman (his own screen). 1 query, at most 300 rows.
+ * A day's salesman collections (the day the money was taken; one that reached the server later from
+ * a phone still belongs to its own day), newest first. `salesmanId` limits it to one salesman.
+ * 1 query, at most 300 rows.
  */
-export async function listCollections(db: DbOrTx, o: { day: string; salesmanId?: string; pendingOnly?: boolean }): Promise<CollectionRow[]> {
+export async function listCollections(db: DbOrTx, o: { day: string; salesmanId?: string }): Promise<CollectionRow[]> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(o.day)) throw new Error('Choose the date.')
   const rows = (await db.execute<Record<string, unknown>>(sql`
     SELECT p.id, p."receiptNo", p."retailerId", r."partyName", p.mode, p."amountPaise", p."receivedOn"::text AS "receivedOn", p."createdAt",
            p."collectedBy", p."createdByName", p.status, p."chequeNo", p."chequeBank", p."chequeDate"::text AS "chequeDate", p.reference, p.note,
-           p."reversalReason", p."countedOn"::text AS "countedOn", s."slipNo",
+           p."reversalReason", p."countedOn"::text AS "countedOn", b.name AS "bankName",
            (SELECT json_build_object('id', m.id, 'kind', m.kind, 'status', m.status, 'toAddress', m."toAddress", 'testInbox', m."testInbox",
                    'error', m."lastError", 'attempts', m.attempts)
             FROM receipt_messages m WHERE m."paymentId" = p.id ORDER BY (m.kind = 'correction') DESC, m.id DESC LIMIT 1) AS message
     FROM payments p
     JOIN retailers r ON r.id = p."retailerId"
-    LEFT JOIN receipt_slips s ON s.id = p."slipId"
-    WHERE p.source = 'salesman'
-      -- A day: collected that day, or collected earlier and sent from a phone's outbox that day.
-      AND ${o.pendingOnly ? sql`p.status = 'pending'` : sql`(p."receivedOn" = ${o.day}::date
-        OR (p."receivedOn" BETWEEN ${o.day}::date - ${MAX_WAIT_DAYS}::int AND ${o.day}::date - 1
-            AND (p."createdAt" AT TIME ZONE 'Asia/Kolkata')::date = ${o.day}::date))`}
+    LEFT JOIN bank_statement_lines l ON l.id = p."statementLineId"
+    LEFT JOIN bank_accounts b ON b.id = l."bankAccountId"
+    WHERE p.source = 'salesman' AND p."receivedOn" = ${o.day}::date
       AND ${o.salesmanId ? sql`p."collectedBy" = ${o.salesmanId}` : sql`true`}
     ORDER BY p."receivedOn" DESC, p.id DESC
     LIMIT 300`)).rows
@@ -296,7 +272,7 @@ export async function listCollections(db: DbOrTx, o: { day: string; salesmanId?:
       status: x.status as CollectionRow['status'],
       chequeNo: String(x.chequeNo ?? ''), chequeBank: String(x.chequeBank ?? ''), chequeDate: (x.chequeDate as string | null) ?? null,
       reference: String(x.reference ?? ''), note: String(x.note ?? ''), reason: (x.reversalReason as string | null) ?? null,
-      countedOn: (x.countedOn as string | null) ?? null, slipNo: (x.slipNo as string | null) ?? null,
+      countedOn: (x.countedOn as string | null) ?? null, bankName: (x.bankName as string | null) ?? null,
       message: m ? { ...m, id: Number(m.id), attempts: Number(m.attempts) } : null,
     }
   })

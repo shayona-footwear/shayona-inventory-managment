@@ -1,9 +1,10 @@
 'use client'
 
 // Payments → Bank statement (owner, 24–25 Nov 2026; migration 0020). Upload a bank's Excel / CSV
-// statement (columns chosen once per bank), then review each money-in line: already typed (link), a
-// known payer (pre-filled), or choose the party / split across parties. Exact matches are pre-ticked;
-// "Confirm ticked" posts them in one go. Nothing reaches a ledger until confirmed.
+// statement (columns chosen once per bank), then review each money-in line: already entered (link —
+// a salesman's UPI / cheque is counted then), a salesman's cash deposit (his day sheets, 6 Dec 2026),
+// a known payer (pre-filled), or choose the party / split across parties. Exact matches are
+// pre-ticked; "Confirm ticked" posts them in one go. Nothing reaches a ledger until confirmed.
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { DialogKeys } from '@/components/dialog-keys'
@@ -11,8 +12,9 @@ import { useListKeys } from '@/lib/shortcuts/list'
 import { formatRs } from '@/lib/billing/bill-amounts'
 import { toPaise } from '@/lib/billing/bill-totals'
 import { confirmStatementAction, ignoreStatementAction, importStatementAction, previewStatementAction, type StatementPreview } from '@/app/actions/payments'
-import type { BankAccount } from '@/lib/payments/slips'
+import type { BankAccount } from '@/lib/payments/banks'
 import type { LineFilter, ReviewLine } from '@/lib/payments/statements'
+import type { DaySheet } from '@/lib/payments/day-sheets'
 import type { StatementColumns } from '@/lib/payments/statement-parse'
 import type { PartyChoice } from '@/lib/payments/queries'
 import { PartyPicker } from './party-picker'
@@ -25,7 +27,8 @@ const FIELDS: Array<[keyof StatementColumns, string, boolean]> = [
 ]
 
 type Part = { party: PartyChoice | null; amount: string }
-type Choice = { kind: 'link'; paymentId: number } | { kind: 'parts'; parts: Part[] }
+type Choice = { kind: 'link'; paymentId: number } | { kind: 'parts'; parts: Part[] } | { kind: 'sheets'; keys: string[] }
+const sheetKey = (s: Pick<DaySheet, 'salesmanId' | 'day'>) => `${s.salesmanId}|${s.day}`
 const paise = (t: string) => { try { const p = toPaise(t.replace(/,/g, '').trim() || 'x'); return p > 0 ? p : null } catch { return null } }
 const rupees = (p: number) => (p / 100).toFixed(2).replace(/\.00$/, '')
 
@@ -33,6 +36,8 @@ export function BankStatementTab({ banks, parties, canRecord, onChanged }: { ban
   const [bankId, setBankId] = useState<number | null>(banks[0]?.id ?? null)
   const [filter, setFilter] = useState<LineFilter>('review')
   const [lines, setLines] = useState<ReviewLine[] | null>(null)
+  /** Salesmen's days still to deposit (cash-deposit lines are matched to these). */
+  const [sheets, setSheets] = useState<DaySheet[]>([])
   const [reload, setReload] = useState(0)
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
@@ -49,17 +54,27 @@ export function BankStatementTab({ banks, parties, canRecord, onChanged }: { ban
     if (!bankId) return
     let live = true
     setErr('')
-    fetch(`/api/payments?view=bankstatement&bank=${bankId}&filter=${filter}`, { cache: 'no-store' })
-      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not load.'); return j as ReviewLine[] })
-      .then((ls) => {
+    const get = <T,>(url: string) => fetch(url, { cache: 'no-store' })
+      .then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not load.'); return j as T })
+    // 2 queries in parallel: the lines, and (for review) the salesmen's days still to deposit.
+    Promise.all([
+      get<ReviewLine[]>(`/api/payments?view=bankstatement&bank=${bankId}&filter=${filter}`),
+      filter === 'review' ? get<DaySheet[]>('/api/payments?view=daysheets&open=1') : Promise.resolve([] as DaySheet[]),
+    ])
+      .then(([ls, open]) => {
         if (!live) return
         setLines(ls)
-        // Suggestions: a strong typed payment → link; one known payer → that party; exact ones ticked.
+        const due = open.filter((s) => s.toDepositPaise > 0)
+        setSheets(due)
+        // Suggestions: a strong typed payment → link; one salesman's day of exactly this amount (with
+        // nothing typed or known) → that day; one known payer → that party; exact ones ticked.
         const c: Record<number, Choice> = {}, t = new Set<number>()
         for (const l of ls) {
           const strong = l.typed.filter((x) => x.strong)
+          const sameDay = due.filter((s) => s.toDepositPaise === l.creditPaise)
           if (strong.length === 1) c[l.id] = { kind: 'link', paymentId: strong[0].paymentId }
           else if (l.typed.length === 1 && l.known.length === 0) c[l.id] = { kind: 'link', paymentId: l.typed[0].paymentId }
+          else if (!l.typed.length && !l.known.length && sameDay.length === 1) c[l.id] = { kind: 'sheets', keys: [sheetKey(sameDay[0])] }
           else c[l.id] = { kind: 'parts', parts: [{ party: l.known.length === 1 ? byId.get(l.known[0].retailerId) ?? null : null, amount: rupees(l.creditPaise) }] }
           if (l.exact) t.add(l.id)
         }
@@ -73,6 +88,11 @@ export function BankStatementTab({ banks, parties, canRecord, onChanged }: { ban
     const c = choice[l.id]
     if (!c) return 'Choose the party.'
     if (c.kind === 'link') return ''
+    if (c.kind === 'sheets') {
+      if (!c.keys.length) return 'Choose the salesman\'s day.'
+      const sum = sheets.filter((s) => c.keys.includes(sheetKey(s))).reduce((t, s) => t + s.toDepositPaise, 0)
+      return sum === l.creditPaise ? '' : `The chosen days come to ${formatRs(sum)}, not ${formatRs(l.creditPaise)}.`
+    }
     if (c.parts.some((p) => !p.party)) return 'Choose the party.'
     const sum = c.parts.reduce((s, p) => s + (paise(p.amount) ?? 0), 0)
     if (c.parts.some((p) => !paise(p.amount))) return 'Type each amount.'
@@ -84,13 +104,15 @@ export function BankStatementTab({ banks, parties, canRecord, onChanged }: { ban
     if (!tickedOk.length) return
     const items = tickedOk.map((l) => {
       const c = choice[l.id]
-      return c.kind === 'link' ? { lineId: l.id, link: [c.paymentId] } : { lineId: l.id, splits: c.parts.map((p) => ({ retailerId: p.party!.id, amountPaise: paise(p.amount)! })) }
+      return c.kind === 'link' ? { lineId: l.id, link: [c.paymentId] }
+        : c.kind === 'sheets' ? { lineId: l.id, sheets: c.keys.map((k) => { const [salesmanId, day] = k.split('|'); return { salesmanId, day } }) }
+        : { lineId: l.id, splits: c.parts.map((p) => ({ retailerId: p.party!.id, amountPaise: paise(p.amount)! })) }
     })
     setErr(''); setMsg('')
     start(async () => {
       try {
         const r = await confirmStatementAction(items)
-        setMsg(`${r.confirmed} line(s) confirmed${r.payments ? `, ${r.payments} payment(s) added to the bank slips` : ''}.`)
+        setMsg(`${r.confirmed} line(s) confirmed${r.payments ? `, ${r.payments} payment(s) counted` : ''}.`)
         setReload((n) => n + 1); onChanged()
       } catch (e) { setErr(e instanceof Error ? e.message : 'Not saved. Nothing was confirmed.') }
     })
@@ -145,7 +167,7 @@ export function BankStatementTab({ banks, parties, canRecord, onChanged }: { ban
                 <div className="mt-2 space-y-2 border-t border-border pt-2">
                   {l.typed.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 text-xs">
-                      <span className="self-center text-muted-foreground">Typed on the slip:</span>
+                      <span className="self-center text-muted-foreground">Entered (salesman or office):</span>
                       {l.typed.map((t) => {
                         const on = c.kind === 'link' && c.paymentId === t.paymentId
                         return (
@@ -158,6 +180,34 @@ export function BankStatementTab({ banks, parties, canRecord, onChanged }: { ban
                       {c.kind === 'link' && <button type="button" onClick={() => setParts(l.id, [{ party: null, amount: rupees(l.creditPaise) }])} className="text-xs underline">Not these — choose party</button>}
                     </div>
                   )}
+                  {(() => {
+                    // Salesmen's days that fit in this line (exact ones first, at most 8), plus any already chosen.
+                    const chosen = c.kind === 'sheets' ? c.keys : []
+                    const fit = sheets
+                      .filter((s) => chosen.includes(sheetKey(s)) || s.toDepositPaise <= l.creditPaise)
+                      .sort((a, b) => Number(b.toDepositPaise === l.creditPaise) - Number(a.toDepositPaise === l.creditPaise))
+                      .slice(0, Math.max(8, chosen.length))
+                    if (!fit.length) return null
+                    const toggle = (k: string) => setChoice((x) => {
+                      const cur = x[l.id], keys = cur?.kind === 'sheets' ? cur.keys : []
+                      return { ...x, [l.id]: { kind: 'sheets', keys: keys.includes(k) ? keys.filter((y) => y !== k) : [...keys, k] } }
+                    })
+                    return (
+                      <div className="flex flex-wrap gap-1.5 text-xs">
+                        <span className="self-center text-muted-foreground">Salesman&apos;s cash deposit:</span>
+                        {fit.map((s) => {
+                          const k = sheetKey(s), on = chosen.includes(k)
+                          return (
+                            <button key={k} type="button" aria-pressed={on} onClick={() => toggle(k)}
+                              className={`rounded-lg border px-2 py-1 font-semibold ${on ? 'border-primary bg-primary text-primary-foreground' : 'border-border hover:bg-muted'}`}>
+                              <span data-no-translate>{s.salesmanName}</span>{` · ${dayText(s.day)} · ${formatRs(s.toDepositPaise)}${s.toDepositPaise === l.creditPaise ? ' ✓' : ''}`}
+                            </button>
+                          )
+                        })}
+                        {c.kind === 'sheets' && <button type="button" onClick={() => setParts(l.id, [{ party: null, amount: rupees(l.creditPaise) }])} className="text-xs underline">Not a salesman&apos;s deposit — choose party</button>}
+                      </div>
+                    )
+                  })()}
                   {c.kind === 'parts' && (
                     <>
                       {l.known.length > 1 && (

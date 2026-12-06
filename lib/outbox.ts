@@ -1,13 +1,15 @@
 'use client'
 
-// The phone's outbox (owner, 6 Dec 2026): a salesman's collections and orders are saved on the phone
+// The phone's outbox (owner, 6 Dec 2026): a salesman's collections, expenses / other firms' money
+// (day sheets) and orders are saved on the phone
 // first, then sent; with no signal they wait and go when the phone is online again
 // (components/outbox-sync.tsx). Each item has its own clientId, so a resend after a lost answer saves
 // once. One list per signed-in user: an item is only ever sent by the person who saved it.
 // localStorage, like order drafts (lib/orders/drafts.ts) and the Visits queue: small, survives
 // closing the app; clearing the browser's data removes it (the badge keeps "waiting" visible).
 
-export type OutboxKind = 'collection' | 'order'
+export type OutboxKind = 'collection' | 'order' | 'day_entry'
+const KINDS: readonly OutboxKind[] = ['collection', 'order', 'day_entry']
 
 export interface OutboxItem {
   clientId: string
@@ -33,7 +35,7 @@ const MAX_ITEMS = 300
 function isItem(v: unknown): v is OutboxItem {
   if (!v || typeof v !== 'object') return false
   const o = v as Record<string, unknown>
-  return typeof o.clientId === 'string' && (o.kind === 'collection' || o.kind === 'order') && typeof o.savedAt === 'number'
+  return typeof o.clientId === 'string' && KINDS.includes(o.kind as OutboxKind) && typeof o.savedAt === 'number'
     && typeof o.label === 'string' && typeof o.summary === 'string' && !!o.payload && typeof o.payload === 'object'
     && (o.status === 'waiting' || o.status === 'refused')
 }

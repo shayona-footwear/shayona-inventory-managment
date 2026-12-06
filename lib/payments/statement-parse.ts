@@ -215,7 +215,7 @@ export function setAsideNonPayments(lines: StatementLine[]): number {
       && daysBetween(c.txnDate, d.txnDate) >= 0 && daysBetween(c.txnDate, d.txnDate) <= 10 && sameCheque(chequeNoOf(d.details, d.reference), chq)) : -1
     if (j >= 0) {
       const why = /return reason\s*:\s*(.+?)(?:\s+booking\b|$)/i.exec(lines[j].details)?.[1]?.trim()
-      c.setAside = `Cheque ${chq} returned unpaid${why ? ` (${why.slice(0, 80)})` : ''}: not a payment. If it was recorded, mark it Bounced in Payments & cheques.`
+      c.setAside = `Cheque ${chq} returned unpaid${why ? ` (${why.slice(0, 80)})` : ''}: not a payment. If it was counted, mark it Bounced in Payments → Payments.`
     } else if (/\brev\b|revers/i.test(c.details)) {
       const refs = c.details.match(/\d{8,}/g) ?? []
       j = refs.length ? lines.findIndex((d, i) => !paired.has(i) && d.debitPaise === c.creditPaise && daysBetween(d.txnDate, c.txnDate) >= 0

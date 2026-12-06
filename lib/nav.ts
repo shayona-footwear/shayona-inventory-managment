@@ -74,7 +74,7 @@ export function sidebarSections(roles: readonly Role[]): SideSection[] {
       // his collections and party statements (6 Dec 2026); the office tabs are the same as on the page.
       ...(can('payments.view') ? [{ href: '/payments', label: 'Payments', icon: 'payments' as NavIcon, children: can('payments.record') ? [
         { href: '/payments#outstanding', label: 'Outstanding' }, { href: '/payments#collections', label: 'Collections' },
-        { href: '/payments#slips', label: 'Slips' }, { href: '/payments#bank', label: 'Bank statement' }, { href: '/payments#cheques', label: 'Payments & cheques' },
+        { href: '/payments#bank', label: 'Bank statement' }, { href: '/payments#payments', label: 'Payments' },
         { href: '/payments#statement', label: 'Party statement' },
         { href: '/payments#creditnotes', label: 'Credit notes' }, { href: '/payments#opening', label: 'Opening balances' },
       ] : [
