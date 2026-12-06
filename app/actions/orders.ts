@@ -1,24 +1,23 @@
 'use server'
 
 import { db } from '@/lib/db'
-import { orders, orderItems, retailers } from '@/lib/db/schema'
+import { orders, orderItems } from '@/lib/db/schema'
 import type { OrderStatus } from '@/lib/db/schema'
 import { eq, desc, inArray, sql, and, ilike, gte, lte, getTableColumns } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import { requireAnyRole } from '@/lib/authz'
 import type { Role } from '@/lib/permissions'
-import type { Tx } from '@/lib/db/types'
 import { releaseOrderScans } from '@/lib/billing/bill-stock'
 import { directBillsForOrder, matchOrderToDirectBill, type DirectBillCandidate } from '@/lib/billing/order-match'
 import { cancelSaleBill, type TaxType } from '@/lib/billing/sale-bill'
 import { audit } from '@/lib/audit'
 import { loadBillsForPrint, type PrintableBill } from '@/lib/billing/bill-print-data'
 import { olderOrders, recentOrders, type OrderScope } from '@/lib/orders/order-list'
-import { nextOrderNumber } from '@/lib/orders/order-number'
 import { assertPickerChoice } from '@/lib/orders/pickers'
-import { enforceCredit } from '@/lib/payments/credit'
 import { cleanArticleNotes } from '@/lib/orders/article-notes'
 import { orderLinesWithColour } from '@/lib/billing/order-lines'
+import { assertSavedBy, sendFailure, type SendResult } from '@/lib/outbox-server'
+import { retailerIdFor, saveNewOrder, type CreateOrderInput, type OrderItemInput } from '@/lib/orders/new-order'
 
 // ── Auth helpers ──────────────────────────────────────────────────────────────
 
@@ -28,80 +27,38 @@ async function requireRole(...roles: Role[]) {
   return { ...u, role: u.roles.join(',') }
 }
 
-/** Exact (case-insensitive) retailer match for the typed party name. */
-async function retailerIdFor(tx: Tx, name: string): Promise<string | null> {
-  const [r] = await tx.select({ id: retailers.id }).from(retailers)
-    .where(sql`lower(btrim(${retailers.partyName})) = lower(btrim(${name}))`).limit(1)
-  return r?.id ?? null
-}
-
 // Order numbers ORD-1, ORD-2 …: lib/orders/order-number.ts (owner, 24 Nov 2026).
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
-export interface OrderItemInput {
-  artNumber: string
-  colorNumber?: string
-  sizeNumber?: string
-  /** Exact article code (the name can cover several codes with the same sizes). */
-  artCode?: string
-  quantityOrdered: number
-}
-
-export interface CreateOrderInput {
-  shopkeeperName: string
-  notes?: string
-  /** Per-article note: MRP only / Mix / words (lib/orders/article-notes.ts). Kept for articles on the order only. */
-  articleNotes?: unknown
-  items: OrderItemInput[]
-  /** Admin only: place the order although the party is on credit hold (lib/payments/credit.ts). */
-  overrideCredit?: boolean
-}
+export type { CreateOrderInput, OrderItemInput }
 
 // ── Salesman actions ──────────────────────────────────────────────────────────
 
 export async function createOrder(input: CreateOrderInput) {
   const u = await requireRole('salesman', 'admin')
+  const order = await saveNewOrder(db, u, input)
+  revalidateOrderLists()
+  return order
+}
 
-  if (!input.items.length) throw new Error('At least one item required')
+/** From the phone's outbox (lib/outbox.ts): answers instead of throwing (lib/outbox-server.ts). */
+export async function sendOrderAction(input: CreateOrderInput & { savedBy?: string }): Promise<SendResult<typeof orders.$inferSelect>> {
+  try {
+    const u = await requireRole('salesman', 'admin')
+    assertSavedBy(u, input)
+    const order = await saveNewOrder(db, u, input)
+    revalidateOrderLists()
+    return { ok: true, value: order }
+  } catch (e) {
+    return sendFailure(e)
+  }
+}
 
-  // Header and lines are written together or not at all.
-  const order = await db.transaction(async (tx) => {
-    const retailerId = await retailerIdFor(tx, input.shopkeeperName)
-    // Credit hold (owner, 22 Nov 2026): unpaid past the party's credit days → no new order unless an admin allows it.
-    const held = retailerId
-      ? await enforceCredit(tx, { retailerId }, { allowed: u.roles.includes('admin'), requested: input.overrideCredit === true })
-      : null
-    const [created] = await tx.insert(orders).values({
-      orderNumber: await nextOrderNumber(tx),
-      shopkeeperName: input.shopkeeperName,
-      retailerId,
-      salesmanId: u.id,
-      notes: input.notes,
-      articleNotes: cleanArticleNotes(input.articleNotes, input.items.map(i => i.artNumber)),
-      status: 'pending',
-    }).returning()
-    await tx.insert(orderItems).values(
-      input.items.map((item) => ({
-        orderId: created.id,
-        artNumber: item.artNumber.toUpperCase(),
-        colorNumber: item.colorNumber?.toUpperCase(),
-        sizeNumber: item.sizeNumber?.toUpperCase(),
-        artCode: item.artCode?.trim().toUpperCase() || null,
-        quantityOrdered: item.quantityOrdered,
-      }))
-    )
-    if (held) {
-      await audit(tx, { actor: { id: u.id, name: u.name }, action: 'order.credit_override', entityType: 'order', entityId: created.id,
-        after: { retailerId, overduePaise: held.overduePaise, creditDays: held.creditDays, oldest: held.overdue[0] ?? null } })
-    }
-    return created
-  })
-
+function revalidateOrderLists() {
   revalidatePath('/orders')
   revalidatePath('/orders/admin')
   revalidatePath('/orders/salesman')
-  return order
 }
 
 /** The order as the salesman list shows it (returned by saves, so the screen shows it at once). */

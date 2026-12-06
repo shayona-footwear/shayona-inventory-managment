@@ -16,7 +16,7 @@
 const CACHE_VERSION  = 'v5'
 const CACHE_NAME     = `shayona-${CACHE_VERSION}`
 const STATIC_CACHE   = `shayona-static-${CACHE_VERSION}`
-const PAGES_CACHE    = `shayona-pages-${CACHE_VERSION}` // components/scanner-page.tsx saves /scanner here too: change both
+const PAGES_CACHE    = `shayona-pages-${CACHE_VERSION}` // components/scanner-page.tsx and lib/offline-page.ts save pages here too: change all three
 // Owned by the page (lib/use-catalogue-cache.ts), not by this worker: kept when the worker updates.
 const ORDER_CATALOGUE_CACHE = 'shayona-order-catalogue-v2'
 
@@ -139,7 +139,9 @@ async function networkFirst(request, cacheName) {
     return response
   } catch {
     if (isRsc) return Response.error()
-    const cached = await caches.match(request)
+    // The app opened from the home screen starts at "/", which only redirects (never saved): with no
+    // signal it opens the saved Home page instead of sign-in (offline Collect / New Order, 6 Dec 2026).
+    const cached = (await caches.match(request)) || (url.pathname === '/' ? await caches.match('/home') : undefined)
     if (cached) return cached
     if (request.headers.get('accept')?.includes('text/html')) {
       const fallback = await caches.match('/sign-in')

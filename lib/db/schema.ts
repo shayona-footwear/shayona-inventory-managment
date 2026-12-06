@@ -419,6 +419,8 @@ export const orders = pgTable('orders', {
   billedOnOrderId:   integer('billedOnOrderId').references((): AnyPgColumn => orders.id),
   /** Who placed it (migration 0015): staff, or a retailer in the shop. */
   source:            text('source').$type<'staff' | 'retailer'>().notNull().default('staff'),
+  /** The phone's id for a salesman's order (migration 0032; lib/outbox.ts): a resend saves once. Unique when set. */
+  clientId:          uuid('clientId'),
   /** Official sale bill number, given when billed (migration 0016; lib/billing/bill-number.ts). */
   billNo:            text('billNo'),
   orderedAt:         timestamp('orderedAt').notNull().defaultNow(),

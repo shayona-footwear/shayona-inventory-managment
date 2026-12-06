@@ -19,6 +19,8 @@ export interface OutboxItem {
   summary: string
   /** What the server action gets (clientId included). */
   payload: Record<string, unknown>
+  /** Never sent: what the screen needs to open it again (an order's draft, lib/orders/drafts.ts). */
+  restore?: unknown
   /** waiting: will be sent; refused: the server said no (reason in `error`), kept until dismissed. */
   status: 'waiting' | 'refused'
   error?: string

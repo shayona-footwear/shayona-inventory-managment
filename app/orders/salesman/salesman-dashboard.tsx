@@ -33,6 +33,10 @@ import {
   deleteDraft, draftArticles, draftHasContent, draftPairs, draftStorageKey, readDrafts, saveDraft,
   type OrderDraft, type OrderLine, type SizeEntry,
 } from '@/lib/orders/drafts'
+import { putItem, removeItem, uuid, type OutboxItem } from '@/lib/outbox'
+import { onItemSent, sendItem } from '@/lib/outbox-send'
+import { PhoneOrders } from '@/components/orders/phone-orders'
+import { savePageForOffline } from '@/lib/offline-page'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -900,6 +904,12 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   const keepSaved = useCallback((row: ExistingOrder, salesmanName: string | null) => {
     setSaved(prev => [...prev.filter(o => o.id !== row.id), { ...row, salesmanName: row.salesmanName ?? salesmanName }])
   }, [])
+  // New Order opens with no signal too (the catalogue and parties as of the saved copy).
+  useEffect(() => { if (!embedded) savePageForOffline('/orders/salesman') }, [embedded])
+  // An order that waited on this phone (no signal) and was sent later joins the list (no extra query).
+  useEffect(() => onItemSent((d) => {
+    if (d.kind === 'order') keepSaved(d.value as ExistingOrder, userName || null)
+  }), [keepSaved, userName])
   const loadOlder = useCallback(async () => {
     // Continue after the oldest order that is closed or recent (or already loaded as older). An open
     // order older than 60 days is on the first page too, but starting after it would skip history.
@@ -1631,19 +1641,51 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
           resetForm()
           setView('list')
         } else {
-          // A new order: stay on New Order with an empty form, ready for the next one.
-          const row = await createOrder(payload)
-          const savedRow: ExistingOrder = { ...row, salesmanName: userName || null }
-          keepSaved(row, userName || null)
-          setNotice('')
-          setLastCreated(savedRow)
-          // Sent: its draft is done with.
+          // A new order: stay on New Order with an empty form, ready for the next one. It is saved on
+          // the phone first, then sent (lib/outbox.ts): with no signal it waits and goes by itself.
           const id = draftIdRef.current
-          if (id) setDrafts(deleteDraft(draftKey, id))
-          leftDraftRef.current = null
-          resetForm()
-          window.scrollTo({ top: 0, behavior: 'smooth' })
-          setTimeout(() => (hasKeyboard() ? skSearchRef.current?.focus() : undefined), 50)
+          const finish = () => {
+            if (id) setDrafts(deleteDraft(draftKey, id))
+            leftDraftRef.current = null
+            resetForm()
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+            setTimeout(() => (hasKeyboard() ? skSearchRef.current?.focus() : undefined), 50)
+          }
+          if (!userId) {
+            const row = await createOrder(payload)
+            keepSaved(row, userName || null)
+            setNotice('')
+            setLastCreated({ ...row, salesmanName: userName || null })
+            finish()
+            return
+          }
+          const clientId = uuid()
+          const pairs = items.reduce((s, i) => s + i.quantityOrdered, 0)
+          const item: OutboxItem = {
+            clientId, kind: 'order', savedAt: Date.now(), label: selectedSk.name, summary: `${pairs} pairs`, status: 'waiting',
+            payload: { ...payload, clientId, savedBy: userId },
+            restore: {
+              id: id ?? uid(), savedAt: Date.now(), notes, articleNotes, lines: all,
+              vendor: { id: selectedSk.id, name: selectedSk.name, code: selectedSk.code, phone: selectedSk.phone, address: selectedSk.address },
+            } satisfies OrderDraft,
+          }
+          const kept = putItem(userId, item)
+          const o = await sendItem(userId, item)
+          if (o.state === 'sent') {
+            // keepSaved runs from onItemSent.
+            setNotice('')
+            setLastCreated({ ...(o.value as ExistingOrder), salesmanName: userName || null })
+            finish()
+          } else if (o.state === 'refused') {
+            // The salesman is here: show why; the order stays on the form and in Drafts.
+            removeItem(userId, clientId)
+            setSubmitError(o.message)
+          } else if (kept) {
+            setNotice('Saved on this phone — it will be sent when there is signal')
+            finish()
+          } else {
+            setSubmitError('No signal, and this phone would not keep the order. It is still in Drafts: send it again later.')
+          }
         }
       } catch (err) {
         setSubmitError(isCreditHold(err) ? (err as Error).message
@@ -1947,6 +1989,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
             </button>
           </div>
         )}
+        {userId && <PhoneOrders userId={userId} draftKey={draftKey} onDraftsChanged={() => { setDrafts(readDrafts(draftKey)); setNotice('Back in Drafts') }} />}
 
         {/* ═══════════════════════════════════════════════════════════════
             ALL ORDERS LIST

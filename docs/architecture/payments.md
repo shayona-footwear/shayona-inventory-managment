@@ -171,6 +171,12 @@ Bill template → Credit note numbers).
   "n waiting" / "n not accepted". The day of the money is the phone's (`collectedAt`; at most 7
   days back, never ahead); a late one also lists on the day it arrived, marked "Sent late". The
   salesman's Payments page saves itself for offline once a day (`lib/offline-page.ts`).
+- **New orders use the same outbox** (migration 0032, `orders."clientId"`, `lib/orders/new-order.ts`):
+  the order saved under a clientId is returned before the credit check, and two sends at once
+  still make one order (ON CONFLICT). Waiting / refused orders show on the salesman's Orders screen
+  (`components/orders/phone-orders.tsx`) with "Back to Drafts"; the ORD number and order date are
+  given when it reaches the server; editing a sent order still needs signal. The app opened with no
+  signal starts on the saved Home page (`public/sw.js`), and New Order saves itself once a day.
 
 ## Screens — `/payments` (`payments.view`: admin, accountant, salesman; record: admin, accountant)
 
