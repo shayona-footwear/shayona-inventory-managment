@@ -15,8 +15,10 @@ test('go-to chords: only pages the roles allow, billing goes to the biller tab',
   assert.equal(letters(['warehouse']).y, undefined)
   // A biller alone: Orders is the billing screen (no tabs).
   assert.equal(letters(['biller']).b, '/orders')
-  // Biller + picker: the Biller tab of the hub.
-  assert.equal(letters(['biller', 'picker']).b, '/orders#biller')
+  // Biller + dispatcher: the Biller tab of the hub.
+  assert.equal(letters(['biller', 'dispatcher']).b, '/orders#biller')
+  // Biller + picker: no Picker tab any more (owner, 7 Dec 2026), so Orders is the billing screen.
+  assert.equal(letters(['biller', 'picker']).b, '/orders')
   // Warehouse helper: purchases but no orders.
   const w = letters(['warehouse'])
   assert.equal(w.o, undefined); assert.equal(w.p, '/purchases')

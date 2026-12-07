@@ -455,7 +455,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         id: r.order.retailerId ?? `order-${r.order.id}`, name: r.order.shopkeeperName, code: null,
         phone: r.order.shopkeeperPhone, address: r.order.shopkeeperAddress, taxType: r.order.taxType ?? 'intra_state',
       })
-      setPickedBy(r.order.pickerId ?? '')
+      // The biller names who picked it from the box (owner, 7 Dec 2026): no picker carried from the order.
+      setPickedBy('')
       if (r.draft.scans.length) showSuccess(`Carried on: ${r.draft.scans.length} box(es) already scanned for this order`)
     }).catch((e) => { if (live) setOrderError(errMsg(e)) })
     return () => { live = false }
@@ -594,8 +595,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     articleNotedRef.current = new Set()
     commitLines([])
     setTouched({})
-    // An order keeps its retailer and picker; a fresh Direct bill starts empty.
-    if (forOrder) { chooseVendor(orderVendor); setPickedBy(order?.order.pickerId ?? '') }
+    // An order keeps its retailer; the picker is always chosen on the bill (7 Dec 2026).
+    if (forOrder) { chooseVendor(orderVendor); setPickedBy('') }
     else { chooseVendor(null); setPickedBy('') }
     setBundles('')
     setCartons('')
@@ -1341,7 +1342,6 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                         <b className="font-mono">{o.orderNumber}</b>
                         {` · ${new Date(o.orderedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · ${o.pairs} pairs`}
                         {o.salesmanName ? ` · ${o.salesmanName}` : ''}
-                        {o.status === 'assigned' && o.pickerName ? ` · picker ${o.pickerName}` : ''}
                       </span>
                       {o.boxesElsewhere > 0 ? (
                         <span className="text-xs">Being billed on another screen ({o.boxesElsewhere} box(es))</span>

@@ -154,13 +154,13 @@ export async function setPickerRate(tx: Tx, actor: Actor, typedRupees: string, f
   return steps
 }
 
-export interface MyWork { week: { bills: number; pairs: number; payPaise: number }; month: { bills: number; pairs: number; payPaise: number }; ratePaise: number; weekFrom: string; monthFrom: string }
+export interface WorkTotals { bills: number; pairs: number; payPaise: number }
+export interface MyWork { today: WorkTotals; month: WorkTotals; ratePaise: number; day: string; monthFrom: string }
 
-/** A picker's own figures for the phone: this week and this month. 1 query. */
-export async function myWork(db: DbOrTx, userId: string, today: string, weekFrom: string, monthFrom: string): Promise<MyWork> {
-  const from = weekFrom < monthFrom ? weekFrom : monthFrom
-  const rep = await pickerReport(db, { from, to: today }, userId)
+/** A picker's own figures for his Home screen (owner, 7 Dec 2026): today and this month. 1 query. */
+export async function myWork(db: DbOrTx, userId: string, today: string, monthFrom: string): Promise<MyWork> {
+  const rep = await pickerReport(db, { from: monthFrom, to: today }, userId)
   const sum = (since: string) => (rep.bills ?? []).filter((b) => b.billDate >= since)
     .reduce((t, b) => ({ bills: t.bills + 1, pairs: t.pairs + b.pairs, payPaise: t.payPaise + b.payPaise }), { bills: 0, pairs: 0, payPaise: 0 })
-  return { week: sum(weekFrom), month: sum(monthFrom), ratePaise: rateOn(rep.rates, today), weekFrom, monthFrom }
+  return { today: sum(today), month: sum(monthFrom), ratePaise: rateOn(rep.rates, today), day: today, monthFrom }
 }

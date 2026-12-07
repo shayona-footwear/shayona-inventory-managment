@@ -1,6 +1,5 @@
 {
   "Orders & Billing": "ऑर्डर और बिलिंग",
-  "Switch between your roles: orders, picking, billing, dispatch": "अपनी भूमिकाओं में बदलें: ऑर्डर, पिकिंग, बिलिंग, डिस्पैच",
   "Every order from booking to billing and dispatch": "बुकिंग से बिलिंग और डिस्पैच तक हर ऑर्डर",
   "Admin": "एडमिन",
   "Supervisor": "सुपरवाइज़र",
@@ -1551,5 +1550,16 @@
   "{0} box(es)": "{0} बॉक्स",
   "(optional)": "(वैकल्पिक)",
   "e.g. 7": "जैसे 7",
-  "e.g. BLACK": "जैसे BLACK"
+  "e.g. BLACK": "जैसे BLACK",
+  "Switch between your roles: orders, billing, dispatch": "अपनी भूमिकाओं में बदलें: ऑर्डर, बिलिंग, डिस्पैच",
+  "My pairs and pay": "मेरी जोड़ियाँ और पैसे",
+  "Today": "आज",
+  "This month ({0})": "इस महीने ({0})",
+  "{0} bill": "{0} बिल",
+  "{0} bills": "{0} बिल",
+  "{0} a pair · pairs on bills that name you as picker": "{0} प्रति जोड़ी · जिन बिलों पर पिकर में आपका नाम है उनकी जोड़ियाँ",
+  "Pairs on bills that name you as picker": "जिन बिलों पर पिकर में आपका नाम है उनकी जोड़ियाँ",
+  "Could not load your figures. Tap Refresh.": "आपके आंकड़े नहीं खुले। Refresh दबाएँ।",
+  "Could not load. Check the internet and tap Refresh again.": "नहीं खुला। इंटरनेट देखें और फिर से Refresh दबाएँ।",
+  "Named by the biller when billing": "बिल बनाते समय बिलर चुनता है"
 }

@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation'
 import { db } from '@/lib/db'
 import { vendors } from '@/lib/db/schema'
 import { eq, asc } from 'drizzle-orm'
-import { getSalesmanOrders, getPickerQueue, getBillerQueue } from '@/app/actions/orders'
+import { getSalesmanOrders, getBillerQueue } from '@/app/actions/orders'
 import { loadDispatchQueue, type DeliveryDriver, type DispatchOrder } from '@/lib/delivery/queue'
 import { loadCatalogue } from '@/app/actions/catalogue'
 import { getSets } from '@/app/actions/sets'
@@ -26,15 +26,15 @@ export default async function OrdersPage() {
       redirect('/orders/admin')
     }
 
-    const orderRoles = roles.filter(r => ['salesman', 'picker', 'biller', 'dispatcher'].includes(r))
+    // No picker here (owner, 7 Dec 2026): the Picker tab is off; a picker's app is his Home figures.
+    const orderRoles = roles.filter(r => ['salesman', 'biller', 'dispatcher'].includes(r))
 
     if (orderRoles.length === 0) {
-      redirect('/orders/pending-role')
+      redirect(roles.includes('picker') ? '/home' : '/orders/pending-role')
     }
 
     // Load data for all assigned order roles and render the multi-tab Order Hub
     let salesmanOrders: any[] = []
-    let pickerQueue: any[] = []
     let billerOrders: any[] = []
     let dispatcherOrders: DispatchOrder[] = []
     let deliveryDrivers: DeliveryDriver[] = []
@@ -43,9 +43,6 @@ export default async function OrdersPage() {
 
     if (orderRoles.includes('salesman')) {
       promises.push(getSalesmanOrders().then(res => { salesmanOrders = res }))
-    }
-    if (orderRoles.includes('picker')) {
-      promises.push(getPickerQueue().then(res => { pickerQueue = res }))
     }
     if (orderRoles.includes('biller')) {
       promises.push(getBillerQueue().then(res => { billerOrders = res }))
@@ -70,7 +67,6 @@ export default async function OrdersPage() {
         roles={roles}
         salesmanOrders={salesmanOrders}
         userName={me.name}
-        pickerQueue={pickerQueue}
         currentPickerId={me.id}
         billerOrders={billerOrders}
         currentBillerId={me.id}

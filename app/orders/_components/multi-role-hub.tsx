@@ -4,7 +4,6 @@ import { ShopOrdersPanel } from '@/components/orders/shop-orders-panel'
 import { useState, useEffect } from 'react'
 import { PageNav } from '@/components/page-nav'
 import { SalesmanDashboard } from '../salesman/salesman-dashboard'
-import { PickerDashboard } from '../picker/picker-dashboard'
 import { BillerDashboard } from '../biller/biller-dashboard'
 import { DispatcherDashboard } from '../dispatcher/dispatcher-dashboard'
 import type { DeliveryDriver, DispatchOrder } from '@/lib/delivery/queue'
@@ -17,7 +16,7 @@ interface Props {
   roles: string[]
   salesmanOrders: any[]
   userName: string
-  pickerQueue: any[]
+  /** The signed-in user's id (the salesman tab uses it). */
   currentPickerId: string
   billerOrders: any[]
   currentBillerId: string
@@ -106,7 +105,6 @@ export function MultiRoleOrdersHub({
   roles,
   salesmanOrders,
   userName,
-  pickerQueue,
   currentPickerId,
   billerOrders,
   currentBillerId,
@@ -118,13 +116,12 @@ export function MultiRoleOrdersHub({
   billingVendors = [],
 }: Props) {
   const hasSalesman   = roles.includes('salesman')
-  const hasPicker     = roles.includes('picker')
   const hasBiller     = roles.includes('biller')
   const hasDispatcher = roles.includes('dispatcher')
 
+  // No Picker tab (owner, 7 Dec 2026): a picker sees his own pairs and pay on Home.
   const TABS: Tab[] = [
     ...(hasSalesman   ? [{ value: 'salesman',   label: 'Salesman' }]   : []),
-    ...(hasPicker     ? [{ value: 'picker',     label: 'Picker' }]     : []),
     ...(hasBiller     ? [{ value: 'biller',     label: 'Biller' }]     : []),
     ...(hasDispatcher ? [{ value: 'dispatcher', label: 'Dispatcher' }] : []),
   ]
@@ -158,7 +155,7 @@ export function MultiRoleOrdersHub({
           <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-bold tracking-tight text-foreground">Orders<span className="hidden md:inline">{TABS.length > 1 ? ` · ${TABS.find(t => t.value === activeTab)?.label ?? ''}` : ''}</span></h1>
             {TABS.length > 1 && (
-              <p className="hidden sm:block text-sm text-muted-foreground mt-0.5">Switch between your roles: orders, picking, billing, dispatch</p>
+              <p className="hidden sm:block text-sm text-muted-foreground mt-0.5">Switch between your roles: orders, billing, dispatch</p>
             )}
           </div>
           <PageNav />
@@ -172,10 +169,6 @@ export function MultiRoleOrdersHub({
 
         {hasSalesman && activeTab === 'salesman' && (
           <SalesmanDashboard orders={salesmanOrders} userName={userName} userId={currentPickerId} embedded catalogue={catalogue} sets={sets} pickers={pickers} />
-        )}
-
-        {hasPicker && activeTab === 'picker' && (
-          <PickerDashboard queue={pickerQueue} currentPickerId={currentPickerId} embedded />
         )}
 
         {hasBiller && (

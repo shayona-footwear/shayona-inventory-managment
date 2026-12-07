@@ -2,8 +2,10 @@
 
 import { useRouter } from 'next/navigation'
 import { ScanBarcode, ShoppingCart, Package, BookOpen, BarChart2, Boxes, Wallet } from 'lucide-react'
-import { hasPermission, parseRoles, type Permission } from '@/lib/permissions'
+import { hasPermission, parseRoles, pickerOnly, type Permission } from '@/lib/permissions'
 import { PageNav } from '@/components/page-nav'
+import { MyWorkCard } from '@/components/orders/my-work-card'
+import type { MyWork } from '@/lib/reports/pickers'
 import { useLanguage } from '@/lib/language-context'
 import type { TranslationKey } from '@/lib/translations'
 
@@ -85,11 +87,30 @@ const MENU_ITEMS: MenuItem[] = [
   },
 ]
 
-export function HomeMenuPage({ role }: { role: string }) {
+export function HomeMenuPage({ role, work = null }: { role: string; work?: MyWork | null }) {
   const router = useRouter()
   const { t } = useLanguage()
   const userRoles = parseRoles(role)
-  const visible = MENU_ITEMS.filter(item => hasPermission(userRoles, item.permission))
+  const isPicker = userRoles.includes('picker')
+  // A picker with no other role sees only his own pairs and pay (owner, 7 Dec 2026).
+  const visible = pickerOnly(userRoles) ? [] : MENU_ITEMS.filter(item => hasPermission(userRoles, item.permission))
+
+  if (pickerOnly(userRoles)) {
+    return (
+      <div className="flex min-h-[100dvh] flex-col bg-background px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <header className="mx-auto flex w-full max-w-md shrink-0 items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="truncate text-xl font-bold tracking-tight text-foreground sm:text-2xl">{t('appName')}</h1>
+            <p className="truncate text-xs text-muted-foreground sm:text-sm">My pairs and pay</p>
+          </div>
+          <PageNav hideHome />
+        </header>
+        <div className="mx-auto w-full max-w-md py-4">
+          <MyWorkCard work={work} large />
+        </div>
+      </div>
+    )
+  }
 
   const rows = Math.max(1, Math.ceil(visible.length / 2))
 
@@ -104,6 +125,9 @@ export function HomeMenuPage({ role }: { role: string }) {
         </div>
         <PageNav hideHome />
       </header>
+
+      {/* Picker with other roles too: his pairs and pay above the tiles. */}
+      {isPicker && <div className="mx-auto mt-3 w-full max-w-md shrink-0"><MyWorkCard work={work} /></div>}
 
       {visible.length === 0 ? (
         <div className="mx-auto mt-6 w-full max-w-md rounded-2xl border border-border bg-card p-6 text-center text-sm text-muted-foreground">

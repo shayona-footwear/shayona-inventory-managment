@@ -17,7 +17,9 @@ test('each role finds the orders its own screens show', () => {
   assert.deepEqual(orderScope(['admin']), { all: true })
   assert.deepEqual(orderScope(['accountant']), { all: true })
   assert.deepEqual(orderScope(['salesman']), { salesman: true, statuses: [] })
-  assert.deepEqual(orderScope(['picker']), { salesman: false, statuses: ['pending', 'assigned'] })
+  // No Picker tab (owner, 7 Dec 2026): a picker has no order screen, so finds no orders.
+  assert.equal(orderScope(['picker']), null)
+  assert.deepEqual(orderScope(['picker', 'biller']), { salesman: false, statuses: ['packed', 'billed'] })
   assert.deepEqual(orderScope(['biller', 'dispatcher']), { salesman: false, statuses: ['packed', 'billed', 'dispatched'] })
   assert.equal(orderScope(['warehouse']), null)
   assert.equal(canFindRetailers(['warehouse']), false)
@@ -29,7 +31,8 @@ test('a found record opens the right list with its filter in the address', () =>
   assert.equal(recordHref(row({}), ['admin'], 'x'), '/orders/admin?f.order=ORD-1#overview')
   assert.equal(recordHref(row({ salesman_id: 'me' }), ['salesman'], 'me'), '/orders?f.order=ORD-1#salesman')
   assert.equal(recordHref(row({ status: 'packed' }), ['biller'], 'me'), '/orders?f.order=ORD-1#biller')
-  assert.equal(recordHref(row({ status: 'assigned', salesman_id: 'other' }), ['salesman', 'picker'], 'me'), '/orders?f.order=ORD-1#picker')
+  // No Picker tab (7 Dec 2026): someone else's assigned order opens on the Salesman tab.
+  assert.equal(recordHref(row({ status: 'assigned', salesman_id: 'other' }), ['salesman', 'picker'], 'me'), '/orders?f.order=ORD-1#salesman')
   assert.equal(recordHref(row({ kind: 'retailer', title: 'Patel & Sons' }), ['accountant'], 'x'), '/master?f.name=Patel+%26+Sons#vendors')
   assert.equal(recordHref(row({ kind: 'retailer', title: 'Patel' }), ['salesman'], 'x'), '/orders?f.shop=Patel#salesman')
   assert.equal(recordHref(row({ kind: 'article', title: 'SS0101C' }), ['warehouse'], 'x'), '/inventory?f.code=SS0101C#stock')

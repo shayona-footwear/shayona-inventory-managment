@@ -46,7 +46,8 @@ export function sidebarSections(roles: readonly Role[]): SideSection[] {
          ...(!isAccountant || roles.includes('biller') ? [['biller', 'Biller'] as [string, string]] : []),
          ...(!isAccountant || roles.includes('dispatcher') ? [['dispatcher', 'Dispatcher'] as [string, string]] : []),
          ['procurement', 'Procurement']]
-      : (['salesman', 'picker', 'biller', 'dispatcher'] as const).filter((r) => roles.includes(r)).map((r) => [r, r[0].toUpperCase() + r.slice(1)])
+      // No Picker tab for pickers (owner, 7 Dec 2026): their figures are on Home.
+      : (['salesman', 'biller', 'dispatcher'] as const).filter((r) => roles.includes(r)).map((r) => [r, r[0].toUpperCase() + r.slice(1)])
     orders = { href: base, label: 'Orders', icon: 'orders', children: tabs.length > 1 ? tabs.map(([h, l]) => ({ href: `${base}#${h}`, label: l })) : undefined }
   }
 
