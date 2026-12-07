@@ -7,7 +7,6 @@ import { useCatalogueCache } from '@/lib/use-catalogue-cache'
 import { PageNav } from '@/components/page-nav'
 import { AdminDashboard } from './admin-dashboard'
 import { SalesmanDashboard } from '../salesman/salesman-dashboard'
-import { PickerDashboard } from '../picker/picker-dashboard'
 import { BillerDashboard } from '../biller/biller-dashboard'
 import { DispatcherDashboard } from '../dispatcher/dispatcher-dashboard'
 import type { DeliveryDriver, DispatchOrder } from '@/lib/delivery/queue'
@@ -42,17 +41,6 @@ interface SalesmanOrder {
   updatedAt: Date
 }
 
-interface QueueItem {
-  totalPairs: number
-  packedPairs: number
-  id: number
-  orderNumber: string
-  shopkeeperName: string
-  status: string
-  orderedAt: Date
-  pickerId: string | null
-}
-
 interface Picker {
   id: string
   name: string | null
@@ -76,7 +64,6 @@ interface Props {
 type TabData = {
   overview: Props['overview']
   salesman: { salesmanOrders: SalesmanOrder[]; sets: OrderSet[]; pickers_list: { id: string; name: string | null }[]; catalogueVersion: string }
-  picker: { pickerQueue: QueueItem[] }
   biller: { billerOrders: any[]; billingVendors: BillingVendor[]; pickers: { id: string; name: string | null }[]; catalogueVersion: string }
   dispatcher: { dispatchOrders: DispatchOrder[]; drivers: DeliveryDriver[] }
   procurement: { procurementRows: ProcurementRow[] }
@@ -230,29 +217,19 @@ export function AdminHub({
 
   const { stats, allOrders, pickers } = data.overview ?? overview
 
-  // Shared picker assignment map — owned here so Overview + Picker tab stay in sync
-  const [sharedPickerMap, setSharedPickerMap] = useState<Record<number, string>>(() =>
+  // Who picked each order (shown on Overview; the biller names the picker on the bill).
+  const [sharedPickerMap] = useState<Record<number, string>>(() =>
     Object.fromEntries(allOrders.filter(o => o.pickerId).map(o => [o.id, o.pickerId!]))
   )
 
-  const handlePickerChange = useCallback((orderId: number, pickerId: string | null) => {
-    setSharedPickerMap(prev => {
-      const next = { ...prev }
-      if (pickerId) next[orderId] = pickerId
-      else delete next[orderId]
-      return next
-    })
-  }, [])
-
-  // For accountants: show picker/biller/dispatcher tabs only if those roles are explicitly assigned
-  const showPicker     = !isAccountant || userRoles.includes('picker')
+  // For accountants: show biller/dispatcher tabs only if those roles are explicitly assigned.
+  // No Picker tab (owner, 7 Dec 2026): pickers pick from the printed order.
   const showBiller     = !isAccountant || userRoles.includes('biller')
   const showDispatcher = !isAccountant || userRoles.includes('dispatcher')
 
   const TABS: Tab[] = [
     { value: 'overview',     label: 'Overview' },
     { value: 'salesman',     label: 'Salesman' },
-    ...(showPicker     ? [{ value: 'picker',      label: 'Picker' }]      : []),
     ...(showBiller     ? [{ value: 'biller',      label: 'Biller' }]      : []),
     ...(showDispatcher ? [{ value: 'dispatcher',  label: 'Dispatcher' }]  : []),
     { value: 'procurement',  label: 'Procurement' },
@@ -339,7 +316,6 @@ export function AdminHub({
             embedded
             readOnly={isAccountant}
             pickerMapOverride={sharedPickerMap}
-            onPickerChange={handlePickerChange}
           />
         )}
 
@@ -348,15 +324,6 @@ export function AdminHub({
           <WithCatalogue version={d.catalogueVersion}>{catalogue => (
             <SalesmanDashboard orders={d.salesmanOrders} userName={adminName} userId={adminId} embedded catalogue={catalogue} sets={d.sets} pickers={d.pickers_list} canDirectBill={userRoles.includes('admin')} />
           )}</WithCatalogue>
-        ))}
-
-        {showPicker && activeTab === 'picker' && tabBody('picker', d => (
-          <PickerDashboard
-            queue={d.pickerQueue}
-            currentPickerId={adminId}
-            embedded
-            onPickerChange={handlePickerChange}
-          />
         ))}
 
         {/* Biller stays mounted once loaded (its scanner keeps its state when another tab is open). */}
