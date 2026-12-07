@@ -66,6 +66,8 @@ export const verification = pgTable('verification', {
 export const retailers = pgTable('retailers', {
   id:         text('id').primaryKey(),
   partyName:  text('partyName').notNull(),
+  /** Code in the old billing software (350014, 35A022, …); '' = none (migration 0034). */
+  partyCode:  text('partyCode').notNull().default(''),
   gst:        text('gst').notNull().default(''),
   phone:      text('phone').notNull().default(''),
   /** For bills sent by email (migration 0014); '' = none. */
@@ -94,6 +96,7 @@ export const retailers = pgTable('retailers', {
 }, (t) => [
   index('retailers_party_name_idx').on(t.partyName),
   uniqueIndex('retailers_shop_phone_key').on(t.shopPhone).where(sql`${t.shopPhone} <> ''`),
+  uniqueIndex('retailers_party_code_key').on(t.partyCode).where(sql`${t.partyCode} <> ''`),
 ])
 
 /** @deprecated The table holds retailers. Use `retailers`. */
