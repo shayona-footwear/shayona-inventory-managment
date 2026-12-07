@@ -23,6 +23,7 @@ import type { OutstandingPage, OutstandingSort, PartyChoice, PaymentRow, Stateme
 import { PartyPicker } from './party-picker'
 import { OpeningTab } from './opening-tab'
 import { CreditNotesTab } from './credit-notes-tab'
+import { ReturnsTab } from './returns-tab'
 import { BankStatementTab } from './bank-statement-tab'
 import { RecordPayment } from './record-payment'
 import { CollectPayment } from './collect-payment'
@@ -30,9 +31,9 @@ import { CollectionsTab } from './collections-tab'
 import { dayText, istToday, printStatement, statementText, whatsappLink } from './print'
 import type { BankAccount } from '@/lib/payments/banks'
 
-const OFFICE_TABS = ['outstanding', 'collections', 'bank', 'payments', 'statement', 'creditnotes', 'opening'] as const
+const OFFICE_TABS = ['outstanding', 'collections', 'bank', 'payments', 'statement', 'creditnotes', 'returns', 'opening'] as const
 const SALESMAN_TABS = ['collections', 'statement'] as const
-const LABEL: Record<string, string> = { outstanding: 'Outstanding', collections: 'Collections', bank: 'Bank statement', payments: 'Payments', statement: 'Party statement', creditnotes: 'Credit notes', opening: 'Opening balances' }
+const LABEL: Record<string, string> = { outstanding: 'Outstanding', collections: 'Collections', bank: 'Bank statement', payments: 'Payments', statement: 'Party statement', creditnotes: 'Credit notes', returns: 'Returns', opening: 'Opening balances' }
 const inputCls = 'h-10 rounded-xl border border-border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring'
 const STATUS: Record<string, { label: string; cls: string }> = {
   pending: { label: 'Waiting for bank', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' },
@@ -107,6 +108,7 @@ export function PaymentsPage({ userId, initialOutstanding, parties, banks = [], 
       {tab === 'bank' && <BankStatementTab banks={banks} parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'payments' && <PaymentsTab version={version} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} onStatement={openStatement} />}
       {tab === 'creditnotes' && <CreditNotesTab parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} />}
+      {tab === 'returns' && <ReturnsTab onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'opening' && <OpeningTab parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'statement' && <StatementTab parties={parties} party={statementParty} onParty={setStatementParty} version={version} />}
 

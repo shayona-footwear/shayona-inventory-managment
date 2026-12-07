@@ -31,9 +31,9 @@
       "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Scanner",
-      "short_name": "Scan",
-      "description": "Open QR scanner",
+      "name": "Stocktake",
+      "short_name": "Stocktake",
+      "description": "Count the godown stock",
       "url": "/scanner",
       "icons": [{ "src": "/icons/icon-192x192.png", "sizes": "192x192" }]
     },

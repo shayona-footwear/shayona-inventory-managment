@@ -4,8 +4,8 @@ import { hasPermission } from '@/lib/permissions'
 import { ScannerPage } from '@/components/scanner-page'
 
 export const metadata = {
-  title: 'Scanner - Shayona Inventory',
-  description: 'Scan warehouse inventory items',
+  title: 'Stocktake - Shayona Inventory',
+  description: 'Count the godown stock by scanning boxes and cartons',
 }
 
 export default async function Scanner() {

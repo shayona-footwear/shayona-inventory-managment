@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
 import { PageHeader } from '@/app/orders/_components/shared'
 import { PageNav } from '@/components/page-nav'
+import Link from 'next/link'
+import { ScanBarcode } from 'lucide-react'
 import { useHashTab } from '@/lib/use-hash-tab'
 import { useUrlFilters } from '@/lib/use-url-filters'
 import { useListKeys } from '@/lib/shortcuts/list'
@@ -33,6 +35,8 @@ interface Props {
   initialStock: { rows: StockVariant[]; total: number }
   staff: { id: string; name: string }[]
   canAdjust: boolean
+  /** Shows the Stocktake button (the godown count at /scanner, scan.record). */
+  canStocktake: boolean
 }
 
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
@@ -72,7 +76,7 @@ const errText = (e: unknown, fallback: string) => (e instanceof Error && e.messa
 const INVENTORY_TABS = ['overview', 'stock', 'movements', 'dispatch'] as const
 const INVENTORY_LABEL: Record<string, string> = { overview: 'Overview', stock: 'Stock', movements: 'Movements', dispatch: 'Unscanned dispatch' }
 
-export function InventoryPage({ initialSummary, initialStock, staff, canAdjust }: Props) {
+export function InventoryPage({ initialSummary, initialStock, staff, canAdjust, canStocktake }: Props) {
   const [summary, setSummary] = useState(initialSummary)
   const [tab, setTab] = useHashTab(INVENTORY_TABS, 'overview')
   useTabKeys(INVENTORY_TABS.map((t) => ({ value: t, label: INVENTORY_LABEL[t] })), setTab, { group: 'Inventory tabs' })
@@ -84,9 +88,21 @@ export function InventoryPage({ initialSummary, initialStock, staff, canAdjust }
   return (
     <div className="min-h-screen bg-background">
       <div className="max-w-7xl mx-auto px-4 py-6">
-        <div className="flex items-center justify-between mb-2">
+        <div className="flex items-center justify-between gap-2 mb-2">
           <PageHeader title={`Inventory · ${INVENTORY_LABEL[tab] ?? ''}`} subtitle="Stock health, what sells, and every movement" />
-          <PageNav />
+          <div className="mb-4 sm:mb-6 flex shrink-0 items-center gap-2">
+            {/* The godown count moved here from the home page (owner, 6 Dec 2026). */}
+            {canStocktake && (
+              <Link
+                href="/scanner"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary/90 active:scale-95"
+              >
+                <ScanBarcode className="h-4 w-4" aria-hidden />
+                Stocktake
+              </Link>
+            )}
+            <PageNav />
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3">

@@ -22,6 +22,7 @@ import { readBoxLabel } from './box-label'
 import { matchBoxesToOrder } from './order-receipt'
 import { orderLinesWithColour } from './order-lines'
 import { recordReceivedPairs } from './received-pairs'
+import { cleanArticleNotes, type ArticleNotes } from '@/lib/orders/article-notes'
 
 export const MATCH_RULES = {
   /** The order was placed at most this many days before the bill. */
@@ -43,6 +44,8 @@ export interface OpenPartyOrder {
   pickerName: string | null
   /** Boxes already scanned for it on another Direct Billing screen (it cannot be billed here then). */
   boxesElsewhere: number
+  /** The order's article notes (Carton pack, Disc %, MRP only) — billing on it uses them (owner, 7 Dec 2026). */
+  articleNotes: ArticleNotes
 }
 
 /** The order belongs to the party: its retailer, or (no retailer saved) the party's exact name. */
@@ -56,8 +59,8 @@ const ofParty = (retailerId: string) => sql`(o."retailerId" = ${retailerId}
 export async function openOrdersForParty(db: DbOrTx, retailerId: string): Promise<OpenPartyOrder[]> {
   const rid = String(retailerId ?? '').trim()
   if (!rid) return []
-  const r = await db.execute<{ id: number; orderNumber: string; orderedAt: string; status: 'pending' | 'assigned'; pairs: number; salesmanName: string | null; pickerName: string | null; boxesElsewhere: number }>(sql`
-    SELECT o.id, o."orderNumber", o."orderedAt", o.status::text AS status,
+  const r = await db.execute<{ id: number; orderNumber: string; orderedAt: string; status: 'pending' | 'assigned'; pairs: number; salesmanName: string | null; pickerName: string | null; boxesElsewhere: number; articleNotes: unknown }>(sql`
+    SELECT o.id, o."orderNumber", o."orderedAt", o.status::text AS status, o."articleNotes",
       (SELECT coalesce(sum(i."quantityOrdered"), 0) FROM order_items i WHERE i."orderId" = o.id)::int AS pairs,
       s.name AS "salesmanName", p.name AS "pickerName",
       (SELECT count(*) FROM direct_bill_drafts d JOIN bill_scans b ON b."draftId" = d.id AND b.status = 'active'
@@ -70,7 +73,7 @@ export async function openOrdersForParty(db: DbOrTx, retailerId: string): Promis
     ORDER BY o."orderedAt" DESC LIMIT 5`)
   return r.rows.map((x) => ({
     ...x, id: Number(x.id), pairs: Number(x.pairs), boxesElsewhere: Number(x.boxesElsewhere),
-    orderedAt: new Date(x.orderedAt).toISOString(),
+    orderedAt: new Date(x.orderedAt).toISOString(), articleNotes: cleanArticleNotes(x.articleNotes),
   }))
 }
 

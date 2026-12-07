@@ -13,7 +13,7 @@ import { listDayEntries, listDaySheets } from '@/lib/payments/day-sheets'
 //     /api/payments?view=statement&party=V12&from=2026-04-01&to=2026-11-24
 //     /api/payments?view=payments&q=
 //     /api/payments?view=openings&q=
-//     /api/payments?view=creditnotes&q=
+//     /api/payments?view=creditnotes&q=[&kind=return]               kind=return: the Returns tab
 //     /api/payments?view=bankstatement&bank=<bank id>&filter=review|confirmed|ignored|out
 //     /api/payments?view=daysheets&date=2026-12-06 | &open=1      salesmen's days (a salesman: his own)
 //     /api/payments?view=day&date=2026-12-06[&salesman=<user id>]  one salesman's day: collections + expenses (2 queries)
@@ -55,7 +55,7 @@ export async function GET(req: Request) {
         data = { collections, entries }
       }
     } else if (view === 'creditnotes') {
-      data = await withDbRetry(() => listCreditNotes(db, p.get('q') ?? ''))
+      data = await withDbRetry(() => listCreditNotes(db, p.get('q') ?? '', p.get('kind') === 'return' ? 'return' : null))
     } else if (view === 'openings') {
       data = await withDbRetry(() => listOpenings(db, p.get('q') ?? ''))
     } else if (view === 'payments') {

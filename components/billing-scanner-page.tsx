@@ -25,7 +25,7 @@ import type { DraftDetail, DraftHeader, DraftSummary, GeneratedBill, MasterMatch
 import type { AdminEditedBill, BillEditInfo } from '@/lib/billing/admin-edit-bill'
 import type { OpenPartyOrder } from '@/lib/billing/order-match'
 import { articleOnOrder, checkBox, checkKeyOf, matchBoxesToOrder, orderCheck, type BoxVerdict, type ReceiptBox } from '@/lib/billing/order-receipt'
-import { mrpWarning } from '@/lib/orders/article-notes'
+import { cartonWarning, formatPct, mrpWarning, noteDiscFor, type ArticleNotes } from '@/lib/orders/article-notes'
 import { NOT_ORDERED_KEY, OrderCheckPanel } from '@/components/billing/order-check-panel'
 import { readBoxLabel } from '@/lib/billing/box-label'
 import { DialogKeys } from '@/components/dialog-keys'
@@ -1106,9 +1106,25 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   // Item-wise discount (owner, 2 Dec 2026): a row may have its own %; rows not changed follow the
   // bill's Disc % above. Key: lineDiscKey(article, MRP). '' = being typed (the bill's % meanwhile).
   const [ownDisc, setOwnDisc] = useState<Record<string, number | ''>>({})
+  // Billing an order (owner, 7 Dec 2026): an article with a Disc % in the order's note starts at that
+  // % instead of the bill's; the row can still be changed like any other. The order is the one opened
+  // here (⚡) or the one chosen with "Bill on ORD-…" (its notes come with the party's open orders;
+  // its rows are matched to the notes by article name).
+  const billingNotes = useMemo((): { notes: ArticleNotes; items: { artNumber: string; artCode?: string | null }[] } | null => {
+    if (order) return { notes: order.order.articleNotes, items: order.items }
+    const m = !walkIn && matchOrderId != null ? partyOrders.find(o => o.id === matchOrderId) : undefined
+    return m ? { notes: m.articleNotes, items: Object.keys(m.articleNotes).map(artNumber => ({ artNumber })) } : null
+  }, [order, walkIn, matchOrderId, partyOrders])
+  function noteDisc(l: { artNumber: string }): number | null {
+    return billingNotes ? noteDiscFor(billingNotes.notes, billingNotes.items, l.artNumber) : null
+  }
+  /** A row's % when not changed by hand: the order note's, else the bill's. */
+  function baseDisc(l: { artNumber: string }): number {
+    return noteDisc(l) ?? LINE_DISC_PCT
+  }
   function rowDisc(l: { artNumber: string; mrp: number }): number {
     const v = ownDisc[lineDiscKey(l.artNumber, l.mrp)]
-    return v === undefined || v === '' ? LINE_DISC_PCT : v
+    return v === undefined || v === '' ? baseDisc(l) : v
   }
   function setRowDisc(l: { artNumber: string; mrp: number }, raw: string) {
     const k = lineDiscKey(l.artNumber, l.mrp)
@@ -1119,25 +1135,27 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       return next
     })
   }
-  /** On leaving the box: empty or the same as the bill's % → the row follows the bill again. */
+  /** On leaving the box: empty or the same as the row's base % (note's, else bill's) → the row follows it again. */
   function settleRowDisc(l: { artNumber: string; mrp: number }) {
     const k = lineDiscKey(l.artNumber, l.mrp)
+    const base = baseDisc(l)
     setOwnDisc(prev => {
       const v = prev[k]
-      if (v === undefined || (v !== '' && v !== LINE_DISC_PCT)) return prev
+      if (v === undefined || (v !== '' && v !== base)) return prev
       const next = { ...prev }; delete next[k]; return next
     })
   }
-  // Saved with the draft: only rows still on the bill whose % differs from the bill's.
+  // Saved with the draft and the bill: only rows still on the bill whose % differs from the bill's
+  // (an order note's Disc % included).
   const lineDiscountsForServer = useMemo(() => {
     const out: Record<string, number> = {}
     for (const l of billLines) {
-      const v = ownDisc[lineDiscKey(l.artNumber, l.mrp)]
-      if (v !== undefined && v !== '' && v !== LINE_DISC_PCT) out[lineDiscKey(l.artNumber, l.mrp)] = v
+      const v = rowDisc(l)
+      if (v !== LINE_DISC_PCT) out[lineDiscKey(l.artNumber, l.mrp)] = v
     }
     return out
-  }, [billLines, ownDisc, LINE_DISC_PCT])
-  const discountedLines = useMemo(() => billLines.map(l => ({ ...l, disc: rowDisc(l) })), [billLines, ownDisc, LINE_DISC_PCT])
+  }, [billLines, ownDisc, LINE_DISC_PCT, billingNotes])
+  const discountedLines = useMemo(() => billLines.map(l => ({ ...l, disc: rowDisc(l) })), [billLines, ownDisc, LINE_DISC_PCT, billingNotes])
 
   // ── Direct Billing: keep the draft's retailer, discount and hand-typed lines saved ──
   const manualLinesForServer = useMemo(
@@ -1522,7 +1540,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                   <tbody>
                     {recentLines.map((line, n) => {
                       const own = ownDisc[lineDiscKey(line.artNumber, line.mrp)]
-                      const changed = own !== undefined && own !== LINE_DISC_PCT
+                      const fromNote = noteDisc(line)
+                      const changed = rowDisc(line) !== LINE_DISC_PCT
                       const rate = ratePaise(line.mrp, rowDisc(line)) / 100
                       const isLast = lastAdded?.key === line.key
                       return (
@@ -1538,12 +1557,12 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                           <td className="whitespace-nowrap px-2 py-2.5 text-right text-muted-foreground tabular-nums">{line.mrp.toFixed(2)}</td>
                           <td className="px-2 py-2.5 text-center">
                             <input type="number" inputMode="decimal" min="0" max="100" step="0.5"
-                              value={own === undefined ? LINE_DISC_PCT : own}
+                              value={own === undefined ? baseDisc(line) : own}
                               onChange={e => setRowDisc(line, e.target.value)}
                               onBlur={() => settleRowDisc(line)}
                               onFocus={e => e.target.select()}
                               aria-label={`Discount % for ${line.artNumber} at MRP ${line.mrp.toFixed(2)}`}
-                              title={changed ? 'This row has its own discount' : 'Same as the Disc % for all rows'}
+                              title={fromNote != null && own === undefined ? `Order note: Disc ${formatPct(fromNote)}` : changed ? 'This row has its own discount' : 'Same as the Disc % for all rows'}
                               className={`h-7 w-14 rounded-lg border px-1 text-center text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-ring ${changed ? 'border-primary bg-primary/10 font-semibold text-primary' : 'border-input bg-background text-foreground'}`} />
                           </td>
                           <td className="px-2 py-2.5">
@@ -1632,6 +1651,11 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                 aria-label="Total cartons"
                 className="h-10 w-20 rounded-lg border border-input bg-background px-2 text-center text-lg font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-ring" />
             </label>
+            {(() => {
+              // Carton pack on the order (owner, 7 Dec 2026): no cartons typed = packed in bundles only.
+              const warn = billingNotes ? cartonWarning(billingNotes.notes, cartonsNum) : null
+              return warn && <p role="status" className="mt-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">⚠ {warn}</p>
+            })()}
             <div className="mt-3 hidden lg:block">
               {generateHint && <p className="mb-2 text-xs text-amber-700 dark:text-amber-400">{generateHint}</p>}
               <button type="button" onClick={() => { void handlePrint().then(focusScan) }} disabled={!canGenerate}

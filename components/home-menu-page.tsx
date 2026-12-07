@@ -1,7 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
-import { ScanBarcode, ShoppingCart, Package, BookOpen, BarChart2, Boxes, Wallet } from 'lucide-react'
+import { ShoppingCart, Package, BookOpen, BarChart2, Boxes, Wallet } from 'lucide-react'
 import { hasPermission, parseRoles, pickerOnly, type Permission } from '@/lib/permissions'
 import { PageNav } from '@/components/page-nav'
 import { MyWorkCard } from '@/components/orders/my-work-card'
@@ -21,16 +21,8 @@ interface MenuItem {
   permission: Permission
 }
 
+// The godown stocktake (/scanner) is opened from Inventory → Stocktake, not from here (owner, 6 Dec 2026).
 const MENU_ITEMS: MenuItem[] = [
-  {
-    label: 'scanner',
-    description: 'descScanner',
-    href: '/scanner',
-    icon: ScanBarcode,
-    color: 'bg-blue-50 text-blue-600 dark:bg-blue-950 dark:text-blue-400',
-    border: 'border-blue-200 dark:border-blue-800',
-    permission: 'scan.record',
-  },
   {
     label: 'navInventory',
     description: 'descInventory',

@@ -9,7 +9,7 @@ import { billOrder, cancelBill } from '@/app/actions/billing'
 import { PageNav } from '@/components/page-nav'
 import { parseQr, isValidWarehouseQr, normalizeQr } from '@/lib/qr-parser'
 import { ArticleNoteChip } from '@/components/orders/article-note'
-import { cleanArticleNotes, mrpWarning, noteFor, type ArticleNotes } from '@/lib/orders/article-notes'
+import { cartonWarning, cleanArticleNotes, formatPct, mrpWarning, noteDiscFor, noteFor, type ArticleNotes } from '@/lib/orders/article-notes'
 import { SCAN_INTERVAL_MS } from '@/components/scanner/constants'
 import { articlesMatch } from '@/lib/billing-verification'
 import { billsTitle, printInvoices, type MrpLine, type PageSize, type PrintConfig } from '@/lib/bill-html'
@@ -831,8 +831,11 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     }
   }
 
-  /** The bill lines the scans and manual entries make (canonical article names, one line per article + MRP). */
-  function buildScannedLines(qrs: string[], items: DetailItem[]): MrpLine[] {
+  /**
+   * The bill lines the scans and manual entries make (canonical article names, one line per article + MRP).
+   * A line whose article has a Disc % in the order's note bills at that % (owner, 7 Dec 2026).
+   */
+  function buildScannedLines(qrs: string[], items: DetailItem[], notes: ArticleNotes): MrpLine[] {
     // Build MrpLine[] from scannedQrs before clearing scanner state.
     // Use the canonical article name from scanItems (matched via articlesMatch)
     // so that QR code variants (e.g. "SF0204G") are normalised to the registered
@@ -897,7 +900,10 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
       }
     }
 
-    return merged
+    return merged.map((l) => {
+      const disc = noteDiscFor(notes, items, l.artNumber)
+      return disc == null ? l : { ...l, disc }
+    })
   }
 
   // ── save bill ────────────────────────────────────────────────────────────────
@@ -907,7 +913,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     const qrsCopy  = [...scannedQrs]
     // Direct bill from an order: pairs received per order line (scans fill lines in order).
     const packedForSave = scanOrder.isEmergency ? directDiff().packed : null
-    const builtLines = buildScannedLines(qrsCopy, scanItemsRef.current)
+    const builtLines = buildScannedLines(qrsCopy, scanItemsRef.current, scanNotesRef.current)
     setMrpLinesMap(prev => ({ ...prev, [orderId]: builtLines }))
 
     const discPct = typeof lineDiscPct === 'number' ? lineDiscPct : 30
@@ -2272,6 +2278,15 @@ Why is it cancelled?`)
                 onBlur={() => { if (lineDiscPct === '') setLineDiscPct(30) }}
                 className="w-16 h-7 rounded-lg border border-input bg-background px-2 text-xs text-center focus:outline-none focus:ring-1 focus:ring-ring"
               />
+              {(() => {
+                // Articles with their own Disc % in the order's note bill at that % (owner, 7 Dec 2026).
+                const own = Object.entries(scanNotes).filter(([, n]) => n.disc != null)
+                return own.length > 0 && (
+                  <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                    {own.map(([a, n]) => `${a} ${formatPct(n.disc!)}`).join(', ')} (order note)
+                  </span>
+                )
+              })()}
             </div>
             {needsBillPicker && (
               <label className="flex min-w-[200px] flex-1 items-center gap-2 text-xs font-medium">
@@ -2295,12 +2310,16 @@ Why is it cancelled?`)
                 onChange={e => setBillCartons(e.target.value.replace(/\D/g, '').slice(0, 3))}
                 className="h-9 w-16 rounded-lg border border-input bg-background px-2 text-center text-base font-bold tabular-nums focus:outline-none focus:ring-2 focus:ring-ring" />
             </label>
+            {(() => {
+              const warn = cartonWarning(scanNotes, cleanCartons(billCartons))
+              return warn && <p role="status" className="basis-full text-xs font-semibold text-amber-700 dark:text-amber-300">⚠ {warn}</p>
+            })()}
             <div className="min-w-[220px] flex-1">
               <BillTypeChoice compact value={billType} onChange={setBillType} partyDefault={scanOrder.taxType ?? null} disabled={isPending} />
             </div>
             <BillRatesFields compact taxType={billType} defaults={billTemplate ? templateRates(billTemplate) : DEFAULT_BILL_RATES} edits={rateEdits} onChange={setRateEdits} disabled={isPending} />
             {(() => {
-              const live = buildScannedLines(scannedQrs, scanItems)
+              const live = buildScannedLines(scannedQrs, scanItems, scanNotes)
               if (!live.length) return null
               const t = computeBillTotals(live, typeof lineDiscPct === 'number' ? lineDiscPct : 30, billType,
                 ratesBp(resolveRates(billType, billTemplate ? templateRates(billTemplate) : DEFAULT_BILL_RATES, rateEdits).rates))

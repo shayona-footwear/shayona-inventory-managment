@@ -456,7 +456,7 @@ function OrderItemsCard({ lines, editingLineId, onEdit, onDeselect, articleNotes
                         >
                           {note
                             ? <ArticleNoteChip note={note} />
-                            : <span className="inline-block rounded-md border border-dashed border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-amber-400 hover:text-foreground">+ MRP / note</span>}
+                            : <span className="inline-block rounded-md border border-dashed border-border px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:border-amber-400 hover:text-foreground">+ Note</span>}
                         </button>
                       )
                     })()}
