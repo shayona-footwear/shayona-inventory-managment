@@ -2,14 +2,14 @@
 
 import { useShowMore } from '@/components/show-more'
 import { sizeWithCode } from '@/lib/orders/size-label'
-import { useState, useTransition, useMemo, useEffect, useCallback, useRef } from 'react'
+import { useState, useTransition, useMemo, useEffect, useRef } from 'react'
 import { useUrlFilters } from '@/lib/use-url-filters'
 import { useListKeys } from '@/lib/shortcuts/list'
 import { applyColumnFilters, FilterRow, FiltersButton, FilterSummary, type ColumnFilterDef, type FilterValues } from '@/components/column-filters'
 import { StatusPill, ChangeTag, fmt, PageHeader, StatCard } from '../_components/shared'
 import { ArticleNoteChip } from '@/components/orders/article-note'
 import { cleanArticleNotes, noteFor, type ArticleNotes } from '@/lib/orders/article-notes'
-import { adminAssignPicker, adminUnassignPicker, getOrderWithItems, getPickerAssignments, deleteOrder, getBillsForPrint } from '@/app/actions/orders'
+import { getOrderWithItems, deleteOrder, getBillsForPrint } from '@/app/actions/orders'
 import { restoreBill } from '@/app/actions/billing'
 import { BillDetailCard } from '@/components/bill-detail-card'
 import { amountsFromLines, type BillAmounts } from '@/lib/billing/bill-amounts'
@@ -47,6 +47,7 @@ interface Props {
   readOnly?: boolean
   /** Externally controlled picker map — when provided, overrides local state */
   pickerMapOverride?: Record<number, string>
+  /** No longer called (no Assign picker since 7 Dec 2026); kept so the hub compiles unchanged. */
   onPickerChange?: (orderId: number, pickerId: string | null) => void
 }
 
@@ -73,46 +74,7 @@ function orderTag(orderedAt: Date, updatedAt: Date): 'new' | 'updated' | null {
 
 const ALL_STATUSES = ['pending', 'assigned', 'packed', 'dispatched', 'delivered', 'cancelled']
 
-/**
- * Picker list. A pick with the mouse or a finger saves at once (as before). With the keyboard, ↑↓
- * on a closed list change the value on every press (Windows), so a keyboard change waits: Enter or
- * leaving the list saves it, Esc puts the old picker back (docs/architecture/keyboard.md).
- */
-function PickerSelect({ value, pickers, onCommit, disabled, className, ...rest }: {
-  value: string; pickers: Props['pickers']; onCommit: (pickerId: string) => void; disabled?: boolean; className?: string; 'aria-label'?: string
-}) {
-  const [draft, setDraft] = useState<string | null>(null)
-  const byKey = useRef(false)
-  const shown = draft ?? value
-  const commit = () => { if (draft !== null && draft !== value) onCommit(draft); setDraft(null) }
-  return (
-    <select
-      {...rest}
-      disabled={disabled}
-      value={shown}
-      onKeyDown={e => {
-        if (e.key === 'Enter') { e.preventDefault(); commit() }
-        else if (e.key === 'Escape' && draft !== null) { e.preventDefault(); setDraft(null) }
-        else byKey.current = true
-      }}
-      onChange={e => {
-        if (byKey.current) { byKey.current = false; setDraft(e.target.value); return }
-        setDraft(null); onCommit(e.target.value)
-      }}
-      onBlur={commit}
-      onMouseDown={() => { byKey.current = false }}
-      className={className}
-    >
-      <option value="">Select picker</option>
-      {pickers.map(p => (
-        <option key={p.id} value={p.id}>{p.name ?? p.email}</option>
-      ))}
-    </select>
-  )
-}
-
-export function AdminDashboard({ stats, orders, pickers, embedded, readOnly = false, pickerMapOverride, onPickerChange }: Props) {
-  const [isPending, startTransition] = useTransition()
+export function AdminDashboard({ stats, orders, pickers, embedded, readOnly = false, pickerMapOverride }: Props) {
   const [filters, setFilters] = useState<FilterValues>({})
   // Opened from Ctrl+K "# " search: /orders/admin?f.order=…#overview
   useUrlFilters(['order', 'shop'], v => setFilters(f => ({ ...f, ...v })))
@@ -143,20 +105,6 @@ export function AdminDashboard({ stats, orders, pickers, embedded, readOnly = fa
       return next
     })
   }, [orders, pickerMapOverride])
-
-  // Poll every 15 s (standalone page) so picker self-assigns appear without reload
-  const refreshPickerMap = useCallback(() => {
-    if (pickerMapOverride) return // AdminHub handles sync via onPickerChange
-    startTransition(async () => {
-      const fresh = await getPickerAssignments()
-      setLocalPickerMap(fresh)
-    })
-  }, [pickerMapOverride]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    const id = setInterval(refreshPickerMap, 15_000)
-    return () => clearInterval(id)
-  }, [refreshPickerMap])
 
   // ── Detail panel ──
   const [detailOrder, setDetailOrder] = useState<OrderRow | null>(null)
@@ -245,30 +193,8 @@ It comes back with the same bill number, date and amount. Its boxes go out of st
     }
   }
 
-  // Assign / unassign a picker: shown at once (safe and reversible); if the server refuses, the
-  // previous picker comes back and the reason is shown (Orders speed, 22 Nov 2026).
-  const [assignError, setAssignError] = useState('')
-  function setPickerLocally(orderId: number, pickerId: string | null) {
-    setLocalPickerMap(prev => { const n = { ...prev }; if (pickerId) n[orderId] = pickerId; else delete n[orderId]; return n })
-    onPickerChange?.(orderId, pickerId)
-  }
-  function handlePickerSelect(orderId: number, pickerId: string) {
-    const before = pickerMap[orderId] ?? null
-    setAssignError('')
-    setPickerLocally(orderId, pickerId || null)
-    startTransition(async () => {
-      try {
-        if (pickerId) await adminAssignPicker(orderId, pickerId)
-        else await adminUnassignPicker(orderId)
-        // Refresh local map to authoritative state (standalone page only)
-        if (pickerId && !pickerMapOverride) setLocalPickerMap(await getPickerAssignments())
-      } catch (e) {
-        setPickerLocally(orderId, before)
-        const order = orders.find(o => o.id === orderId)
-        setAssignError(`${order?.orderNumber ?? 'Order'}: ${e instanceof Error && e.message ? e.message : 'picker not changed'} — it is back as it was.`)
-      }
-    })
-  }
+  // Who picked an order: named by the biller on the bill (owner, 7 Dec 2026: no Assign picker here).
+  const pickerName = (orderId: number) => { const p = pickers.find(x => x.id === (pickerMap[orderId] ?? '')); return p ? (p.name ?? p.email) : '' }
 
   // Orders list filters (one per column; phones: Filters button).
   const orderFilters: ColumnFilterDef<OrderRow>[] = useMemo(() => [
@@ -298,10 +224,6 @@ It comes back with the same bill number, date and amount. Its boxes go out of st
           <PageHeader title="Orders &amp; Billing" subtitle="Every order from booking to billing and dispatch" />
           <a href="/home" className="text-sm text-muted-foreground hover:text-foreground transition-colors">← Home</a>
         </div>
-        )}
-
-        {assignError && (
-          <p role="alert" className="mb-4 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-300">{assignError}</p>
         )}
 
         {/* Stats */}
@@ -366,21 +288,10 @@ It comes back with the same bill number, date and amount. Its boxes go out of st
                   </div>
                 </div>
 
-                {/* Admin controls */}
-                <div className="rounded-xl border border-border bg-card p-4 space-y-3">
-                  <p className="text-xs font-semibold text-foreground uppercase tracking-wide">Admin Controls</p>
-                  <div className="space-y-2">
-                    <div>
-                      <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-1">Assign Picker</p>
-                      <PickerSelect
-                        disabled={isPending}
-                        value={pickerMap[detailOrder.id] ?? ''}
-                        pickers={pickers}
-                        onCommit={v => handlePickerSelect(detailOrder.id, v)}
-                        className="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-ring disabled:opacity-50"
-                      />
-                    </div>
-                  </div>
+                {/* Who picked it: named by the biller on the bill (owner, 7 Dec 2026: no Assign picker). */}
+                <div className="rounded-xl border border-border bg-card px-4 py-3">
+                  <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide mb-1">Picker</p>
+                  <p className="text-sm text-foreground">{pickerName(detailOrder.id) || 'Named by the biller when billing'}</p>
                 </div>
 
                 {/* Items */}
@@ -705,7 +616,7 @@ It comes back with the same bill number, date and amount. Its boxes go out of st
                   <th className="text-left px-4 py-3 font-medium text-muted-foreground">Shopkeeper</th>
                   <th className="text-left px-4 py-3 font-medium text-muted-foreground">Status</th>
                   <th className="text-left px-4 py-3 font-medium text-muted-foreground">Date</th>
-                  <th className="text-left px-4 py-3 font-medium text-muted-foreground">Assign Picker</th>
+                  <th className="text-left px-4 py-3 font-medium text-muted-foreground">Picker</th>
                 </tr>
                 <FilterRow columns={orderFilters} values={filters} onChange={setFilters} firstCellClass="px-4" cellClass="px-4" />
               </thead>
@@ -730,16 +641,7 @@ It comes back with the same bill number, date and amount. Its boxes go out of st
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-3" onClick={e => e.stopPropagation()}>
-                        <PickerSelect
-                          disabled={isPending}
-                          value={pickerMap[order.id] ?? ''}
-                          pickers={pickers}
-                          onCommit={v => handlePickerSelect(order.id, v)}
-                          aria-label={`Picker for ${order.orderNumber}`}
-                          className="rounded-md border border-border bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-ring disabled:opacity-50"
-                        />
-                      </td>
+                      <td className="px-4 py-3 text-xs text-muted-foreground">{pickerName(order.id) || '—'}</td>
                     </tr>
                   )
                 })}

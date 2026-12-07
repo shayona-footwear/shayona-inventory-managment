@@ -90,10 +90,13 @@ describe('Reports → Pickers (integration)', { skip: !harnessEnabled() && 'set 
     assert.equal(Number((await q<{ c: string }>(sql`SELECT count(*) AS c FROM audit_events WHERE "entityId" = 'pickers.commission'`))[0].c), 3)
   })
 
-  test('my work: a picker sees only his own week and month', async () => {
-    const w = await myWork(h.db, 'pk1', '2026-11-27', '2026-11-23', '2026-11-01')
-    assert.deepEqual([w.week, w.month, w.ratePaise], [{ bills: 0, pairs: 0, payPaise: 0 }, { bills: 2, pairs: 19, payPaise: 510 }, 30])
-    const a = await myWork(h.db, 'pk2', '2026-11-27', '2026-11-23', '2026-11-01')
+  test('my work: a picker sees only his own day and month', async () => {
+    const w = await myWork(h.db, 'pk1', '2026-11-27', '2026-11-01')
+    assert.deepEqual([w.today, w.month, w.ratePaise], [{ bills: 0, pairs: 0, payPaise: 0 }, { bills: 2, pairs: 19, payPaise: 510 }, 30])
+    // On 20 Nov Vikram billed 7 pairs at ₹0.30.
+    const d = await myWork(h.db, 'pk1', '2026-11-20', '2026-11-01')
+    assert.deepEqual(d.today, { bills: 1, pairs: 7, payPaise: 210 })
+    const a = await myWork(h.db, 'pk2', '2026-11-27', '2026-11-01')
     assert.deepEqual(a.month, { bills: 1, pairs: 6, payPaise: 150 })
   })
 })

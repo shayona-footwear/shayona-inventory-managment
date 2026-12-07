@@ -13,7 +13,7 @@ import { buildPickersWorkbook } from '@/lib/reports/pickers-excel'
 //     /api/reports?view=sales-xlsx&…        the same as an Excel file (2 queries in parallel)
 //     /api/reports?view=pickers&from=&to=&picker=   pickers' pairs and pay (picker = one picker's bills too)
 //     /api/reports?view=pickers-xlsx&from=&to=      every picker and every bill as an Excel file
-//     /api/reports?view=my-work                      a picker's own week and month (picker role only)
+//     /api/reports?view=my-work                      a picker's own today and this month (picker role only; Refresh on Home)
 // Reports reads (docs/architecture/reports.md): one query each, never cached (bills change).
 // A GET route so the browser can run reads side by side (server actions run one at a time).
 
@@ -40,8 +40,7 @@ export async function GET(req: Request) {
     if (view === 'my-work') {
       if (!u.roles.includes('picker')) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
       const today = istToday()
-      const week = periodRange('week', today), month = periodRange('month', today)
-      return json(await withDbRetry(() => myWork(db, u.id, today, week.from, month.from)))
+      return json(await withDbRetry(() => myWork(db, u.id, today, periodRange('month', today).from)))
     }
 
     const need = NEEDS[view]

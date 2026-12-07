@@ -45,7 +45,7 @@ export function orderScope(roles: readonly Role[]): { all: true } | { salesman: 
   if (!hasPermission(roles, 'orders.view')) return null
   if (isHub(roles)) return { all: true }
   const statuses = new Set<string>()
-  if (roles.includes('picker')) ['pending', 'assigned'].forEach((s) => statuses.add(s))
+  // No picker statuses: the Picker tab is off (owner, 7 Dec 2026).
   if (roles.includes('biller')) ['packed', 'billed'].forEach((s) => statuses.add(s))
   if (roles.includes('dispatcher')) ['billed', 'dispatched'].forEach((s) => statuses.add(s))
   return { salesman: roles.includes('salesman'), statuses: [...statuses] }
@@ -68,7 +68,6 @@ export function recordHref(row: RecordRow, roles: readonly Role[], userId: strin
   if (isHub(roles)) return `/orders/admin?${q({ 'f.order': row.title })}#overview`
   const s = row.status ?? ''
   const tab = row.salesman_id === userId && roles.includes('salesman') ? 'salesman'
-    : roles.includes('picker') && ['pending', 'assigned'].includes(s) ? 'picker'
     : roles.includes('biller') && ['packed', 'billed'].includes(s) ? 'biller'
     : roles.includes('dispatcher') && ['billed', 'dispatched'].includes(s) ? 'dispatcher'
     : 'salesman'

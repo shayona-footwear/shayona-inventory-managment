@@ -64,7 +64,9 @@ export const PERMISSIONS = {
   'delivery.edit': ['admin', 'accountant'],
   'delivery.set_area': ['admin', 'accountant', 'dispatcher'],
   'sets.view': STAFF,
-  'orders.view': ['admin', 'accountant', 'salesman', 'picker', 'biller', 'dispatcher'],
+  // No picker: the Picker tab is off (owner, 7 Dec 2026). The biller names who picked a bill; a
+  // picker's app is only his own pairs and pay (pickerOnly below, app/home).
+  'orders.view': ['admin', 'accountant', 'salesman', 'biller', 'dispatcher'],
   'sets.edit': ['admin'],
   // Retailer shop store (owner, 4 Dec 2026): Master → Shop. The home page editor and extra discounts
   // are admin only; article types (Sandal, Slipper …) follow articles.edit.
@@ -81,7 +83,7 @@ export const PERMISSIONS = {
   // Orders & staff only; a salesman later gets "My sales" (his own bills and parties) on the phone.
   // No GST tab: GST filing stays with the old ERP. Built so far: Sales, Pickers.
   // Pickers (owner, 1 Dec 2026): picker pay (₹ per billed pair) for admin, accountant, supervisor;
-  // only admin changes the rate; each picker sees his own figures on his Orders screen.
+  // only admin changes the rate; each picker sees his own figures (today and this month) on Home.
   'reports.view': ['admin', 'accountant', 'supervisor'], // the Reports page and menu link
   'reports.sales': ['admin', 'accountant'],
   'reports.pickers': ['admin', 'accountant', 'supervisor'],
@@ -108,6 +110,14 @@ export function parseRoles(raw: string | null | undefined): Role[] {
 export function hasPermission(roles: readonly Role[], permission: Permission): boolean {
   const allowed = PERMISSIONS[permission] as readonly Role[]
   return roles.some((r) => allowed.includes(r))
+}
+
+/**
+ * A user whose only role is picker (owner, 7 Dec 2026): the app shows him nothing but his own pairs
+ * and pay today and this month — no menu, no module tiles.
+ */
+export function pickerOnly(roles: readonly Role[]): boolean {
+  return roles.length > 0 && roles.every((r) => r === 'picker')
 }
 
 /** Serialize roles back to the stored column format. Empty → 'user' (no access). */

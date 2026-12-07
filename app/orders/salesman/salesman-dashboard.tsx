@@ -10,7 +10,7 @@ import { cleanArticleNotes, noteFor, noteKey, noteLabel, type ArticleNote, type 
 import { useState, useTransition, useRef, useEffect, useMemo, useId, useCallback, forwardRef, useImperativeHandle, Fragment } from 'react'
 import { useAutoRefresh } from '@/lib/use-auto-refresh'
 import { StatusPill, ChangeTag, fmt, PageHeader, StatButton, SegTabs, SidePanel, isInProgress, type SegTab } from '../_components/shared'
-import { createOrder, updateOrder, cancelOrder, getOlderSalesmanOrders, getSalesmanOrderWithItems, matchOrderToBill, salesmanAssignPicker } from '@/app/actions/orders'
+import { createOrder, updateOrder, cancelOrder, getOlderSalesmanOrders, getSalesmanOrderWithItems, matchOrderToBill } from '@/app/actions/orders'
 import type { DirectBillCandidate } from '@/lib/billing/order-match'
 import { askConfirm } from '@/components/confirm-dialog'
 import { BillingScannerPage } from '@/components/billing-scanner-page'
@@ -71,7 +71,7 @@ interface Props {
   canDirectBill?: boolean
 }
 
-/** Orders a picker can still be given, or that can be sent straight to billing. */
+/** Open orders (not yet billed) that ⚡ can Direct bill. */
 const OPEN_FOR_PICKING = ['pending', 'assigned']
 
 // Alias types that were previously imported from catalogue actions
@@ -1061,10 +1061,8 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   // Print → preview first, printed from the preview (owner, 27 Nov 2026), like a bill.
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false)
 
-  // Printing no longer assigns pickers (owner, 27 Nov 2026): pickers claim orders on their phone or are
-  // assigned from the order's row; when an order has none, the biller names the picker when billing.
-  // One order from the Orders list (owner, 23 Nov 2026): Assign a picker.
-  const [rowAction, setRowAction] = useState<{ order: ExistingOrder; mode: 'assign' } | null>(null)
+  // No picker is assigned on an order any more (owner, 7 Dec 2026): pickers pick from the printed
+  // order and the biller names who picked it when billing.
   // ⚡ Direct bill (admin; owner, 27 Nov 2026): the order is billed right here on the Direct Billing
   // screen (components/billing-scanner-page.tsx with orderId), not sent to the biller's queue.
   const [directOrder, setDirectOrder] = useState<ExistingOrder | null>(null)
@@ -1081,30 +1079,6 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     const o = canDirectBill ? orders.find(x => String(x.id) === v) : undefined
     if (o) openDirectBill(o)
   }, (v) => /^\d+$/.test(v), '')
-  const [rowPicker, setRowPicker] = useState('')
-  const [rowError, setRowError] = useState('')
-  const [rowSaving, startRowSave] = useTransition()
-  function openRowAction(order: ExistingOrder, mode: 'assign') {
-    setRowPicker(''); setRowError(''); setRowAction({ order, mode })
-  }
-  function saveRowAction() {
-    if (!rowAction) return
-    if (!rowPicker) { setRowError('Choose a picker.'); return }
-    const { order } = rowAction
-    setRowError('')
-    startRowSave(async () => {
-      try {
-        const row = await salesmanAssignPicker(order.id, rowPicker)
-        keepSaved(row, order.salesmanName ?? null)
-        const who = pickers.find(p => p.id === rowPicker)?.name ?? 'the picker'
-        setNotice(`${order.orderNumber} assigned to ${who}.`)
-        setRowAction(null)
-      } catch (e) {
-        setRowError(e instanceof Error ? e.message : 'Could not save. Check the connection and try again.')
-      }
-    })
-  }
-
   // ── Cancel order confirm (existing orders list) ──
   const [cancelOrderId, setCancelOrderId] = useState<number | null>(null)
   const [cancellingOrder, startCancelTransition] = useTransition()
@@ -2070,10 +2044,12 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
             <div ref={ordersListRef} className="space-y-2">
               {shownOrders.map(order => {
                 const tag = orderTag(order)
-                const canPick = pickers.length > 0 && OPEN_FOR_PICKING.includes(order.status)
+                // ⚡ needs someone to name as picker on the bill.
+                const canDirect = canDirectBill && pickers.length > 0 && OPEN_FOR_PICKING.includes(order.status)
                 return (
                   <div key={order.id} data-list-row className="flex items-stretch rounded-xl border border-border bg-card">
-                  {/* The order opens it; Assign and ⚡ Direct bill sit beside it (no button inside a button). */}
+                  {/* The order opens it; ⚡ Direct bill sits beside it (no button inside a button). No Assign
+                      picker (owner, 7 Dec 2026): the biller names the picker on the bill. */}
                   <button
                     type="button"
                     data-row-open
@@ -2095,21 +2071,14 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                     </div>
                     {order.notes && <p className="mt-1 line-clamp-1 text-xs italic text-muted-foreground">{order.notes}</p>}
                   </button>
-                  {canPick && (
+                  {canDirect && (
                     <div className="flex shrink-0 items-center gap-1.5 py-2 pr-2.5">
-                      <button type="button" onClick={() => openRowAction(order, 'assign')}
-                        aria-label={`Assign a picker to ${order.orderNumber}`}
-                        className="h-9 rounded-lg border border-border bg-background px-3 text-xs font-semibold hover:bg-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                        {order.status === 'assigned' ? 'Reassign' : 'Assign'}
+                      <button type="button" onClick={() => openDirectBill(order)}
+                        title="Direct bill — bill this order now; the picker is chosen on the bill"
+                        aria-label={`Direct bill ${order.orderNumber}`}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-amber-300 bg-amber-50 text-base text-amber-700 hover:bg-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/60">
+                        <span aria-hidden>⚡</span>
                       </button>
-                      {canDirectBill && (
-                        <button type="button" onClick={() => openDirectBill(order)}
-                          title="Direct bill — skip picking, straight to the biller"
-                          aria-label={`Direct bill ${order.orderNumber}`}
-                          className="flex h-9 w-9 items-center justify-center rounded-lg border border-amber-300 bg-amber-50 text-base text-amber-700 hover:bg-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/60">
-                          <span aria-hidden>⚡</span>
-                        </button>
-                      )}
                     </div>
                   )}
                   </div>
@@ -3062,53 +3031,6 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
               }}
             />
           </div>
-        </div>
-      )}
-
-      {/* ── One order: Assign picker ── */}
-      {rowAction && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm"
-          onClick={e => { if (e.target === e.currentTarget && !rowSaving) setRowAction(null) }}
-        >
-          <DialogKeys onClose={() => { if (!rowSaving) setRowAction(null) }} />
-          <form
-            role="dialog" aria-modal="true" aria-labelledby="row-action-title"
-            onSubmit={e => { e.preventDefault(); saveRowAction() }}
-            className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl bg-background p-5 shadow-2xl space-y-4"
-          >
-            <div>
-              <p id="row-action-title" className="text-lg font-bold text-foreground">
-                Assign picker
-              </p>
-              <p className="mt-0.5 truncate text-sm text-muted-foreground">
-                {rowAction.order.shopkeeperName} · <span className="font-mono" data-no-translate>{rowAction.order.orderNumber}</span>
-              </p>
-            </div>
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-foreground">Picker</span>
-              <select
-                autoFocus
-                value={rowPicker}
-                onChange={e => { setRowPicker(e.target.value); setRowError('') }}
-                className="w-full rounded-xl border border-border bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                <option value="">— Choose —</option>
-                {pickers.map(p => <option key={p.id} value={p.id}>{p.name ?? p.id}</option>)}
-              </select>
-            </label>
-            {rowError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{rowError}</p>}
-            <div className="flex gap-2">
-              <button type="button" onClick={() => setRowAction(null)} disabled={rowSaving}
-                className="flex-1 rounded-xl border border-border px-4 py-2.5 text-sm font-semibold hover:bg-muted disabled:opacity-50">
-                Cancel
-              </button>
-              <button type="submit" disabled={rowSaving}
-                className="flex-1 rounded-xl bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-                {rowSaving ? 'Saving…' : 'Assign'}
-              </button>
-            </div>
-          </form>
         </div>
       )}
 
