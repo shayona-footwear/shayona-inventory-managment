@@ -47,7 +47,7 @@ type Flash = { tone: 'ok' | 'warn' | 'err'; text: string }
 type SheetName = null | 'manual' | 'counts' | 'racks' | 'offline' | 'more' | 'area'
 type CartonAsk = { id: string; raw: string; ask: StocktakeCartonAsk }
 
-const EMPTY_TOTALS: SessionTotals = { pairs: 0, boxes: 0, manualPairs: 0, cartons: 0, cartonPairs: 0, missing: 0, people: 0 }
+const EMPTY_TOTALS: SessionTotals = { pairs: 0, boxes: 0, manualPairs: 0, cartons: 0, cartonPairs: 0, missing: 0, people: 0, myPairs: 0, myBoxes: 0, myCartons: 0 }
 
 function readNumber(key: string): number | null {
   try { const n = Number(localStorage.getItem(key)); return Number.isInteger(n) && n > 0 ? n : null } catch { return null }
@@ -122,10 +122,12 @@ export function ScannerPage() {
     flashTimer.current = setTimeout(() => setFlash(null), tone === 'ok' ? 3000 : 6000)
   }, [])
 
+  // Every change made here is this person's own: their totals move with the godown's.
   const addTotals = useCallback((d: Partial<SessionTotals>) => {
     setSession((s) => {
       if (!s) return s
       const t = { ...s.totals }
+      d = { ...d, myPairs: d.pairs ?? 0, myBoxes: d.boxes ?? 0, myCartons: d.cartons ?? 0 }
       for (const [k, v] of Object.entries(d) as Array<[keyof SessionTotals, number]>) t[k] = Math.max(0, t[k] + v)
       return { ...s, totals: t }
     })
@@ -544,6 +546,14 @@ export function ScannerPage() {
             {totals.missing > 0 && <span className="text-amber-700 dark:text-amber-400">{` · ${totals.missing} not in master`}</span>}
             {pending > 0 && <span className="text-amber-700 dark:text-amber-400">{` · ${pending} waiting on this phone`}</span>}
           </p>
+          {/* This person's own count in the stocktake. */}
+          <div className="mt-2 flex items-baseline justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2" aria-label="Your scans">
+            <span className="min-w-0 text-xs text-muted-foreground">
+              <span className="font-semibold text-emerald-800 dark:text-emerald-300">Your scans</span>
+              {` · ${totals.myBoxes} boxes${totals.myCartons ? ` · ${totals.myCartons} cartons` : ''}`}
+            </span>
+            <span className="shrink-0 text-xl font-bold leading-none tabular-nums">{totals.myPairs}<span className="ml-1 text-[11px] font-normal text-muted-foreground">pairs</span></span>
+          </div>
           <div className="mt-2 flex flex-wrap gap-2">
             <button type="button" onClick={() => setSheet('area')} className="inline-flex h-9 max-w-[60%] items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted">
               <MapPin className="h-3.5 w-3.5 shrink-0" />

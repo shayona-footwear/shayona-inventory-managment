@@ -84,7 +84,12 @@ describe('warehouse scanner: godown stocktake, optional areas (integration)', { 
     assert.deepEqual([flag.flag, Number(flag.sessionId)], ['Rack A', sessionId])
     const t = (await sessionTotals(h.db, [sessionId])).get(sessionId)!
     // Boxes: 7, PXZ777G 7 (missing), 8 → 3; typed 3; carton 30.
-    assert.deepEqual(t, { pairs: 36, boxes: 3, manualPairs: 3, cartons: 1, cartonPairs: 30, missing: 1, people: 2 })
+    assert.deepEqual(t, { pairs: 36, boxes: 3, manualPairs: 3, cartons: 1, cartonPairs: 30, missing: 1, people: 2, myPairs: 0, myBoxes: 0, myCartons: 0 })
+    // Each person's own: Ravi scanned 7 and PXZ777G and counted the carton; Amit scanned 8 and typed 3.
+    const ravis = (await sessionTotals(h.db, [sessionId], 'u-ravi')).get(sessionId)!
+    assert.deepEqual([ravis.myPairs, ravis.myBoxes, ravis.myCartons, ravis.pairs], [32, 2, 1, 36])
+    const amits = (await sessionTotals(h.db, [sessionId], 'u-amit')).get(sessionId)!
+    assert.deepEqual([amits.myPairs, amits.myBoxes, amits.myCartons], [4, 1, 0])
     const feed = await sessionFeed(h.db, 'u-ravi', sessionId)
     assert.deepEqual(feed.map((f) => f.type), ['carton', 'box', 'box'])
     assert.equal(feed[0].detail, '6×6 7×6 8×6 9×6 10×6')

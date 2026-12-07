@@ -36,7 +36,7 @@ function fail(e: unknown, fallback: string): { ok: false; message: string } {
 export async function getScannerBoot(): Promise<ScannerBoot> {
   const u = await requirePermission('scan.record')
   const [openId, racks] = await Promise.all([openStocktakeId(db), listRacks(db)])
-  const [session, feed] = openId == null ? [null, [] as FeedItem[]] : await Promise.all([getSession(db, openId), sessionFeed(db, u.id, openId, 40)])
+  const [session, feed] = openId == null ? [null, [] as FeedItem[]] : await Promise.all([getSession(db, openId, u.id), sessionFeed(db, u.id, openId, 40)])
   return {
     user: {
       id: u.id, name: u.name,
@@ -52,7 +52,7 @@ export async function getScannerBoot(): Promise<ScannerBoot> {
 export async function refreshSessionAction(sessionId: number): Promise<Result<{ session: SessionInfo | null; feed: FeedItem[] }>> {
   try {
     const u = await requirePermission('scan.record')
-    const [session, feed] = await Promise.all([getSession(db, sessionId), sessionFeed(db, u.id, sessionId, 40)])
+    const [session, feed] = await Promise.all([getSession(db, sessionId, u.id), sessionFeed(db, u.id, sessionId, 40)])
     return { ok: true, data: { session, feed } }
   } catch (e) { return fail(e, 'Could not load the stocktake. Try again.') }
 }
