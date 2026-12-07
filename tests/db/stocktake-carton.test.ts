@@ -132,6 +132,7 @@ describe('stocktake cartons (integration)', { skip: !harnessEnabled() && 'set TE
     assert.equal(c.invoicePairs, 30)
     assert.ok(c.warnings.some((w) => /open bill 0520777777\/1062/.test(w)))
     assert.equal(c.proposal?.id, gentsId) // the 20-pair Ladies one does not match the invoice's 30
+    assert.deepEqual(c.options.map((o) => o.id), [gentsId]) // …and is not offered (owner, 7 Dec 2026)
 
     const wrong = await count(CARTON_3, { newAssortment: { segment: 'Gents', sizes: [{ size: '6', pairs: 10 }, { size: '7', pairs: 10 }] } })
     assert.ok(wrong.status === 'rejected' && /30 pairs/.test(wrong.message))
