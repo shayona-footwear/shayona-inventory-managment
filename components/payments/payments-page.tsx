@@ -27,7 +27,6 @@ import { BankStatementTab } from './bank-statement-tab'
 import { RecordPayment } from './record-payment'
 import { CollectPayment } from './collect-payment'
 import { CollectionsTab } from './collections-tab'
-import { savePageForOffline } from '@/lib/offline-page'
 import { dayText, istToday, printStatement, statementText, whatsappLink } from './print'
 import type { BankAccount } from '@/lib/payments/banks'
 
@@ -65,8 +64,6 @@ export function PaymentsPage({ userId, initialOutstanding, parties, banks = [], 
   useTabKeys(tabs.map((t) => ({ value: t, label: LABEL[t] })), setTab, { group: 'Payments tabs' })
   const [recordFor, setRecordFor] = useState<{ partyId: string | null } | null>(null)
   const [collecting, setCollecting] = useState(false)
-  // A salesman can open Payments and Collect with no signal (the party list is as of the saved copy).
-  useEffect(() => { if (canCollect && !canRecord) savePageForOffline('/payments') }, [canCollect, canRecord])
   const [statementParty, setStatementParty] = useState<PartyChoice | null>(null)
   // A reload keeps the party whose statement is open (?party=<id>).
   useUrlScreen('party', statementParty?.id ?? '',
@@ -74,7 +71,10 @@ export function PaymentsPage({ userId, initialOutstanding, parties, banks = [], 
     (id) => parties.some((p) => p.id === id), '')
   /** Bumped after any save, so the open lists load again. */
   const [version, setVersion] = useState(0)
-  useShortcut('n', () => setRecordFor({ partyId: null }), { label: 'Record payment', group: 'Payments', enabled: canRecord })
+  // Record cash = cash a shopkeeper pays at headquarters (owner, 7 Dec 2026): only where the office looks
+  // at what parties owe. Salesmen's money comes in through Collections (its buttons are on that tab).
+  const cashHere = canRecord && (tab === 'outstanding' || tab === 'statement')
+  useShortcut('n', () => setRecordFor({ partyId: null }), { label: 'Record cash', group: 'Payments', enabled: cashHere })
 
   const openStatement = (id: string) => { setStatementParty(parties.find((p) => p.id === id) ?? null); setTab('statement') }
   return (
@@ -82,13 +82,7 @@ export function PaymentsPage({ userId, initialOutstanding, parties, banks = [], 
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <PageHeader title="Payments" subtitle="What parties owe, money received, cheques" />
         <div className="flex items-center gap-2">
-          {canCollect && !canRecord && (
-            <button type="button" onClick={() => setCollecting(true)}
-              className="h-10 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
-              + Collect
-            </button>
-          )}
-          {canRecord && (
+          {cashHere && (
             <button type="button" onClick={() => setRecordFor({ partyId: statementParty?.id ?? null })}
               className="h-10 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
               + Record cash <kbd className="ml-1 hidden rounded border border-primary-foreground/40 px-1 text-[10px] sm:inline">n</kbd>

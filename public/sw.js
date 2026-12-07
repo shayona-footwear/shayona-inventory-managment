@@ -17,6 +17,7 @@ const CACHE_VERSION  = 'v5'
 const CACHE_NAME     = `shayona-${CACHE_VERSION}`
 const STATIC_CACHE   = `shayona-static-${CACHE_VERSION}`
 const PAGES_CACHE    = `shayona-pages-${CACHE_VERSION}` // components/scanner-page.tsx and lib/offline-page.ts save pages here too: change all three
+// 7 Dec 2026: a page with no saved copy opens the saved Home page when offline (was: sign-in).
 // Owned by the page (lib/use-catalogue-cache.ts), not by this worker: kept when the worker updates.
 const ORDER_CATALOGUE_CACHE = 'shayona-order-catalogue-v2'
 
@@ -139,10 +140,16 @@ async function networkFirst(request, cacheName) {
     return response
   } catch {
     if (isRsc) return Response.error()
-    // The app opened from the home screen starts at "/", which only redirects (never saved): with no
-    // signal it opens the saved Home page instead of sign-in (offline Collect / New Order, 6 Dec 2026).
-    const cached = (await caches.match(request)) || (url.pathname === '/' ? await caches.match('/home') : undefined)
+    // A page's saved copy (any ?query; pages saved by lib/offline-page.ts carry no Vary headers to match).
+    const nav = request.mode === 'navigate'
+    const cached = await caches.match(request, nav ? { ignoreSearch: true, ignoreVary: true } : undefined)
     if (cached) return cached
+    // A page this phone has no copy of — "/" (it only redirects, never saved) or one never opened —
+    // opens the saved Home page, whose buttons lead to the saved pages, instead of sign-in, which
+    // cannot work offline (offline Collect / New Order, 6–7 Dec 2026).
+    if (nav && url.pathname !== '/home' && (await caches.match('/home', { ignoreVary: true }))) {
+      return Response.redirect(new URL('/home', url.origin).href, 302)
+    }
     if (request.headers.get('accept')?.includes('text/html')) {
       const fallback = await caches.match('/sign-in')
       if (fallback) return fallback

@@ -36,7 +36,6 @@ import {
 import { putItem, removeItem, uuid, type OutboxItem } from '@/lib/outbox'
 import { onItemSent, sendItem } from '@/lib/outbox-send'
 import { PhoneOrders } from '@/components/orders/phone-orders'
-import { savePageForOffline } from '@/lib/offline-page'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -904,8 +903,6 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   const keepSaved = useCallback((row: ExistingOrder, salesmanName: string | null) => {
     setSaved(prev => [...prev.filter(o => o.id !== row.id), { ...row, salesmanName: row.salesmanName ?? salesmanName }])
   }, [])
-  // New Order opens with no signal too (the catalogue and parties as of the saved copy).
-  useEffect(() => { if (!embedded) savePageForOffline('/orders/salesman') }, [embedded])
   // An order that waited on this phone (no signal) and was sent later joins the list (no extra query).
   useEffect(() => onItemSent((d) => {
     if (d.kind === 'order') keepSaved(d.value as ExistingOrder, userName || null)

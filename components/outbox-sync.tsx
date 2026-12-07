@@ -6,6 +6,7 @@
 // wakes once. Shows a small badge while anything waits or was refused.
 
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { onOutboxChange, readOutbox, type OutboxItem } from '@/lib/outbox'
 import { flushOutbox } from '@/lib/outbox-send'
@@ -16,6 +17,7 @@ export function OutboxSync({ userId }: { userId: string }) {
   const [signIn, setSignIn] = useState(false)
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
+  const pathname = usePathname()
 
   const refresh = useCallback(() => setItems(readOutbox(userId)), [userId])
   const flush = useCallback(async () => {
@@ -50,7 +52,8 @@ export function OutboxSync({ userId }: { userId: string }) {
     return () => clearInterval(t)
   }, [waiting, flush])
 
-  if (!waiting && !refused.length) return null
+  // Payments → Collections lists what waits itself, and its buttons sit where the badge would.
+  if ((!waiting && !refused.length) || pathname === '/payments') return null
   const refusedHref = refused.some((x) => x.kind !== 'order') ? '/payments#collections' : '/orders/salesman'
   return (
     <div role="status" className="fixed inset-x-0 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-3 md:bottom-4 md:left-auto md:right-4 md:justify-end">

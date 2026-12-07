@@ -94,29 +94,17 @@ export function CollectionsTab({ userId, office, version, onCollect, onChanged }
 
   const mine = !office ? sheets?.[0] ?? null : null
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="text-xs font-medium text-muted-foreground">Day
-          <input type="date" value={day} max={istToday()} onChange={(e) => e.target.value && setDay(e.target.value)} disabled={open} className={`${inputCls} mt-1 block`} />
-        </label>
-        {office && (
-          <label className="flex h-10 items-center gap-2 text-sm">
-            <input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} />
-            Not deposited yet (any day)
-          </label>
-        )}
-        <button type="button" onClick={() => void load()} disabled={loading} className="h-10 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50">
-          {loading ? 'Loading…' : 'Refresh'}
-        </button>
-        <span className="flex-1" />
-        {onCollect && (
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={onCollect} className="h-10 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">+ Collect</button>
-            <button type="button" onClick={() => setEntry('expense')} className="h-10 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted">+ Expense</button>
-            <button type="button" onClick={() => setEntry('other_firm')} className="h-10 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted">+ Other firm&apos;s money</button>
-          </div>
-        )}
-      </div>
+    // Room at the bottom on phones for the fixed buttons.
+    <div className={`space-y-3 ${onCollect ? 'pb-20 md:pb-0' : ''}`}>
+      <DayBar day={day} onDay={setDay} open={open} loading={loading} onRefresh={() => void load()} />
+      {office && (
+        <div role="radiogroup" aria-label="Which days" className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-muted/40 p-1 md:inline-grid md:w-auto">
+          {[[false, 'This day'], [true, 'Not deposited yet']].map(([v, label]) => (
+            <button key={String(v)} type="button" role="radio" aria-checked={open === v} onClick={() => { setOpen(v as boolean); setOpened(null) }}
+              className={`h-9 rounded-lg px-3 text-sm font-semibold ${open === v ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}>{label as string}</button>
+          ))}
+        </div>
+      )}
 
       {onPhone.length > 0 && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-950/30">
@@ -157,44 +145,126 @@ export function CollectionsTab({ userId, office, version, onCollect, onChanged }
         <OfficeSheets sheets={sheets} open={open} opened={opened} onOpen={(k) => setOpened((x) => (x === k ? null : k))} reloadDay={reloadDay} onChanged={saved} />
       )}
 
+      {onCollect && <ActionBar onCollect={onCollect} onExpense={() => setEntry('expense')} onOther={() => setEntry('other_firm')} />}
       {entry && <DayEntrySheet userId={userId} kind={entry} onClose={() => setEntry(null)} onSaved={saved} />}
     </div>
   )
 }
 
-/** A salesman's own day: the totals and what to deposit. */
-function SheetSummary({ s }: { s: DaySheet | null }) {
-  const v = s ?? { cashPaise: 0, upiPaise: 0, chequePaise: 0, expensesPaise: 0, otherPaise: 0, toDepositPaise: 0, deposits: [] as DaySheet['deposits'] }
-  const tile = (label: string, paise: number, sign = '') => (
-    <div className="rounded-xl border border-border bg-card p-3">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="text-lg font-bold tabular-nums">{`${sign}${formatRs(paise)}`}</p>
+const shiftDay = (iso: string, n: number) => new Date(Date.parse(iso) + n * 86_400_000).toISOString().slice(0, 10)
+
+/** ‹ Today, 7 Dec › — tap the middle to pick any day. */
+function DayBar({ day, onDay, open, loading, onRefresh }: { day: string; onDay: (d: string) => void; open: boolean; loading: boolean; onRefresh: () => void }) {
+  const today = istToday()
+  const label = open ? 'Every day not deposited' : day === today ? `Today, ${dayText(day)}` : day === shiftDay(today, -1) ? `Yesterday, ${dayText(day)}` : dayText(day)
+  const arrow = 'flex h-11 w-11 shrink-0 items-center justify-center text-xl font-bold disabled:opacity-30'
+  return (
+    <div className="flex items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center rounded-xl border border-border bg-card md:max-w-sm">
+        <button type="button" aria-label="Day before" disabled={open} onClick={() => onDay(shiftDay(day, -1))} className={arrow}>‹</button>
+        <label className="relative flex h-11 min-w-0 flex-1 items-center justify-center">
+          <span className="truncate text-sm font-semibold">{label}</span>
+          <input type="date" aria-label="Choose the day" value={day} max={today} disabled={open}
+            onClick={(e) => { try { e.currentTarget.showPicker?.() } catch { /* not supported: the field still opens */ } }}
+            onChange={(e) => e.target.value && onDay(e.target.value)} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+        </label>
+        <button type="button" aria-label="Next day" disabled={open || day >= today} onClick={() => onDay(shiftDay(day, 1))} className={arrow}>›</button>
+      </div>
+      <button type="button" aria-label="Refresh" onClick={onRefresh} disabled={loading}
+        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border text-lg hover:bg-muted ${loading ? 'animate-spin' : ''}`}>↻</button>
     </div>
   )
+}
+
+/** Collect / Expense / Other firm: fixed above the phone's menu bar, under the thumb; inline on computers. */
+function ActionBar({ onCollect, onExpense, onOther }: { onCollect: () => void; onExpense: () => void; onOther: () => void }) {
   return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        {tile('Cash', v.cashPaise)}{tile('UPI', v.upiPaise)}{tile('Cheque', v.chequePaise)}
-        {tile('Expenses', v.expensesPaise, v.expensesPaise ? '− ' : '')}{tile('Other firm', v.otherPaise, v.otherPaise ? '+ ' : '')}
-      </div>
-      <div className={`rounded-xl border p-3 ${v.toDepositPaise > 0 ? 'border-primary/50 bg-primary/5' : 'border-border bg-card'}`}>
-        <p className="text-xs text-muted-foreground">Deposit in the bank (cash − expenses + other firm)</p>
-        <p className="text-2xl font-bold tabular-nums">{formatRs(Math.max(0, v.toDepositPaise))}</p>
-        {v.toDepositPaise < 0 && <p className="text-xs text-amber-700 dark:text-amber-300">{`Expenses are ${formatRs(-v.toDepositPaise)} more than the cash collected.`}</p>}
-        {v.deposits.map((d, i) => <p key={i} className="text-xs text-emerald-700 dark:text-emerald-300">{`Deposited ${formatRs(d.amountPaise)} on ${dayText(d.date)} · ${d.bank}`}</p>)}
-        <p className="mt-1 text-[11px] text-muted-foreground">UPI and cheques go to the bank by themselves; they count when the bank statement shows them.</p>
+    <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 border-t border-border bg-background/95 px-3 py-2 backdrop-blur md:static md:z-auto md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none">
+      <div className="mx-auto grid max-w-md grid-cols-[1fr_auto_auto] gap-2 md:mx-0 md:flex md:max-w-none">
+        <button type="button" data-primary onClick={onCollect} className="h-12 rounded-xl bg-primary px-5 text-base font-bold text-primary-foreground hover:bg-primary/90">+ Collect</button>
+        <button type="button" onClick={onExpense} className="h-12 rounded-xl border border-border bg-card px-3 text-sm font-semibold hover:bg-muted">Expense</button>
+        <button type="button" onClick={onOther} className="h-12 rounded-xl border border-border bg-card px-3 text-sm font-semibold hover:bg-muted">Other firm</button>
       </div>
     </div>
   )
 }
 
-/** The office: one row per salesman's day; a row opens the day. */
+/** A salesman's own day: what to deposit, and how it is made up. */
+function SheetSummary({ s }: { s: DaySheet | null }) {
+  const v = s ?? { cashPaise: 0, upiPaise: 0, chequePaise: 0, expensesPaise: 0, otherPaise: 0, toDepositPaise: 0, deposits: [] as DaySheet['deposits'] }
+  return (
+    <div className={`rounded-2xl border p-4 ${v.toDepositPaise > 0 ? 'border-primary/50 bg-primary/5' : 'border-border bg-card'}`}>
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Deposit in bank</p>
+      <p className="text-3xl font-bold tabular-nums">{formatRs(Math.max(0, v.toDepositPaise))}</p>
+      <p className="mt-1 text-sm tabular-nums">
+        {`Cash ${formatRs(v.cashPaise)}`}
+        {v.expensesPaise > 0 && <span className="text-red-600 dark:text-red-400">{` − Expenses ${formatRs(v.expensesPaise)}`}</span>}
+        {v.otherPaise > 0 && <span className="text-sky-700 dark:text-sky-300">{` + Other firm ${formatRs(v.otherPaise)}`}</span>}
+      </p>
+      {v.toDepositPaise < 0 && <p className="text-xs text-amber-700 dark:text-amber-300">{`Expenses are ${formatRs(-v.toDepositPaise)} more than the cash collected.`}</p>}
+      {(v.upiPaise > 0 || v.chequePaise > 0) && (
+        <p className="mt-1 text-xs text-muted-foreground">{`UPI ${formatRs(v.upiPaise)} · Cheque ${formatRs(v.chequePaise)} — these reach the bank by themselves.`}</p>
+      )}
+      {v.deposits.map((d, i) => <p key={i} className="mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">{`✓ Deposited ${formatRs(d.amountPaise)} on ${dayText(d.date)} · ${d.bank}`}</p>)}
+    </div>
+  )
+}
+
+/** Computer (md and up) or phone: the office list is a table on one, cards on the other. */
+function useWide(): boolean {
+  const [wide, setWide] = useState(false)
+  useEffect(() => {
+    const m = window.matchMedia('(min-width: 768px)')
+    const on = () => setWide(m.matches)
+    on()
+    m.addEventListener('change', on)
+    return () => m.removeEventListener('change', on)
+  }, [])
+  return wide
+}
+
+/** The office: one row (computer) or card (phone) per salesman's day; it opens the day. */
 function OfficeSheets({ sheets, open, opened, onOpen, reloadDay, onChanged }: {
   sheets: DaySheet[] | null; open: boolean; opened: string | null; onOpen: (k: string) => void; reloadDay: number; onChanged: () => void
 }) {
+  const wide = useWide()
   if (!sheets) return <p className="text-sm text-muted-foreground">Loading…</p>
   if (!sheets.length) return <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{open ? 'Every salesman\'s day is deposited.' : 'No collections on this day.'}</p>
   const total = (k: keyof Pick<DaySheet, 'cashPaise' | 'upiPaise' | 'chequePaise' | 'expensesPaise' | 'otherPaise' | 'toDepositPaise'>) => sheets.reduce((t, s) => t + s[k], 0)
+  const detail = (s: DaySheet, k: string) => <DayDetail key={`${k}-${reloadDay}`} day={s.day} salesmanId={s.salesmanId} office onChanged={onChanged} />
+
+  if (!wide) {
+    return (
+      <div className="space-y-2">
+        {sheets.length > 1 && <p className="px-1 text-sm">{`To deposit, all: `}<b className="tabular-nums">{formatRs(total('toDepositPaise'))}</b></p>}
+        {sheets.map((s) => {
+          const k = `${s.salesmanId}|${s.day}`, late = s.toDepositPaise > 0 && daysAgo(s.day) >= 2, on = opened === k
+          return (
+            <div key={k} className={`rounded-xl border bg-card ${late ? 'border-red-400/60' : 'border-border'}`}>
+              <button type="button" aria-expanded={on} onClick={() => onOpen(k)} className="w-full p-3 text-left">
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold" data-no-translate>{s.salesmanName || '—'}</p>
+                    <p className="text-xs text-muted-foreground">{dayText(s.day)}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className={`text-lg font-bold tabular-nums ${late ? 'text-red-600 dark:text-red-400' : ''}`}>{formatRs(s.toDepositPaise)}</p>
+                    <p className="text-[11px] text-muted-foreground">{late ? `not deposited · ${daysAgo(s.day)} days` : s.toDepositPaise > 0 ? 'to deposit' : 'deposited'}</p>
+                  </div>
+                </div>
+                <p className="mt-1 text-xs tabular-nums text-muted-foreground">
+                  {`Cash ${formatRs(s.cashPaise)} · UPI ${formatRs(s.upiPaise)} · Cheque ${formatRs(s.chequePaise)}`}
+                  {s.expensesPaise > 0 && ` · Exp ${formatRs(s.expensesPaise)}`}{s.otherPaise > 0 && ` · Other ${formatRs(s.otherPaise)}`}
+                </p>
+                {s.deposits.length > 0 && <p className="text-xs text-emerald-700 dark:text-emerald-300">{s.deposits.map((d) => `✓ ${formatRs(d.amountPaise)} ${dayText(d.date)} ${d.bank}`).join(' · ')}</p>}
+              </button>
+              {on && <div className="border-t border-border p-3">{detail(s, k)}</div>}
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
   return (
     <div className="overflow-x-auto rounded-xl border border-border bg-card">
       <table className="w-full min-w-[860px] text-sm">
@@ -218,11 +288,7 @@ function OfficeSheets({ sheets, open, opened, onOpen, reloadDay, onChanged }: {
                     {late && <span className="block text-[11px] font-normal">{`not deposited · ${daysAgo(s.day)} days`}</span>}</td>
                   <td className="px-3 py-2 text-xs">{s.deposits.length ? s.deposits.map((d) => `${formatRs(d.amountPaise)} ${dayText(d.date)} ${d.bank}`).join(', ') : '—'}</td>
                 </tr>
-                {opened === k && (
-                  <tr><td colSpan={9} className="bg-muted/10 px-3 py-3">
-                    <DayDetail key={`${k}-${reloadDay}`} day={s.day} salesmanId={s.salesmanId} office onChanged={onChanged} />
-                  </td></tr>
-                )}
+                {opened === k && <tr><td colSpan={9} className="bg-muted/10 px-3 py-3">{detail(s, k)}</td></tr>}
               </Fragment>
             )
           })}
