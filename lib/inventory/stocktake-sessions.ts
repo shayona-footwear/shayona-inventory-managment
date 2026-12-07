@@ -32,6 +32,10 @@ export interface SessionTotals {
   /** Box / manual entries whose article or size is not in the master (no stock yet). */
   missing: number
   people: number
+  /** The person asking: their own pairs, boxes and sealed cartons (0 when nobody is named). */
+  myPairs: number
+  myBoxes: number
+  myCartons: number
 }
 
 export interface SessionInfo {
@@ -42,7 +46,7 @@ export interface SessionInfo {
   totals: SessionTotals
 }
 
-const EMPTY: SessionTotals = { pairs: 0, boxes: 0, manualPairs: 0, cartons: 0, cartonPairs: 0, missing: 0, people: 0 }
+const EMPTY: SessionTotals = { pairs: 0, boxes: 0, manualPairs: 0, cartons: 0, cartonPairs: 0, missing: 0, people: 0, myPairs: 0, myBoxes: 0, myCartons: 0 }
 
 /**
  * The stocktake stamped on a scan (inside the caller's transaction). `flag` is the rack of an old
@@ -99,31 +103,45 @@ const toRack = (x: Rack): Rack => ({ id: Number(x.id), name: String(x.name), act
 
 // ── Sessions ─────────────────────────────────────────────────────────────────
 
-/** Totals for some sessions, set-based (2 statements in one round trip via UNION ALL). */
-export async function sessionTotals(db: DbOrTx, ids: number[]): Promise<Map<number, SessionTotals>> {
+/**
+ * Totals for some sessions, set-based (one statement). With `userId`: also that person's own pairs,
+ * boxes and cartons (extra FILTERs over the same rows, no extra query).
+ */
+export async function sessionTotals(db: DbOrTx, ids: number[], userId?: string | null): Promise<Map<number, SessionTotals>> {
   const out = new Map<number, SessionTotals>()
   if (!ids.length) return out
-  const r = await db.execute<{ id: number; boxes: number; manual: number; missing: number; cartons: number; cartonPairs: number; people: number }>(sql`
+  const me = userId ?? ''
+  const r = await db.execute<{ id: number; boxes: number; manual: number; missing: number; cartons: number; cartonPairs: number; people: number; myBoxes: number; myManual: number; myCartons: number; myCartonPairs: number }>(sql`
     WITH ids AS (SELECT json_array_elements_text(${J(ids)}::json)::int AS id),
     e AS (
       SELECT e."sessionId" AS id,
              count(*) FILTER (WHERE e."entryType" = 'scan')::int AS boxes,
              coalesce(sum(e.quantity) FILTER (WHERE e."entryType" = 'manual'), 0)::int AS manual,
              count(*) FILTER (WHERE e.resolution <> 'resolved')::int AS missing,
+             count(*) FILTER (WHERE e."entryType" = 'scan' AND e."userId" = ${me})::int AS "myBoxes",
+             coalesce(sum(e.quantity) FILTER (WHERE e."entryType" = 'manual' AND e."userId" = ${me}), 0)::int AS "myManual",
              array_agg(DISTINCT e."userId") AS users
         FROM scan_events e WHERE e."sessionId" IN (SELECT id FROM ids) AND e.status = 'active'
        GROUP BY e."sessionId"),
     c AS (
-      SELECT c."sessionId" AS id, count(*)::int AS cartons, coalesce(sum(c."postedPairs"), 0)::int AS pairs, array_agg(DISTINCT c."userId") AS users
+      SELECT c."sessionId" AS id, count(*)::int AS cartons, coalesce(sum(c."postedPairs"), 0)::int AS pairs, array_agg(DISTINCT c."userId") AS users,
+             count(*) FILTER (WHERE c."userId" = ${me})::int AS "myCartons",
+             coalesce(sum(c."postedPairs") FILTER (WHERE c."userId" = ${me}), 0)::int AS "myCartonPairs"
         FROM carton_receipts c WHERE c."sessionId" IN (SELECT id FROM ids) AND c.status = 'active' AND c.match = 'stocktake'
        GROUP BY c."sessionId")
     SELECT ids.id, coalesce(e.boxes, 0) AS boxes, coalesce(e.manual, 0) AS manual, coalesce(e.missing, 0) AS missing,
            coalesce(c.cartons, 0) AS cartons, coalesce(c.pairs, 0) AS "cartonPairs",
+           coalesce(e."myBoxes", 0) AS "myBoxes", coalesce(e."myManual", 0) AS "myManual",
+           coalesce(c."myCartons", 0) AS "myCartons", coalesce(c."myCartonPairs", 0) AS "myCartonPairs",
            (SELECT count(DISTINCT u) FROM unnest(coalesce(e.users, '{}') || coalesce(c.users, '{}')) u WHERE u IS NOT NULL)::int AS people
       FROM ids LEFT JOIN e ON e.id = ids.id LEFT JOIN c ON c.id = ids.id`)
   for (const x of r.rows) {
     const boxes = Number(x.boxes), manualPairs = Number(x.manual), cartonPairs = Number(x.cartonPairs)
-    out.set(Number(x.id), { pairs: boxes + manualPairs + cartonPairs, boxes, manualPairs, cartons: Number(x.cartons), cartonPairs, missing: Number(x.missing), people: Number(x.people) })
+    const myBoxes = Number(x.myBoxes)
+    out.set(Number(x.id), {
+      pairs: boxes + manualPairs + cartonPairs, boxes, manualPairs, cartons: Number(x.cartons), cartonPairs, missing: Number(x.missing), people: Number(x.people),
+      myPairs: myBoxes + Number(x.myManual) + Number(x.myCartonPairs), myBoxes, myCartons: Number(x.myCartons),
+    })
   }
   return out
 }
@@ -132,8 +150,8 @@ type SessionRow = { id: number; rackId: number | null; rackName: string | null; 
 
 const SESSION_COLS = sql`s.id, s."rackId", r.name AS "rackName", s.status, s."startedBy", s."startedByName", s."startedAt", s."finishedAt", s."finishedByName"`
 
-async function withTotals(db: DbOrTx, rows: SessionRow[]): Promise<SessionInfo[]> {
-  const totals = await sessionTotals(db, rows.map((r) => Number(r.id)))
+async function withTotals(db: DbOrTx, rows: SessionRow[], userId?: string | null): Promise<SessionInfo[]> {
+  const totals = await sessionTotals(db, rows.map((r) => Number(r.id)), userId)
   return rows.map((x) => ({
     id: Number(x.id), rackId: x.rackId != null ? Number(x.rackId) : null, rackName: x.rackName ?? null, status: x.status,
     startedBy: x.startedBy ?? null, startedByName: String(x.startedByName ?? ''), startedAt: new Date(x.startedAt).toISOString(),
@@ -142,9 +160,10 @@ async function withTotals(db: DbOrTx, rows: SessionRow[]): Promise<SessionInfo[]
   }))
 }
 
-export async function getSession(db: DbOrTx, id: number): Promise<SessionInfo | null> {
+/** One stocktake with totals; `userId` adds that person's own (my*). */
+export async function getSession(db: DbOrTx, id: number, userId?: string | null): Promise<SessionInfo | null> {
   const r = await db.execute<SessionRow>(sql`SELECT ${SESSION_COLS} FROM stocktake_sessions s LEFT JOIN racks r ON r.id = s."rackId" WHERE s.id = ${id}`)
-  return r.rows[0] ? (await withTotals(db, r.rows))[0] : null
+  return r.rows[0] ? (await withTotals(db, r.rows, userId))[0] : null
 }
 
 /** Recent sessions (open first, then newest), with totals. Two statements. */
