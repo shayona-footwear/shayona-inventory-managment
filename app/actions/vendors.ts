@@ -21,7 +21,7 @@ import type { TaxType } from '@/lib/billing/bill-totals'
 // with the rest (saveVendor).
 export type Vendor = Omit<typeof vendors.$inferSelect, 'shopPinHash' | 'taxType' | 'creditLimitPaise' | 'creditDays' | 'earlyPayDiscountBp' | 'earlyPayDays'>
 /** Fields the Retailers form saves; shop sign-in fields change only through the shop-access screen. */
-type VendorFields = Pick<Vendor, 'partyName' | 'gst' | 'phone' | 'email' | 'address' | 'city' | 'area' | 'day' | 'salesman' | 'status'>
+type VendorFields = Pick<Vendor, 'partyName' | 'partyCode' | 'gst' | 'phone' | 'email' | 'address' | 'city' | 'area' | 'day' | 'salesman' | 'status'>
 
 /** Bill type and payment terms of a retailer (payments, owner 22–23 Nov 2026). */
 export interface RetailerTerms {
@@ -124,7 +124,7 @@ export async function saveVendor(
   if (bad.length) throw new Error(`Not an email address: ${bad.join(', ')}`)
   // Only the form's fields are written, whatever else the page sends.
   const input: VendorFields & { id?: string } = {
-    id: raw.id, partyName: normalizePartyName(raw.partyName ?? ''), gst: raw.gst, phone: raw.phone, email: ok.join(', '), address: raw.address,
+    id: raw.id, partyName: normalizePartyName(raw.partyName ?? ''), partyCode: (raw.partyCode ?? '').trim().toUpperCase(), gst: raw.gst, phone: raw.phone, email: ok.join(', '), address: raw.address,
     city: raw.city, area: raw.area, day: raw.day, salesman: raw.salesman, status: raw.status,
   }
   if (!input.partyName) throw new Error('Party name is required.')
@@ -138,6 +138,12 @@ export async function saveVendor(
       .where(and(sql`upper(${vendors.partyName}) = ${input.partyName}`, ne(vendors.id, id))).limit(1)
     if (same) throw new Error(`A party named ${input.partyName} already exists (${same.id}).`)
   }
+  // One party per old-software code (unique index retailers_party_code_key); a clear message instead of a DB error.
+  if (input.partyCode && (!before || before.partyCode !== input.partyCode)) {
+    const [same] = await db.select({ id: vendors.id, partyName: vendors.partyName }).from(vendors)
+      .where(and(eq(vendors.partyCode, input.partyCode), ne(vendors.id, id))).limit(1)
+    if (same) throw new Error(`Party code ${input.partyCode} is already used by ${same.partyName} (${same.id}).`)
+  }
   await db
     .insert(vendors)
     .values({ ...input, ...(terms ?? {}), id })
@@ -145,6 +151,7 @@ export async function saveVendor(
       target: vendors.id,
       set: {
         partyName:  input.partyName,
+        partyCode:  input.partyCode,
         gst:        input.gst,
         phone:      input.phone,
         email:      input.email,
@@ -179,6 +186,7 @@ export async function searchVendors(query: string): Promise<Vendor[]> {
     .where(
       or(
         ilike(vendors.partyName, `%${q}%`),
+        ilike(vendors.partyCode, `%${q}%`),
         ilike(vendors.area, `%${q}%`),
         ilike(vendors.city, `%${q}%`),
         ilike(vendors.phone, `%${q}%`),
@@ -208,6 +216,7 @@ export async function searchVendors(query: string): Promise<Vendor[]> {
       v,
       score: Math.min(
         fuzzyScore(v.partyName, q),
+        fuzzyScore(v.partyCode ?? '', q),
         fuzzyScore(v.area ?? '', q),
         fuzzyScore(v.city ?? '', q),
         fuzzyScore(v.phone ?? '', q),

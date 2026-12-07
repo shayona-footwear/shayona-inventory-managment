@@ -8,7 +8,7 @@ import { sql } from 'drizzle-orm'
 import { createHarness, harnessEnabled, type Harness } from './_harness'
 import { freezeSaleBill } from '../../lib/billing/sale-bill'
 import { partySummary, recordPayment } from '../../lib/payments/payments'
-import { saveBank } from '../../lib/payments/slips'
+import { saveBank } from '../../lib/payments/banks'
 import { parseStatement, type StatementColumns } from '../../lib/payments/statement-parse'
 import { confirmStatementLines, countKnownLines, ignoreStatementLine, importStatement, listStatementLines } from '../../lib/payments/statements'
 import type { Actor } from '../../lib/db/types'
@@ -34,7 +34,7 @@ describe('bank statement import (integration)', { skip: !harnessEnabled() && 'se
       const o = Number((await h.db.execute<{ id: number }>(sql`INSERT INTO orders ("orderNumber", "shopkeeperName", "retailerId", status) VALUES (${`ORD-ST-${i}`}, 'x', ${r}, 'packed') RETURNING id`)).rows[0].id)
       await h.db.transaction((tx) => freezeSaleBill(tx, acct, { orderId: o, source: 'invoice', lines: [{ mrp: amt, qty: 1 }], lineDiscPct: 0, party: { retailerId: r, taxType: 'untaxed' }, billDate: '2026-11-01' }))
     }
-    bank = (await h.db.transaction((tx) => saveBank(tx, acct, { name: 'SBI Current', slipPrefix: 'SBI/' })))[0].id
+    bank = (await h.db.transaction((tx) => saveBank(tx, acct, { name: 'SBI Current', shortName: 'SBI' })))[0].id
   })
   after(async () => { await h?.close() })
 
@@ -54,12 +54,13 @@ describe('bank statement import (integration)', { skip: !harnessEnabled() && 'se
     assert.equal(await num(sql`SELECT count(*) FROM payments`), 0) // nothing posted yet
   })
 
-  test('confirm: an unknown payer becomes a payment on the bank slip; the payer is remembered and pre-ticked next time', async () => {
+  test('confirm: an unknown payer becomes a payment on the bank; the payer is remembered and pre-ticked next time', async () => {
     const [upi] = (await listStatementLines(h.db, bank, 'review')).filter((l) => l.payerKey === 'ramesh@oksbi')
     assert.deepEqual([upi.mode, upi.known.length, upi.exact], ['upi', 0, false])
     await h.db.transaction((tx) => confirmStatementLines(tx, acct, [{ lineId: upi.id, splits: [{ retailerId: 'T1', amountPaise: 100000 }] }]))
-    const p = (await h.db.execute<{ receiptNo: string; mode: string; reference: string; statementLineId: string }>(sql`SELECT "receiptNo", mode, reference, "statementLineId" FROM payments`)).rows[0]
-    assert.deepEqual([p.receiptNo, p.mode, p.reference, Number(p.statementLineId)], ['SBI/1-1', 'upi', '9001', upi.id])
+    const p = (await h.db.execute<{ receiptNo: string; mode: string; reference: string; statementLineId: string; bankAccountId: number }>(sql`SELECT "receiptNo", mode, reference, "statementLineId", "bankAccountId" FROM payments`)).rows[0]
+    assert.match(p.receiptNo, /^R\d+$/)
+    assert.deepEqual([p.mode, p.reference, Number(p.statementLineId), Number(p.bankAccountId)], ['upi', '9001', upi.id, bank])
     assert.equal((await partySummary(h.db, 'T1')).unpaidPaise, 30000) // the ₹1,000 bill is paid
     await assert.rejects(h.db.transaction((tx) => confirmStatementLines(tx, acct, [{ lineId: upi.id, splits: [{ retailerId: 'T1', amountPaise: 100000 }] }])), /already confirmed/)
     // Next month the same payer pays ₹300 — exactly T1's open bill: suggested and pre-ticked.
@@ -80,7 +81,7 @@ describe('bank statement import (integration)', { skip: !harnessEnabled() && 'se
     await healthy()
   })
 
-  test('a payment typed on the slip is linked, not doubled; a bank charge is ignored with a reason', async () => {
+  test('a payment already entered on the bank is linked, not doubled; a bank charge is ignored with a reason', async () => {
     const typed = await h.db.transaction((tx) => recordPayment(tx, acct, {
       clientId: randomUUID(), retailerId: 'T3', receivedOn: '2026-12-06', mode: 'cheque', chequeNo: '445566', amountPaise: 25000, into: { kind: 'bank', bankAccountId: bank },
     }))

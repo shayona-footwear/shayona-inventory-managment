@@ -1,6 +1,10 @@
-// Scan feedback sounds, shared by every scanner screen.
+// Scan feedback sounds, shared by every scanner screen. Each has its own rhythm, so staff know what
+// happened without looking (owner, 5 Dec 2026: wrong pair, wrong colour and already scanned differ).
 //   OK:              one short high beep + short vibration.
-//   Already scanned: two low buzzes + double vibration, so staff notice without looking.
+//   Already scanned: two low buzzes + double vibration.
+//   Wrong pair:      one long low buzzer + long vibration (not on the order, size change, more than ordered, other MRP).
+//   Wrong colour:    four quick high-low beeps (a siren) + four short vibrations.
+//   New article:     a rising three-note chime + long vibration.
 // One AudioContext is reused for all scans (creating one per scan is slow on phones).
 
 let ctx: AudioContext | null = null
@@ -50,6 +54,27 @@ export function playAlreadyScanned() {
     tone(c, 247, t + 0.2, 0.22, 'square', 0.25)
   }
   vibrate([120, 80, 120])
+}
+
+/** Wrong pair for the order (not on it, another size, more than ordered, another MRP): one long low buzzer. */
+export function playWrongPair() {
+  const c = audio()
+  if (c) {
+    const t = c.currentTime
+    tone(c, 150, t, 0.6, 'sawtooth', 0.3)
+    tone(c, 152, t, 0.6, 'square', 0.12) // a little beat in it: a buzzer, not a beep
+  }
+  vibrate(500)
+}
+
+/** Wrong colour (article and size are on the order, this colour is not): four quick high-low beeps. */
+export function playWrongColour() {
+  const c = audio()
+  if (c) {
+    const t = c.currentTime
+    for (let n = 0; n < 4; n++) tone(c, n % 2 ? 587 : 880, t + n * 0.11, 0.1, 'square', 0.22)
+  }
+  vibrate([60, 40, 60, 40, 60, 40, 60])
 }
 
 /** New article detected (not in the article master): a rising three-note chime + long vibration. */

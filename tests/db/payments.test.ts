@@ -8,7 +8,7 @@ import { sql } from 'drizzle-orm'
 import { createHarness, harnessEnabled, type Harness } from './_harness'
 import { cancelSaleBill, freezeSaleBill } from '../../lib/billing/sale-bill'
 import {
-  applyAdvance, bouncePayment, depositCheque, loadPartyForPayment, partySummary, recordPayment, returnCheque, reversePayment,
+  applyAdvance, bouncePayment, loadPartyForPayment, partySummary, recordPayment, returnCheque, reversePayment,
 } from '../../lib/payments/payments'
 import { listOutstanding, listPayments, partyStatement } from '../../lib/payments/queries'
 import { applyOpenings, listOpenings, planOpenings, reverseOpening } from '../../lib/payments/opening'
@@ -18,7 +18,7 @@ import type { Actor } from '../../lib/db/types'
 
 describe('payments and the party ledger (integration)', { skip: !harnessEnabled() && 'set TEST_DB_ENV_FILE=.env.local to run' }, () => {
   let h: Harness
-  let n = 0
+  let n = 0, bank = 0
   const acct: Actor = { id: 'u-acct', name: 'Accountant' }
   const q = async <T = Record<string, unknown>>(s: ReturnType<typeof sql>) => (await h.db.execute(s)).rows as T[]
   const num = async (s: ReturnType<typeof sql>) => Number(Object.values((await q(s))[0] ?? { x: 0 })[0])
@@ -37,7 +37,11 @@ describe('payments and the party ledger (integration)', { skip: !harnessEnabled(
     const entryId = await num(sql`SELECT id FROM party_ledger_entries WHERE "saleBillId" = ${b.saleBillId} AND kind = 'bill'`)
     return { orderId, saleBillId: b.saleBillId, entryId, total: b.totals.grandTotalPaise }
   }
-  const pay = (input: Record<string, unknown>) => h.db.transaction((tx) => recordPayment(tx, acct, { clientId: randomUUID(), receivedOn: '2026-11-20', mode: 'cash', ...input }))
+  /** Cash at the office; UPI / bank / cheque come in on the bank (as the bank statement import records them). */
+  const pay = (input: Record<string, unknown>) => h.db.transaction((tx) => recordPayment(tx, acct, {
+    clientId: randomUUID(), receivedOn: '2026-11-20', mode: 'cash', ...input,
+    into: input.into ?? ((input.mode ?? 'cash') === 'cash' ? { kind: 'cash' } : { kind: 'bank', bankAccountId: bank }),
+  }))
   const unpaid = (entryId: number) => num(sql`SELECT coalesce((SELECT "openPaise" FROM party_open_items WHERE id = ${entryId}), 0)`)
 
   before(async () => {
@@ -48,6 +52,7 @@ describe('payments and the party ledger (integration)', { skip: !harnessEnabled(
       ('P4', 'Advance Party', 'untaxed', NULL, NULL), ('P5', 'Mistake Party', 'untaxed', NULL, NULL),
       ('P6', 'Ageing Traders', 'untaxed', NULL, NULL), ('P7', 'Old Dues', 'untaxed', NULL, NULL),
       ('P9', 'Advance Shop', 'untaxed', NULL, NULL), ('PH', 'Held Shop', 'untaxed', NULL, NULL)`)
+    bank = await num(sql`INSERT INTO bank_accounts (name, "slipPrefix") VALUES ('SBI', 'SBI') RETURNING id`)
   })
   after(async () => { await h?.close() })
 
@@ -96,18 +101,16 @@ describe('payments and the party ledger (integration)', { skip: !harnessEnabled(
     await healthy()
   })
 
-  test('cheque: received (not counted) → deposited → bounced with a charge; another returned', async () => {
+  test('cheque: counted on its bank → bounced with a charge; an older cheque in hand can only be given back', async () => {
     const a = await bill('P3', 800, '2026-11-03')
     const chq = { retailerId: 'P3', mode: 'cheque', amountPaise: 80000, chequeNo: '000123', chequeBank: 'SBI', chequeDate: '2026-11-25' }
     await assert.rejects(pay({ ...chq, chequeNo: '' }), /cheque number/)
-    const r = await pay(chq)
-    assert.equal(r.status, 'pending')
-    assert.equal(r.party.balancePaise, 80000) // not counted yet
-    assert.equal(await num(sql`SELECT count(*) FROM party_ledger_entries WHERE "paymentId" = ${r.paymentId}`), 0)
-    await assert.rejects(h.db.transaction((tx) => depositCheque(tx, acct, r.paymentId, '2026-11-19')), /before the cheque was received/)
-    const d = await h.db.transaction((tx) => depositCheque(tx, acct, r.paymentId, '2026-11-26'))
-    assert.equal(d.allocatedPaise, 80000)
-    assert.equal(d.party.balancePaise, 0)
+    await assert.rejects(pay({ ...chq, into: { kind: 'cash' } }), /Only cash is taken at the office/)
+    await assert.rejects(h.db.transaction((tx) => recordPayment(tx, acct, { clientId: randomUUID(), receivedOn: '2026-11-26', ...chq })), /cash or the bank/)
+    const r = await pay({ ...chq, receivedOn: '2026-11-26' })
+    assert.equal(r.status, 'active')
+    assert.equal(r.allocatedPaise, 80000)
+    assert.equal(r.party.balancePaise, 0)
     assert.equal((await q<{ c: string }>(sql`SELECT "countedOn"::text c FROM payments WHERE id = ${r.paymentId}`))[0].c, '2026-11-26')
     const bounced = await h.db.transaction((tx) => bouncePayment(tx, acct, r.paymentId, 'insufficient funds', 50000))
     assert.equal(await unpaid(a.entryId), 80000) // the bill is unpaid again
@@ -116,11 +119,13 @@ describe('payments and the party ledger (integration)', { skip: !harnessEnabled(
     // Payments are never edited or deleted.
     await assert.rejects(h.db.execute(sql`UPDATE payments SET "amountPaise" = 1 WHERE id = ${r.paymentId}`), dbError(/cannot be edited/))
     await assert.rejects(h.db.execute(sql`DELETE FROM payments WHERE id = ${r.paymentId}`), dbError(/never deleted/))
-    // A second cheque given back before deposit: never counted.
-    const r2 = await pay({ ...chq, chequeNo: '000124' })
-    await h.db.transaction((tx) => returnCheque(tx, acct, r2.paymentId, 'party took it back'))
+    // An older cheque in hand (entered before 6 Dec 2026) given back: never counted.
+    const old = await num(sql`INSERT INTO payments ("clientId", "receiptNo", "retailerId", "receivedOn", mode, "amountPaise", "chequeNo", "chequeBank", "chequeDate", status)
+      VALUES (${randomUUID()}, 'R-OLD-1', 'P3', '2026-11-20', 'cheque', 5000, '000124', 'SBI', '2026-11-20', 'pending') RETURNING id`)
+    assert.ok((await listPayments(h.db)).pending.some((x) => x.paymentId === old), 'listed as waiting')
+    await h.db.transaction((tx) => returnCheque(tx, acct, old, 'party took it back'))
     assert.equal((await partySummary(h.db, 'P3')).balancePaise, 130000)
-    await assert.rejects(h.db.transaction((tx) => reversePayment(tx, acct, r2.paymentId, 'x')), /already returned/)
+    await assert.rejects(h.db.transaction((tx) => reversePayment(tx, acct, old, 'x')), /already returned/)
     await healthy()
   })
 
@@ -144,11 +149,10 @@ describe('payments and the party ledger (integration)', { skip: !harnessEnabled(
     await healthy()
   })
 
-  test('reversed payment needs a reason; a cheque is set against bills only when deposited', async () => {
-    const a = await bill('P5', 200, '2026-11-11')
+  test('reversed payment needs a reason; bad input is refused', async () => {
+    await bill('P5', 200, '2026-11-11')
     const r = await pay({ retailerId: 'P5', amountPaise: 20000, mode: 'upi', reference: 'UPI123' })
     await assert.rejects(h.db.transaction((tx) => reversePayment(tx, acct, r.paymentId, '  ')), /reason/)
-    await assert.rejects(pay({ retailerId: 'P5', mode: 'cheque', amountPaise: 100, chequeNo: '1', chequeBank: 'B', chequeDate: '2026-11-20', allocations: [{ entryId: a.entryId, amountPaise: 100 }] }), /when it is deposited/)
     await assert.rejects(pay({ retailerId: 'NOPE', amountPaise: 100 }), /not in the retailer master/)
     await assert.rejects(pay({ retailerId: 'P5', amountPaise: 0 }), /more than ₹0/)
     await healthy()

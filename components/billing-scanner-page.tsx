@@ -1,6 +1,6 @@
 'use client'
 
-import { playAlreadyScanned, playNewArticle, playScanOk } from '@/lib/scan-sound'
+import { playAlreadyScanned, playNewArticle, playScanOk, playWrongColour, playWrongPair } from '@/lib/scan-sound'
 import jsQR from 'jsqr'
 import {
   useCallback, useEffect, useId, useImperativeHandle, useMemo,
@@ -24,7 +24,7 @@ import {
 import type { DraftDetail, DraftHeader, DraftSummary, GeneratedBill, MasterMatch, OrderForDirectBill } from '@/lib/billing/bill-stock'
 import type { AdminEditedBill, BillEditInfo } from '@/lib/billing/admin-edit-bill'
 import type { OpenPartyOrder } from '@/lib/billing/order-match'
-import { articleOnOrder, checkBox, checkKeyOf, matchBoxesToOrder, orderCheck, type ReceiptBox } from '@/lib/billing/order-receipt'
+import { articleOnOrder, checkBox, checkKeyOf, matchBoxesToOrder, orderCheck, type BoxVerdict, type ReceiptBox } from '@/lib/billing/order-receipt'
 import { mrpWarning } from '@/lib/orders/article-notes'
 import { NOT_ORDERED_KEY, OrderCheckPanel } from '@/components/billing/order-check-panel'
 import { readBoxLabel } from '@/lib/billing/box-label'
@@ -422,18 +422,18 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const orderMrpWarning = (art: string, mrp: number) =>
     orderRef.current ? mrpWarning(orderRef.current.order.articleNotes, orderRef.current.items, art, mrp) : null
   /** What this box is for the order (on it, size change, colour change, not on it), for the scan line. */
-  const orderBoxVerdict = (lines: BillLine[], raw: string): { ok: boolean; text: string } | null => {
+  const orderBoxVerdict = (lines: BillLine[], raw: string): { ok: boolean; kind: BoxVerdict['kind']; text: string } | null => {
     const o = orderRef.current
     const b = readBoxLabel(raw)
     if (!o || !b.ok) return null
     const v = checkBox(o.items, boxesOf(lines), { articleCode: b.box.articleCode, sizeLabel: b.box.sizeLabel, colourCode: b.box.colourCode })
     const where = (colour: string) => `size ${b.box.sizeLabel}${colour ? ` ${colour}` : ''}`
     switch (v.kind) {
-      case 'ok': return { ok: true, text: `On the order: ${where(v.colour)} ${v.got} of ${v.ordered}${v.got >= v.ordered ? ' ✓' : ''}` }
-      case 'more': return { ok: false, text: `More than ordered: ${where(v.colour)}, ordered ${v.ordered}` }
-      case 'size': return { ok: false, text: `Size change: ordered ${v.colour ? `${v.colour} ` : ''}size ${v.orderedSizes.join(', ')} — this box is ${b.box.sizeLabel}` }
-      case 'colour': return { ok: false, text: `Colour change: ordered ${v.orderedColours.filter(Boolean).join(', ') || 'another colour'} — this box is ${b.box.colourCode || 'no colour'}` }
-      case 'notOrdered': return { ok: false, text: 'Not on the order' }
+      case 'ok': return { ok: true, kind: v.kind, text: `On the order: ${where(v.colour)} ${v.got} of ${v.ordered}${v.got >= v.ordered ? ' ✓' : ''}` }
+      case 'more': return { ok: false, kind: v.kind, text: `More than ordered: ${where(v.colour)}, ordered ${v.ordered}` }
+      case 'size': return { ok: false, kind: v.kind, text: `Size change: ordered ${v.colour ? `${v.colour} ` : ''}size ${v.orderedSizes.join(', ')} — this box is ${b.box.sizeLabel}` }
+      case 'colour': return { ok: false, kind: v.kind, text: `Colour change: ordered ${v.orderedColours.filter(Boolean).join(', ') || 'another colour'} — this box is ${b.box.colourCode || 'no colour'}` }
+      case 'notOrdered': return { ok: false, kind: v.kind, text: 'Not on the order' }
     }
   }
   const [orderError, setOrderError] = useState('')
@@ -820,7 +820,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     // Still on the bill; the biller decides (Undo takes it off).
     const mrpWarn = back ? null : orderMrpWarning(art, mrp)
     const warn = [orderSays && !orderSays.ok ? orderSays.text : '', mrpWarn ?? ''].filter(Boolean)
-    if (warn.length) { showWarning(`${added} · ${warn.join(' · ')}`); playAlreadyScanned() }
+    // Own sound per mistake (owner, 5 Dec 2026): wrong colour, else wrong pair (size / not ordered / more / MRP).
+    if (warn.length) { showWarning(`${added} · ${warn.join(' · ')}`); if (orderSays?.kind === 'colour') playWrongColour(); else playWrongPair() }
     else { showSuccess(orderSays ? `${added} · ${orderSays.text}` : added); playScanOk() }
     if (directBill && !back) void persistScan(key, raw, art)
   }

@@ -49,14 +49,14 @@ export async function listOutstanding(db: DbOrTx, o: { q?: string; sort?: Outsta
         coalesce(sum(oi."openPaise") FILTER (WHERE oi.side = 'debit' AND oi.age > 90), 0) AS a90,
         min(oi."entryDate") FILTER (WHERE oi.side = 'debit') AS oldest,
         (SELECT max(x."countedOn") FROM payments x WHERE x."retailerId" = r.id AND x.status = 'active') AS "lastPaid",
-        (SELECT count(*) FROM payments x WHERE x."retailerId" = r.id AND x.status = 'pending') AS "pendingCheques"
+        (SELECT count(*) FROM payments x WHERE x."retailerId" = r.id AND x.status = 'pending' AND x.source = 'office') AS "pendingCheques"
       FROM retailers r
       LEFT JOIN party_balances b ON b."retailerId" = r.id
       LEFT JOIN oi ON oi."retailerId" = r.id
       WHERE (${q} = '' OR r."partyName" ILIKE ${like} OR r.area ILIKE ${like} OR r.city ILIKE ${like})
       GROUP BY r.id, b."balancePaise"
       HAVING coalesce(b."balancePaise", 0) <> 0 OR count(oi."retailerId") > 0
-         OR EXISTS (SELECT 1 FROM payments x WHERE x."retailerId" = r.id AND x.status = 'pending')
+         OR EXISTS (SELECT 1 FROM payments x WHERE x."retailerId" = r.id AND x.status = 'pending' AND x.source = 'office')
     ), f AS (SELECT * FROM p WHERE NOT ${o.overdueOnly === true} OR a90 > 0)
     SELECT f.*, oldest::text AS oldest, "lastPaid"::text AS "lastPaid",
       count(*) OVER () AS total, sum(balance) OVER () AS s_balance, sum(unpaid) OVER () AS s_unpaid, sum(advance) OVER () AS s_advance,
@@ -134,7 +134,7 @@ export async function partyStatement(db: DbOrTx, retailerId: string, from: strin
        FROM party_open_items WHERE "retailerId" = ${retailerId} AND side = 'debit') AS unpaid,
       (SELECT json_agg(json_build_object('paymentId', id, 'receiptNo', "receiptNo", 'amountPaise', "amountPaise", 'chequeNo', "chequeNo",
           'chequeBank', "chequeBank", 'chequeDate', "chequeDate") ORDER BY "chequeDate", id)
-       FROM payments WHERE "retailerId" = ${retailerId} AND status = 'pending') AS cheques`)).rows[0]
+       FROM payments WHERE "retailerId" = ${retailerId} AND status = 'pending' AND source = 'office') AS cheques`)).rows[0]
   if (!r?.party) return null
   const entries = (r.entries ?? []).map((x) => ({
     ...x, id: Number(x.id), amountPaise: Number(x.amountPaise), runningPaise: Number(x.runningPaise), entryDate: String(x.entryDate).slice(0, 10),
@@ -165,6 +165,8 @@ export async function listPayments(db: DbOrTx, o: { q?: string } = {}): Promise<
       p."countedOn"::text AS "countedOn", p.status, p."chequeNo", p."chequeBank", p."chequeDate"::text AS "chequeDate", p.reference, p.note, p."createdByName"
     FROM payments p JOIN retailers r ON r.id = p."retailerId"
     WHERE (p.status = 'pending' OR p."receivedOn" >= ${TODAY} - 60)
+      -- Salesman collections not yet accepted (or not handed over) live in the Collections tab.
+      AND NOT (p.source = 'salesman' AND p.status IN ('pending', 'returned'))
       AND (${q} = '' OR r."partyName" ILIKE ${like} OR p."receiptNo" ILIKE ${like} OR p."chequeNo" ILIKE ${like})
     ORDER BY (p.status = 'pending') DESC, CASE WHEN p.status = 'pending' THEN p."chequeDate" END, p."receivedOn" DESC, p.id DESC
     LIMIT 500`)).rows

@@ -1,9 +1,11 @@
 'use client'
 
-// Payments (payments step 5): Outstanding (who owes what, by age), Payments & cheques (cheques to
-// deposit, recent payments; deposit / return / bounced / reverse), Party statement (running balance,
-// print, WhatsApp). Record payment: the button or "n" from any tab. Reads go through GET /api/payments
-// (one query each); saves update the screen in place (no page refresh).
+// Payments (payments step 5; simplified 6 Dec 2026): Outstanding (who owes what, by age), Collections
+// (salesmen's day sheets: collections, expenses, other firms' money, what to deposit), Bank statement
+// (where UPI, cheques and salesmen's cash deposits are counted), Payments (recent payments; bounced /
+// reverse), Party statement (running balance, print, WhatsApp). Record cash = cash paid at the office:
+// the button or "n". A salesman sees only Collections and Party statement. Reads go through
+// GET /api/payments (one query each); saves update the screen in place.
 
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
 import { PageHeader } from '@/app/orders/_components/shared'
@@ -16,21 +18,25 @@ import { useListKeys } from '@/lib/shortcuts/list'
 import { tablistKeyDown, tabProps, useTabKeys } from '@/lib/shortcuts/tabs'
 import { formatRs } from '@/lib/billing/bill-amounts'
 import { toPaise } from '@/lib/billing/bill-totals'
-import { bouncePaymentAction, depositChequeAction, returnChequeAction, reversePaymentAction } from '@/app/actions/payments'
+import { bouncePaymentAction, returnChequeAction, reversePaymentAction } from '@/app/actions/payments'
 import type { OutstandingPage, OutstandingSort, PartyChoice, PaymentRow, Statement } from '@/lib/payments/queries'
 import { PartyPicker } from './party-picker'
 import { OpeningTab } from './opening-tab'
 import { CreditNotesTab } from './credit-notes-tab'
 import { BankStatementTab } from './bank-statement-tab'
 import { RecordPayment } from './record-payment'
-import { dayText, istToday, printSlip, printStatement, statementText, whatsappLink } from './print'
-import type { BankAccount, SlipInto, SlipView } from '@/lib/payments/slips'
+import { CollectPayment } from './collect-payment'
+import { CollectionsTab } from './collections-tab'
+import { savePageForOffline } from '@/lib/offline-page'
+import { dayText, istToday, printStatement, statementText, whatsappLink } from './print'
+import type { BankAccount } from '@/lib/payments/banks'
 
-const TABS = ['outstanding', 'slips', 'bank', 'cheques', 'statement', 'creditnotes', 'opening'] as const
-const LABEL: Record<string, string> = { outstanding: 'Outstanding', slips: 'Slips', bank: 'Bank statement', cheques: 'Payments & cheques', statement: 'Party statement', creditnotes: 'Credit notes', opening: 'Opening balances' }
+const OFFICE_TABS = ['outstanding', 'collections', 'bank', 'payments', 'statement', 'creditnotes', 'opening'] as const
+const SALESMAN_TABS = ['collections', 'statement'] as const
+const LABEL: Record<string, string> = { outstanding: 'Outstanding', collections: 'Collections', bank: 'Bank statement', payments: 'Payments', statement: 'Party statement', creditnotes: 'Credit notes', opening: 'Opening balances' }
 const inputCls = 'h-10 rounded-xl border border-border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring'
 const STATUS: Record<string, { label: string; cls: string }> = {
-  pending: { label: 'Cheque received', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' },
+  pending: { label: 'Waiting for bank', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300' },
   active: { label: 'Counted', cls: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300' },
   returned: { label: 'Returned', cls: 'bg-muted text-muted-foreground' },
   bounced: { label: 'Bounced', cls: 'bg-red-500/15 text-red-700 dark:text-red-300' },
@@ -49,10 +55,18 @@ function fyStart(iso: string): string {
   return `${m >= 4 ? y : y - 1}-04-01`
 }
 
-export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecord }: { initialOutstanding: OutstandingPage; parties: PartyChoice[]; banks?: BankAccount[]; canRecord: boolean }) {
-  const [tab, setTab] = useHashTab(TABS, 'outstanding')
-  useTabKeys(TABS.map((t) => ({ value: t, label: LABEL[t] })), setTab, { group: 'Payments tabs' })
-  const [recordFor, setRecordFor] = useState<{ partyId: string | null; into?: SlipInto; date?: string } | null>(null)
+export function PaymentsPage({ userId, initialOutstanding, parties, banks = [], canRecord, canCollect }: {
+  userId: string
+  /** Null for a salesman (no Outstanding tab). */
+  initialOutstanding: OutstandingPage | null; parties: PartyChoice[]; banks?: BankAccount[]; canRecord: boolean; canCollect: boolean
+}) {
+  const tabs = canRecord ? OFFICE_TABS : SALESMAN_TABS
+  const [tab, setTab] = useHashTab(tabs, tabs[0])
+  useTabKeys(tabs.map((t) => ({ value: t, label: LABEL[t] })), setTab, { group: 'Payments tabs' })
+  const [recordFor, setRecordFor] = useState<{ partyId: string | null } | null>(null)
+  const [collecting, setCollecting] = useState(false)
+  // A salesman can open Payments and Collect with no signal (the party list is as of the saved copy).
+  useEffect(() => { if (canCollect && !canRecord) savePageForOffline('/payments') }, [canCollect, canRecord])
   const [statementParty, setStatementParty] = useState<PartyChoice | null>(null)
   // A reload keeps the party whose statement is open (?party=<id>).
   useUrlScreen('party', statementParty?.id ?? '',
@@ -68,17 +82,23 @@ export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecor
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <PageHeader title="Payments" subtitle="What parties owe, money received, cheques" />
         <div className="flex items-center gap-2">
+          {canCollect && !canRecord && (
+            <button type="button" onClick={() => setCollecting(true)}
+              className="h-10 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
+              + Collect
+            </button>
+          )}
           {canRecord && (
             <button type="button" onClick={() => setRecordFor({ partyId: statementParty?.id ?? null })}
               className="h-10 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground hover:bg-primary/90">
-              + Record payment <kbd className="ml-1 hidden rounded border border-primary-foreground/40 px-1 text-[10px] sm:inline">n</kbd>
+              + Record cash <kbd className="ml-1 hidden rounded border border-primary-foreground/40 px-1 text-[10px] sm:inline">n</kbd>
             </button>
           )}
           <PageNav />
         </div>
       </div>
       <div role="tablist" aria-label="Payments" onKeyDown={tablistKeyDown} className="mb-4 flex gap-1 overflow-x-auto rounded-xl border border-border bg-muted/40 p-1">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button key={t} type="button" {...tabProps(tab === t)} onClick={() => setTab(t)}
             className={`h-9 shrink-0 rounded-lg px-4 text-sm font-semibold ${tab === t ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
             {LABEL[t]}
@@ -86,18 +106,22 @@ export function PaymentsPage({ initialOutstanding, parties, banks = [], canRecor
         ))}
       </div>
 
-      {tab === 'outstanding' && <OutstandingTab initial={initialOutstanding} version={version} canRecord={canRecord}
+      {tab === 'outstanding' && initialOutstanding && <OutstandingTab initial={initialOutstanding} version={version} canRecord={canRecord}
         onStatement={openStatement} onRecord={(id) => setRecordFor({ partyId: id })} />}
-      {tab === 'slips' && <SlipsTab banks={banks} version={version} canRecord={canRecord}
-        onAdd={(into, date) => setRecordFor({ partyId: null, into, date })} onChanged={() => setVersion((v) => v + 1)} />}
+      {tab === 'collections' && <CollectionsTab userId={userId} office={canRecord} version={version}
+        onCollect={canCollect ? () => setCollecting(true) : undefined} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'bank' && <BankStatementTab banks={banks} parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} />}
-      {tab === 'cheques' && <PaymentsTab version={version} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} onStatement={openStatement} />}
+      {tab === 'payments' && <PaymentsTab version={version} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} onStatement={openStatement} />}
       {tab === 'creditnotes' && <CreditNotesTab parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'opening' && <OpeningTab parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'statement' && <StatementTab parties={parties} party={statementParty} onParty={setStatementParty} version={version} />}
 
+      {collecting && (
+        <CollectPayment userId={userId} parties={parties} initialPartyId={statementParty?.id ?? null}
+          onClose={() => setCollecting(false)} onSaved={() => setVersion((v) => v + 1)} />
+      )}
       {recordFor && (
-        <RecordPayment parties={parties} banks={banks} initialPartyId={recordFor.partyId} initialInto={recordFor.into} initialDate={recordFor.date}
+        <RecordPayment parties={parties} initialPartyId={recordFor.partyId}
           onClose={() => setRecordFor(null)} onSaved={() => setVersion((v) => v + 1)} />
       )}
     </div>
@@ -210,102 +234,11 @@ function OutstandingTab({ initial, version, canRecord, onStatement, onRecord }: 
   )
 }
 
-// ── Slips (owner, 24 Nov 2026) ────────────────────────────────────────────────
-// A day's cash slip or bank slip: every party's line, reversed ones struck out, the total. "Add entry"
-// opens Record payment for that slip and day. One query (GET /api/payments?view=slip).
+// ── Payments ──────────────────────────────────────────────────────────────────
+// Recent payments with Bounced / Reverse. Cheques are counted from the bank statement (no cheques in
+// hand since 6 Dec 2026); older ones still waiting are listed until the statement shows them.
 
-function SlipsTab({ banks, version, canRecord, onAdd, onChanged }: {
-  banks: BankAccount[]; version: number; canRecord: boolean; onAdd: (into: SlipInto, date: string) => void; onChanged: () => void
-}) {
-  const [into, setInto] = useState<SlipInto>({ kind: 'cash' })
-  const [date, setDate] = useState(istToday())
-  const [view, setView] = useState<SlipView | null>(null)
-  const [err, setErr] = useState('')
-  const [msg, setMsg] = useState('')
-  const [rev, setRev] = useState<PaymentRow | null>(null)
-  const listRef = useRef<HTMLDivElement>(null)
-  useListKeys(listRef, { label: 'Slip lines' })
-  const key = into.kind === 'cash' ? 'cash' : String(into.bankAccountId)
-  useEffect(() => {
-    let live = true
-    setErr('')
-    getJson<SlipView>(`/api/payments?view=slip&bank=${key}&date=${date}`)
-      .then((v) => { if (live) setView(v) }).catch((e) => { if (live) setErr(e instanceof Error ? e.message : 'Could not load.') })
-    return () => { live = false }
-  }, [key, date, version])
-  const options: SlipInto[] = [{ kind: 'cash' }, ...banks.map((b): SlipInto => ({ kind: 'bank', bankAccountId: b.id }))]
-  const label = (i: SlipInto) => (i.kind === 'cash' ? 'Cash' : banks.find((b) => b.id === i.bankAccountId)?.name ?? 'Bank')
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-2">
-        <div role="tablist" aria-label="Cash or bank" onKeyDown={tablistKeyDown} className="flex flex-wrap gap-1 rounded-xl border border-border bg-muted/40 p-1">
-          {options.map((o) => {
-            const k = o.kind === 'cash' ? 'cash' : String(o.bankAccountId)
-            return (
-              <button key={k} type="button" {...tabProps(k === key)} onClick={() => setInto(o)}
-                className={`h-9 rounded-lg px-4 text-sm font-semibold ${k === key ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-                {label(o)}
-              </button>
-            )
-          })}
-        </div>
-        <label className="text-xs font-medium text-muted-foreground">Date
-          <input type="date" value={date} max={istToday()} onChange={(e) => setDate(e.target.value)} className={`${inputCls} mt-1 block`} />
-        </label>
-        <span className="flex-1" />
-        {view?.slip && <button type="button" onClick={() => void printSlip(view)} className="h-10 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted">Print slip</button>}
-        {canRecord && (
-          <button type="button" onClick={() => onAdd(into, date)} className="h-10 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground">
-            {`+ Add entry to ${label(into)}`}
-          </button>
-        )}
-      </div>
-      {banks.length === 0 && <p className="text-xs text-muted-foreground">Add your banks in Master → Banks to keep bank slips.</p>}
-      {err && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{err}</p>}
-      {msg && <p role="status" className="rounded-xl bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">{msg}</p>}
-      <p className="text-sm">
-        {view?.slip ? <>Slip <b className="font-mono">{view.slip.slipNo}</b>{` · ${dayText(view.slip.slipDate)} · ${label(into)}`}</> : `No ${label(into)} slip on ${dayText(date)} yet — the first entry opens it.`}
-      </p>
-      <div ref={listRef} className="overflow-x-auto rounded-xl border border-border bg-card">
-        <table className="w-full min-w-[720px] text-sm">
-          <thead className="border-b border-border bg-muted/30 text-[11px] uppercase tracking-wide text-muted-foreground">
-            <tr><th className="px-3 py-2 text-left font-semibold">#</th><th className="px-2 py-2 text-left font-semibold">Party</th><th className="px-2 py-2 text-left font-semibold">How</th>
-              <th className="px-2 py-2 text-left font-semibold">Against bills</th><th className="px-2 py-2 text-right font-semibold">Amount</th><th /></tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {view && view.lines.length === 0 && <tr><td colSpan={6} className="px-3 py-6 text-center text-muted-foreground">No entries on this slip.</td></tr>}
-            {view?.lines.map((l, i) => (
-              <tr key={l.paymentId} data-list-row className={l.status !== 'active' ? 'text-muted-foreground line-through decoration-1' : ''}>
-                <td className="px-3 py-2 text-xs tabular-nums">{i + 1}</td>
-                <td className="px-2 py-2 font-medium" data-no-translate>{l.partyName}{l.note && <span className="block text-[11px] font-normal text-muted-foreground">{l.note}</span>}
-                  {l.reversalReason && <span className="block text-[11px] font-normal no-underline">{`Reversed: ${l.reversalReason}`}</span>}</td>
-                <td className="px-2 py-2 text-xs">{l.mode.toUpperCase()}{l.chequeNo ? ` ${l.chequeNo}` : ''}{l.reference ? ` · ${l.reference}` : ''}</td>
-                <td className="px-2 py-2 text-xs">{l.setAgainst.map((a) => `${a.refNo} ${formatRs(a.amountPaise)}`).join(', ') || (l.status === 'active' ? 'Advance' : '')}
-                  {l.discountPaise > 0 && <span className="block text-emerald-700 dark:text-emerald-300">{`Discount ${formatRs(l.discountPaise)}`}</span>}</td>
-                <td className="px-2 py-2 text-right font-semibold tabular-nums whitespace-nowrap">{formatRs(l.amountPaise)}</td>
-                <td className="px-3 py-2 text-right">
-                  {canRecord && l.status === 'active' && (
-                    <button type="button" data-row-open onClick={() => setRev({ paymentId: l.paymentId, receiptNo: l.receiptNo, retailerId: l.retailerId, partyName: l.partyName, mode: l.mode,
-                      amountPaise: l.amountPaise, receivedOn: date, countedOn: date, status: l.status, chequeNo: l.chequeNo, chequeBank: '', chequeDate: null, reference: l.reference, note: l.note, createdByName: l.createdByName })}
-                      className="rounded-lg border border-red-300 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/30">Reverse</button>
-                  )}
-                </td>
-              </tr>
-            ))}
-            {view && view.lines.length > 0 && (
-              <tr className="bg-muted/20"><td className="px-3 py-2" colSpan={4}><b>Total</b></td><td className="px-2 py-2 text-right font-bold tabular-nums whitespace-nowrap">{formatRs(view.totalPaise)}</td><td /></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      {rev && <PaymentActionDialog kind="reverse" p={rev} onClose={() => setRev(null)} onDone={(t) => { setRev(null); setMsg(t); onChanged() }} />}
-    </div>
-  )
-}
-
-// ── Payments & cheques ────────────────────────────────────────────────────────
-
-type ActionKind = 'deposit' | 'return' | 'bounce' | 'reverse'
+type ActionKind = 'return' | 'bounce' | 'reverse'
 
 function PaymentsTab({ version, canRecord, onChanged, onStatement }: { version: number; canRecord: boolean; onChanged: () => void; onStatement: (id: string) => void }) {
   const [data, setData] = useState<{ pending: PaymentRow[]; recent: PaymentRow[] } | null>(null)
@@ -315,7 +248,7 @@ function PaymentsTab({ version, canRecord, onChanged, onStatement }: { version: 
   const [msg, setMsg] = useState('')
   const pendRef = useRef<HTMLDivElement>(null)
   const recRef = useRef<HTMLDivElement>(null)
-  useListKeys(pendRef, { label: 'Cheques to deposit' })
+  useListKeys(pendRef, { label: 'Older cheques waiting' })
   useListKeys(recRef, { label: 'Recent payments' })
   useEffect(() => {
     const t = setTimeout(() => {
@@ -353,15 +286,17 @@ function PaymentsTab({ version, canRecord, onChanged, onStatement }: { version: 
       {msg && <p role="status" className="rounded-xl bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">{msg}</p>}
       {!data ? <p className="text-sm text-muted-foreground">Loading…</p> : (
         <>
-          <section aria-labelledby="pend-h">
-            <h2 id="pend-h" className="mb-2 text-sm font-semibold">{`Cheques to deposit (${data.pending.length}) · ${formatRs(data.pending.reduce((s, p) => s + p.amountPaise, 0))}`}</h2>
-            <div ref={pendRef} className="overflow-x-auto rounded-xl border border-border bg-card">
-              <table className="w-full min-w-[760px] text-sm">{head}<tbody className="divide-y divide-border">
-                {data.pending.length === 0 && <tr><td colSpan={7} className="px-3 py-6 text-center text-muted-foreground">No cheques waiting.</td></tr>}
-                {data.pending.map((p) => row(p, <>{btn('Deposit', () => setAct({ kind: 'deposit', p }))}{btn('Return', () => setAct({ kind: 'return', p }), true)}</>))}
-              </tbody></table>
-            </div>
-          </section>
+          {data.pending.length > 0 && (
+            <section aria-labelledby="pend-h">
+              <h2 id="pend-h" className="mb-1 text-sm font-semibold">{`Older cheques waiting for the bank (${data.pending.length}) · ${formatRs(data.pending.reduce((s, p) => s + p.amountPaise, 0))}`}</h2>
+              <p className="mb-2 text-xs text-muted-foreground">Entered before cheques were counted from the bank statement. Each counts when its bank statement line is confirmed.</p>
+              <div ref={pendRef} className="overflow-x-auto rounded-xl border border-border bg-card">
+                <table className="w-full min-w-[760px] text-sm">{head}<tbody className="divide-y divide-border">
+                  {data.pending.map((p) => row(p, btn('Given back', () => setAct({ kind: 'return', p }), true)))}
+                </tbody></table>
+              </div>
+            </section>
+          )}
           <section aria-labelledby="rec-h">
             <h2 id="rec-h" className="mb-2 text-sm font-semibold">Payments in the last 60 days</h2>
             <div ref={recRef} className="overflow-x-auto rounded-xl border border-border bg-card">
@@ -381,10 +316,9 @@ function PaymentsTab({ version, canRecord, onChanged, onStatement }: { version: 
   )
 }
 
-const ACTION_TITLE: Record<ActionKind, string> = { deposit: 'Cheque deposited', return: 'Cheque given back', bounce: 'Cheque bounced', reverse: 'Reverse payment' }
+const ACTION_TITLE: Record<ActionKind, string> = { return: 'Cheque given back', bounce: 'Cheque bounced', reverse: 'Reverse payment' }
 
 function PaymentActionDialog({ kind, p, onClose, onDone }: { kind: ActionKind; p: PaymentRow; onClose: () => void; onDone: (text: string) => void }) {
-  const [date, setDate] = useState(istToday())
   const [reason, setReason] = useState('')
   const [charge, setCharge] = useState('')
   const [err, setErr] = useState('')
@@ -397,8 +331,7 @@ function PaymentActionDialog({ kind, p, onClose, onDone }: { kind: ActionKind; p
     }
     start(async () => {
       try {
-        if (kind === 'deposit') { const r = await depositChequeAction(p.paymentId, date); onDone(`${p.receiptNo} deposited: ${formatRs(r.allocatedPaise)} set against bills. Balance now ${formatRs(r.party.balancePaise)}.`) }
-        else if (kind === 'return') { await returnChequeAction(p.paymentId, reason); onDone(`${p.receiptNo}: cheque marked given back (never counted).`) }
+        if (kind === 'return') { await returnChequeAction(p.paymentId, reason); onDone(`${p.receiptNo}: cheque marked given back (never counted).`) }
         else if (kind === 'bounce') { const r = await bouncePaymentAction(p.paymentId, reason, chargePaise); onDone(`${p.receiptNo} bounced. Balance now ${formatRs(r.party.balancePaise)}.`) }
         else { const r = await reversePaymentAction(p.paymentId, reason); onDone(`${p.receiptNo} reversed. Balance now ${formatRs(r.party.balancePaise)}.`) }
       } catch (e) { setErr(e instanceof Error ? e.message : 'Not saved.') }
@@ -413,32 +346,21 @@ function PaymentActionDialog({ kind, p, onClose, onDone }: { kind: ActionKind; p
           <h2 id="pa-title" className="text-lg font-bold">{ACTION_TITLE[kind]}</h2>
           <p className="text-sm text-muted-foreground"><span data-no-translate>{p.partyName}</span>{` · ${p.receiptNo} · ${formatRs(p.amountPaise)}${p.chequeNo ? ` · cheque ${p.chequeNo}` : ''}`}</p>
         </div>
-        {kind === 'deposit' ? (
-          <>
-            <label className="block text-xs font-medium text-muted-foreground">Deposit date
-              <input type="date" autoFocus value={date} max={istToday()} onChange={(e) => setDate(e.target.value)} className={`${inputCls} mt-1 w-full`} />
-            </label>
-            <p className="text-xs text-muted-foreground">Counted from this date and set against the oldest unpaid bills.</p>
-          </>
-        ) : (
-          <>
-            <label className="block text-xs font-medium text-muted-foreground">Reason
-              <input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} className={`${inputCls} mt-1 w-full`}
-                placeholder={kind === 'bounce' ? 'e.g. insufficient funds' : kind === 'return' ? 'e.g. party took it back' : 'e.g. wrong party'} />
-            </label>
-            {kind === 'bounce' && (
-              <label className="block text-xs font-medium text-muted-foreground">Bounce charge to the party (₹, optional)
-                <input inputMode="decimal" value={charge} onChange={(e) => setCharge(e.target.value)} className={`${inputCls} mt-1 w-full`} />
-              </label>
-            )}
-            {kind !== 'return' && <p className="text-xs text-muted-foreground">The money comes off: the bills it paid are unpaid again.</p>}
-          </>
+        <label className="block text-xs font-medium text-muted-foreground">Reason
+          <input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} className={`${inputCls} mt-1 w-full`}
+            placeholder={kind === 'bounce' ? 'e.g. insufficient funds' : kind === 'return' ? 'e.g. party took it back' : 'e.g. wrong party'} />
+        </label>
+        {kind === 'bounce' && (
+          <label className="block text-xs font-medium text-muted-foreground">Bounce charge to the party (₹, optional)
+            <input inputMode="decimal" value={charge} onChange={(e) => setCharge(e.target.value)} className={`${inputCls} mt-1 w-full`} />
+          </label>
         )}
+        {kind !== 'return' && <p className="text-xs text-muted-foreground">The money comes off: the bills it paid are unpaid again.</p>}
         {err && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{err}</p>}
         <div className="flex gap-2">
           <button type="button" onClick={onClose} className="flex-1 rounded-xl border border-border py-2.5 text-sm font-semibold hover:bg-muted">Cancel</button>
-          <button type="submit" data-primary {...(kind !== 'deposit' ? { 'data-destructive': true } : {})} disabled={busy || (kind !== 'deposit' && !reason.trim())}
-            className={`flex-1 rounded-xl py-2.5 text-sm font-semibold text-white disabled:opacity-50 ${kind === 'deposit' ? 'bg-primary' : 'bg-red-600 hover:bg-red-700'}`}>
+          <button type="submit" data-primary data-destructive disabled={busy || !reason.trim()}
+            className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
             {busy ? 'Saving…' : ACTION_TITLE[kind]}
           </button>
         </div>

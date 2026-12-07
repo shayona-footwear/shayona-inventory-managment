@@ -66,6 +66,8 @@ export const verification = pgTable('verification', {
 export const retailers = pgTable('retailers', {
   id:         text('id').primaryKey(),
   partyName:  text('partyName').notNull(),
+  /** Code in the old billing software (350014, 35A022, …); '' = none (migration 0034). */
+  partyCode:  text('partyCode').notNull().default(''),
   gst:        text('gst').notNull().default(''),
   phone:      text('phone').notNull().default(''),
   /** For bills sent by email (migration 0014); '' = none. */
@@ -94,6 +96,7 @@ export const retailers = pgTable('retailers', {
 }, (t) => [
   index('retailers_party_name_idx').on(t.partyName),
   uniqueIndex('retailers_shop_phone_key').on(t.shopPhone).where(sql`${t.shopPhone} <> ''`),
+  uniqueIndex('retailers_party_code_key').on(t.partyCode).where(sql`${t.partyCode} <> ''`),
 ])
 
 /** @deprecated The table holds retailers. Use `retailers`. */
@@ -419,6 +422,8 @@ export const orders = pgTable('orders', {
   billedOnOrderId:   integer('billedOnOrderId').references((): AnyPgColumn => orders.id),
   /** Who placed it (migration 0015): staff, or a retailer in the shop. */
   source:            text('source').$type<'staff' | 'retailer'>().notNull().default('staff'),
+  /** The phone's id for a salesman's order (migration 0032; lib/outbox.ts): a resend saves once. Unique when set. */
+  clientId:          uuid('clientId'),
   /** Official sale bill number, given when billed (migration 0016; lib/billing/bill-number.ts). */
   billNo:            text('billNo'),
   orderedAt:         timestamp('orderedAt').notNull().defaultNow(),

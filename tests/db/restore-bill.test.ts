@@ -51,7 +51,7 @@ describe('restore a cancelled bill (integration)', { skip: !harnessEnabled() && 
   test('cancel then restore: same number, date and amount; boxes out again; the payment is on the bill again', async () => {
     const b = await directBill([BOX, BOX_2])
     assert.equal(await scanned(), 0)
-    const pay = await h.db.transaction((tx) => recordPayment(tx, admin, { clientId: randomUUID(), retailerId: 'R1', receivedOn: '2026-11-20', mode: 'cash', amountPaise: 20000 }))
+    const pay = await h.db.transaction((tx) => recordPayment(tx, admin, { clientId: randomUUID(), retailerId: 'R1', receivedOn: '2026-11-20', mode: 'cash', amountPaise: 20000, into: { kind: 'cash' } }))
     assert.equal(pay.allocatedPaise, 20000)
     const before = await partySummary(h.db, 'R1')
     const old = (await h.db.execute<{ id: string; billDate: string }>(sql`SELECT id, "billDate"::text AS "billDate" FROM sale_bills WHERE "orderId" = ${b.id} AND status = 'active'`)).rows[0]

@@ -22,6 +22,7 @@ import { DialogKeys } from '@/components/dialog-keys'
 const RETAILER_FILTERS: ColumnFilterDef<Vendor>[] = [
   { key: 'id', label: 'ID', kind: 'text', get: v => v.id },
   { key: 'name', label: 'Party name', kind: 'text', get: v => v.partyName },
+  { key: 'code', label: 'Code', kind: 'text', get: v => v.partyCode },
   { key: 'gst', label: 'GST', kind: 'text', get: v => v.gst },
   { key: 'phone', label: 'Phone', kind: 'text', get: v => v.phone },
   { key: 'location', label: 'Location', kind: 'text', get: v => [v.address, v.area, v.city].filter(Boolean).join(' ') },
@@ -32,6 +33,7 @@ const RETAILER_FILTERS: ColumnFilterDef<Vendor>[] = [
 
 const RETAILER_COLUMNS: UploadColumn[] = [
   { name: 'partyName', required: true, example: 'Shree Footwear', help: 'Retailer / shop name. A name already in the list is skipped.' },
+  { name: 'partyCode', required: false, example: '350014', help: 'Party code in the old billing software.' },
   { name: 'gst', required: false, example: '24ABCDE1234F1Z5', help: 'GST number.' },
   { name: 'phone', required: false, example: '9876543210', help: 'Phone number.' },
   { name: 'address', required: false, example: 'Station Road', help: 'Address (commas are fine: Excel puts the cell in quotes when saving as CSV).' },
@@ -49,7 +51,7 @@ type Day = typeof DAYS[number]
 
 // ── CSV parser ────────────────────────────────────────────────────────────────
 // Expected columns (case-insensitive, order flexible):
-// partyName, gst, phone, address, city, area, day, salesman, status
+// partyName, partyCode, gst, phone, address, city, area, day, salesman, status
 function parseCsv(text: string): Omit<Vendor, 'id' | 'createdAt' | 'updatedAt'>[] {
   const rows = csvToCells(text)
   if (rows.length < 2) return []
@@ -64,6 +66,7 @@ function parseCsv(text: string): Omit<Vendor, 'id' | 'createdAt' | 'updatedAt'>[
     const status = (get('status') || 'active').toLowerCase() === 'inactive' ? 'inactive' : 'active'
     return [{
       partyName,
+      partyCode:  (get('partycode') || get('code')).trim().toUpperCase(),
       gst: get('gst') || get('partyowner') || get('owner') || '',
       phone:      get('phone') || '',
       address:    get('address') || '',
@@ -78,6 +81,7 @@ function parseCsv(text: string): Omit<Vendor, 'id' | 'createdAt' | 'updatedAt'>[
 
 type VendorForm = {
   partyName: string
+  partyCode: string
   gst: string
   phone: string
   email: string
@@ -91,6 +95,7 @@ type VendorForm = {
 
 const EMPTY_FORM: VendorForm = {
   partyName: '',
+  partyCode: '',
   gst: '',
   phone: '',
   email: '',
@@ -320,6 +325,7 @@ export function VendorsTab({ initialVendors, onListChange }: Props) {
                 <p className="font-semibold text-base text-foreground truncate">{v.partyName}</p>
                 <div className="flex items-center gap-2 mt-0.5">
                   <span className="text-xs text-muted-foreground font-mono">{v.id}</span>
+                  {v.partyCode && <span className="text-xs text-muted-foreground font-mono">· {v.partyCode}</span>}
                   {v.day && <DayPill day={v.day} />}
                 </div>
               </div>
@@ -387,6 +393,7 @@ export function VendorsTab({ initialVendors, onListChange }: Props) {
               <tr>
                 <th className="text-left pl-4 pr-2 py-2.5 font-semibold text-[11px] text-muted-foreground uppercase tracking-wide whitespace-nowrap w-[58px]">ID</th>
                 <th className="text-left px-2 py-2.5 font-semibold text-[11px] text-muted-foreground uppercase tracking-wide whitespace-nowrap">Party Name</th>
+                <th className="text-left px-2 py-2.5 font-semibold text-[11px] text-muted-foreground uppercase tracking-wide whitespace-nowrap">Code</th>
                 <th className="text-left px-2 py-2.5 font-semibold text-[11px] text-muted-foreground uppercase tracking-wide whitespace-nowrap">GST</th>
                 <th className="text-left px-2 py-2.5 font-semibold text-[11px] text-muted-foreground uppercase tracking-wide whitespace-nowrap">Phone</th>
                 <th className="text-left px-2 py-2.5 font-semibold text-[11px] text-muted-foreground uppercase tracking-wide whitespace-nowrap">Location</th>
@@ -404,6 +411,7 @@ export function VendorsTab({ initialVendors, onListChange }: Props) {
                   <td className="px-2 py-3 max-w-[160px]">
                     <p className="font-medium text-foreground truncate text-sm" title={v.partyName}>{v.partyName}</p>
                   </td>
+                  <td className="px-2 py-3 font-mono text-xs text-muted-foreground whitespace-nowrap">{v.partyCode || '—'}</td>
                   <td className="px-2 py-3 max-w-[120px]">
                     <p className="text-sm text-muted-foreground truncate" title={v.gst || ''}>{v.gst || '—'}</p>
                   </td>
@@ -502,7 +510,11 @@ export function VendorsTab({ initialVendors, onListChange }: Props) {
                   <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">Salesman</label>
                   <input value={form.salesman} onChange={e => setForm(f => ({ ...f, salesman: e.target.value }))} className={inputCls} placeholder="Salesman name" />
                 </div>
-                <div className="col-span-2">
+                <div>
+                  <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">Party code</label>
+                  <input value={form.partyCode} onChange={e => setForm(f => ({ ...f, partyCode: e.target.value }))} className={`${inputCls} uppercase placeholder:normal-case font-mono`} placeholder="Old software code" autoComplete="off" />
+                </div>
+                <div>
                   <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide block mb-1">Status</label>
                   <select value={form.status} onChange={e => setForm(f => ({ ...f, status: e.target.value as 'active' | 'inactive' }))} className={inputCls}>
                     <option value="active">Active</option>

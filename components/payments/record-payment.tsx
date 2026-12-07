@@ -1,14 +1,10 @@
 'use client'
 
-// Record payment (payments step 5). Keyboard: party (type, Enter) → amount → mode (←→) → Ctrl+Enter.
-// The money goes to the oldest unpaid bills first, shown as you type; any bill's amount can be
-// changed ("Set against"). Parties with an early-payment discount get it pre-filled on bills still
-// within their days (editable, untickable — the accountant decides). A cheque is only "received":
-// it is set against bills when it is deposited (Payments & cheques tab).
-//
-// Slips (owner, 24 Nov 2026): every payment goes INTO cash or one of the banks (Master → Banks) and
-// lands on that day's slip (Payments → Slips). Bank lines are UPI / bank transfer / cheque; a cheque
-// on a bank slip is a deposited cheque (counted on the slip date).
+// Record cash (payments step 5; cash only since 6 Dec 2026 — UPI, transfers and cheques are counted
+// from the bank statement, salesmen's money from their day sheets). Keyboard: party (type, Enter) →
+// amount → Ctrl+Enter. The money goes to the oldest unpaid bills first, shown as you type; any bill's
+// amount can be changed ("Set against"). Parties with an early-payment discount get it pre-filled on
+// bills still within their days (editable, untickable — the accountant decides).
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { DialogKeys } from '@/components/dialog-keys'
@@ -17,24 +13,14 @@ import { getPartyForPayment, recordPaymentAction } from '@/app/actions/payments'
 import { suggestEarlyDiscount } from '@/lib/payments/early-discount'
 import { formatRs } from '@/lib/billing/bill-amounts'
 import { toPaise } from '@/lib/billing/bill-totals'
+import { uuid } from '@/lib/outbox'
 import type { PartyForPayment, PayMode, RecordedPayment } from '@/lib/payments/payments'
 import type { PartyChoice } from '@/lib/payments/queries'
-import type { BankAccount, SlipInto } from '@/lib/payments/slips'
 import { printReceipt, whatsappLink, istToday, dayText } from './print'
 
-/** How money came into a bank. */
-const BANK_MODES: Array<{ id: PayMode; label: string }> = [{ id: 'upi', label: 'UPI' }, { id: 'bank', label: 'Bank transfer' }, { id: 'cheque', label: 'Cheque' }]
-const intoKey = (i: SlipInto) => (i.kind === 'cash' ? 'cash' : `bank:${i.bankAccountId}`)
 const inputCls = 'mt-1 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring'
 const smallCls = 'h-8 w-24 rounded-lg border bg-background px-2 text-right text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-ring'
 
-function uuid(): string {
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  const b = crypto.getRandomValues(new Uint8Array(16))
-  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80
-  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
-}
 /** Rupees typed → paise; null when not a valid amount. */
 function paiseOf(text: string): number | null {
   const t = text.replace(/,/g, '').trim()
@@ -50,14 +36,9 @@ export interface SavedReceipt extends RecordedPayment {
   discounts: Array<{ refNo: string; amountPaise: number }>
 }
 
-export function RecordPayment({ parties, banks = [], initialPartyId, initialInto, initialDate, onClose, onSaved }: {
+export function RecordPayment({ parties, initialPartyId, onClose, onSaved }: {
   parties: PartyChoice[]
-  /** Active banks (Master → Banks). */
-  banks?: BankAccount[]
   initialPartyId?: string | null
-  /** Opened from a slip: cash or that bank, that day. */
-  initialInto?: SlipInto
-  initialDate?: string
   onClose: () => void
   onSaved: (r: SavedReceipt) => void
 }) {
@@ -65,13 +46,7 @@ export function RecordPayment({ parties, banks = [], initialPartyId, initialInto
   const [data, setData] = useState<PartyForPayment | null>(null)
   const [loadErr, setLoadErr] = useState('')
   const [amount, setAmount] = useState('')
-  const [into, setInto] = useState<SlipInto>(initialInto ?? { kind: 'cash' })
-  const [mode, setMode] = useState<PayMode>(initialInto?.kind === 'bank' ? 'upi' : 'cash')
-  const [receivedOn, setReceivedOn] = useState(initialDate ?? istToday())
-  const [chequeNo, setChequeNo] = useState('')
-  const [chequeBank, setChequeBank] = useState('')
-  const [chequeDate, setChequeDate] = useState(istToday())
-  const [reference, setReference] = useState('')
+  const [receivedOn, setReceivedOn] = useState(istToday())
   const [note, setNote] = useState('')
   /** Typed "set against" amounts per entry; null = oldest first. */
   const [manual, setManual] = useState<Record<number, string> | null>(null)
@@ -106,25 +81,20 @@ export function RecordPayment({ parties, banks = [], initialPartyId, initialInto
     setDisc(next)
   }, [data, receivedOn])
 
-  // A cheque on a bank slip is deposited: counted at once, set against bills like any payment.
-  const cheque = false
-  const isCheque = mode === 'cheque'
-  const intoLabel = into.kind === 'cash' ? 'Cash' : banks.find((b) => b.id === into.bankAccountId)?.name ?? 'Bank'
-  const chooseInto = (i: SlipInto) => { setInto(i); setMode(i.kind === 'cash' ? 'cash' : mode === 'cash' ? 'upi' : mode) }
   const amountPaise = paiseOf(amount)
   const plan = useMemo(() => {
     const rows = (data?.open ?? []).map((o) => {
-      const t = !cheque && o.saleBillId && disc[o.saleBillId]?.on ? disc[o.saleBillId].text.trim() : ''
+      const t = o.saleBillId && disc[o.saleBillId]?.on ? disc[o.saleBillId].text.trim() : ''
       const d = t ? paiseOf(t) : 0
       return { ...o, discountPaise: d ?? -1, left: o.openPaise - Math.max(0, d ?? 0) }
     })
-    let rest = cheque ? 0 : amountPaise ?? 0
+    let rest = amountPaise ?? 0
     const set = rows.map((r) => {
       if (manual) return paiseOf(manual[r.entryId] ?? '') ?? (manual[r.entryId]?.trim() ? -1 : 0)
       const take = Math.max(0, Math.min(r.left, rest)); rest -= take; return take
     })
     return { rows, set }
-  }, [data, disc, manual, amountPaise, cheque])
+  }, [data, disc, manual, amountPaise])
 
   const discountTotal = plan.rows.reduce((s, r) => s + Math.max(0, r.discountPaise), 0)
   const setTotal = plan.set.reduce((s, v) => s + Math.max(0, v), 0)
@@ -132,7 +102,6 @@ export function RecordPayment({ parties, banks = [], initialPartyId, initialInto
   const problem = !party ? 'Choose the party.'
     : !data ? (loadErr || 'Loading the party…')
     : amountPaise == null || amountPaise <= 0 ? 'Type the amount received.'
-    : isCheque && !chequeNo.trim() ? 'Type the cheque number.'
     : plan.rows.some((r) => r.discountPaise < 0) ? 'A discount amount is not a number.'
     : plan.rows.some((r) => r.discountPaise > r.openPaise) ? 'A discount is more than is unpaid on its bill.'
     : plan.set.some((v) => v < 0) ? 'A "set against" amount is not a number.'
@@ -143,19 +112,15 @@ export function RecordPayment({ parties, banks = [], initialPartyId, initialInto
   function save() {
     if (problem || !party || !data || amountPaise == null) { setError(problem); return }
     setError('')
-    const discounts = cheque ? [] : plan.rows.filter((r) => r.saleBillId && r.discountPaise > 0).map((r) => ({ saleBillId: r.saleBillId!, amountPaise: r.discountPaise }))
-    const allocations = cheque || !manual ? [] : plan.rows.map((r, i) => ({ entryId: r.entryId, amountPaise: plan.set[i] })).filter((a) => a.amountPaise > 0)
-    const input = {
-      clientId: clientId.current, retailerId: party.id, receivedOn, mode, amountPaise, into,
-      chequeNo, chequeBank, chequeDate: isCheque && chequeDate ? chequeDate : undefined, reference, note, allocations, discounts,
-    }
+    const discounts = plan.rows.filter((r) => r.saleBillId && r.discountPaise > 0).map((r) => ({ saleBillId: r.saleBillId!, amountPaise: r.discountPaise }))
+    const allocations = !manual ? [] : plan.rows.map((r, i) => ({ entryId: r.entryId, amountPaise: plan.set[i] })).filter((a) => a.amountPaise > 0)
+    const input = { clientId: clientId.current, retailerId: party.id, receivedOn, amountPaise, note, allocations, discounts }
     startSave(async () => {
       try {
         const r = await recordPaymentAction(input)
         const receipt: SavedReceipt = {
-          ...r, partyName: data.partyName, phone: party.phone, mode, receivedOn, intoLabel,
-          chequeNo, chequeBank, chequeDate, reference,
-          setAgainst: cheque ? [] : plan.rows.map((x, i) => ({ refNo: x.refNo, amountPaise: plan.set[i] })).filter((x) => x.amountPaise > 0),
+          ...r, partyName: data.partyName, phone: party.phone, mode: 'cash', receivedOn, intoLabel: 'Cash',
+          setAgainst: plan.rows.map((x, i) => ({ refNo: x.refNo, amountPaise: plan.set[i] })).filter((x) => x.amountPaise > 0),
           discounts: plan.rows.filter((x) => x.discountPaise > 0).map((x) => ({ refNo: x.refNo, amountPaise: x.discountPaise })),
         }
         setSaved(receipt)
@@ -168,18 +133,18 @@ export function RecordPayment({ parties, banks = [], initialPartyId, initialInto
 
   function another() {
     clientId.current = uuid()
-    setSaved(null); setAmount(''); setReference(''); setNote(''); setChequeNo(''); setChequeBank(''); setManual(null); setError('')
+    setSaved(null); setAmount(''); setNote(''); setManual(null); setError('')
     setParty(null)
   }
 
-  const hasDiscount = !!data?.earlyPayDiscountBp && !cheque
+  const hasDiscount = !!data?.earlyPayDiscountBp
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/50" onClick={onClose}>
-      <DialogKeys onClose={onClose} label="Record payment" />
-      <section role="dialog" aria-modal="true" aria-label="Record payment" onClick={(e) => e.stopPropagation()}
+      <DialogKeys onClose={onClose} label="Record cash" />
+      <section role="dialog" aria-modal="true" aria-label="Record cash" onClick={(e) => e.stopPropagation()}
         className="flex h-full w-full max-w-2xl flex-col border-l border-border bg-card shadow-2xl">
         <div className="flex items-center gap-3 border-b border-border px-4 py-3 sm:px-5">
-          <h2 className="flex-1 text-lg font-bold">Record payment</h2>
+          <h2 className="flex-1 text-lg font-bold">Record cash</h2>
           <span className="hidden text-[11px] text-muted-foreground sm:inline">Ctrl+Enter saves · Esc closes</span>
           <button type="button" onClick={onClose} aria-label="Close" className="flex h-10 w-10 items-center justify-center rounded-lg border border-border hover:bg-muted">✕</button>
         </div>
@@ -187,10 +152,9 @@ export function RecordPayment({ parties, banks = [], initialPartyId, initialInto
         {saved ? (
           <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
             <div role="status" className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-950/30">
-              <p className="text-sm text-emerald-900 dark:text-emerald-200">{saved.repeated ? 'Already recorded (nothing new saved)' : saved.status === 'pending' ? 'Cheque received — counted when deposited' : 'Payment recorded'}</p>
+              <p className="text-sm text-emerald-900 dark:text-emerald-200">{saved.repeated ? 'Already recorded (nothing new saved)' : 'Cash recorded'}</p>
               <p className="mt-1 text-2xl font-bold tabular-nums">{`${saved.receiptNo} · ${formatRs(saved.amountPaise)}`}</p>
               <p className="mt-1 text-sm" data-no-translate>{saved.partyName}</p>
-              {saved.slipNo && <p className="mt-0.5 text-xs text-muted-foreground">{`On ${saved.intoLabel} slip ${saved.slipNo}`}</p>}
             </div>
             <dl className="grid grid-cols-2 gap-2 text-sm">
               <dt className="text-muted-foreground">Set against bills</dt><dd className="text-right tabular-nums">{formatRs(saved.allocatedPaise)}</dd>
@@ -206,6 +170,9 @@ export function RecordPayment({ parties, banks = [], initialPartyId, initialInto
           </div>
         ) : (
           <form className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5" onSubmit={(e) => { e.preventDefault(); save() }}>
+            <p className="rounded-xl bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              Cash paid at the office. UPI, bank transfers and cheques are counted from Payments → Bank statement; salesmen&apos;s money from their day sheets.
+            </p>
             <PartyPicker parties={parties} value={party} onChange={setParty} autoFocus={!party} />
             {loadErr && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{loadErr}</p>}
             {data && (
@@ -218,7 +185,7 @@ export function RecordPayment({ parties, banks = [], initialPartyId, initialInto
             )}
 
             <div className="grid grid-cols-2 gap-3">
-              <label className="block text-xs font-medium text-muted-foreground">Amount received (₹)
+              <label className="block text-xs font-medium text-muted-foreground">Cash received (₹)
                 <input ref={amountRef} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" className={`${inputCls} text-base font-semibold tabular-nums`} />
               </label>
               <label className="block text-xs font-medium text-muted-foreground">Received on
@@ -226,74 +193,7 @@ export function RecordPayment({ parties, banks = [], initialPartyId, initialInto
               </label>
             </div>
 
-            <div>
-              <span className="text-xs font-medium text-muted-foreground" id="pay-into">Into</span>
-              <div role="radiogroup" aria-labelledby="pay-into" className="mt-1 flex flex-wrap gap-1 rounded-xl border border-border bg-muted/40 p-1">
-                {[{ kind: 'cash' } as SlipInto, ...banks.map((b): SlipInto => ({ kind: 'bank', bankAccountId: b.id }))].map((i, n, all) => {
-                  const on = intoKey(i) === intoKey(into)
-                  const label = i.kind === 'cash' ? 'Cash' : banks.find((b) => b.id === i.bankAccountId)?.name ?? 'Bank'
-                  return (
-                    <button key={intoKey(i)} type="button" role="radio" aria-checked={on} tabIndex={on ? 0 : -1} data-into={intoKey(i)}
-                      onClick={() => chooseInto(i)}
-                      onKeyDown={(e) => {
-                        const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
-                        if (!step) return
-                        e.preventDefault()
-                        const next = all[(n + step + all.length) % all.length]
-                        chooseInto(next)
-                        ;(e.currentTarget.parentElement?.querySelector(`[data-into="${intoKey(next)}"]`) as HTMLElement | null)?.focus()
-                      }}
-                      className={`h-9 min-w-[5rem] flex-1 rounded-lg px-3 text-sm font-semibold ${on ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-background'}`}>
-                      {label}
-                    </button>
-                  )
-                })}
-              </div>
-              {banks.length === 0 && <p className="mt-1 text-[11px] text-muted-foreground">Add your banks in Master → Banks to take UPI, bank transfers and cheques.</p>}
-            </div>
-
-            {into.kind === 'bank' && (
-              <div>
-                <span className="text-xs font-medium text-muted-foreground" id="pay-mode">How</span>
-                <div role="radiogroup" aria-labelledby="pay-mode" className="mt-1 grid grid-cols-3 gap-1 rounded-xl border border-border bg-muted/40 p-1">
-                  {BANK_MODES.map((m, i) => (
-                    <button key={m.id} type="button" role="radio" aria-checked={mode === m.id} tabIndex={mode === m.id ? 0 : -1} data-mode={m.id}
-                      onClick={() => setMode(m.id)}
-                      onKeyDown={(e) => {
-                        const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
-                        if (!step) return
-                        e.preventDefault()
-                        const next = BANK_MODES[(i + step + BANK_MODES.length) % BANK_MODES.length].id
-                        setMode(next)
-                        ;(e.currentTarget.parentElement?.querySelector(`[data-mode="${next}"]`) as HTMLElement | null)?.focus()
-                      }}
-                      className={`h-9 rounded-lg text-sm font-semibold ${mode === m.id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-background'}`}>
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {isCheque ? (
-              <div className="grid grid-cols-3 gap-3">
-                <label className="block text-xs font-medium text-muted-foreground">Cheque no.
-                  <input value={chequeNo} onChange={(e) => setChequeNo(e.target.value)} maxLength={20} inputMode="numeric" className={inputCls} />
-                </label>
-                <label className="block text-xs font-medium text-muted-foreground">Party&apos;s bank (optional)
-                  <input value={chequeBank} onChange={(e) => setChequeBank(e.target.value)} maxLength={60} className={inputCls} />
-                </label>
-                <label className="block text-xs font-medium text-muted-foreground">Cheque date (optional)
-                  <input type="date" value={chequeDate} onChange={(e) => setChequeDate(e.target.value)} className={inputCls} />
-                </label>
-              </div>
-            ) : (mode === 'upi' || mode === 'bank') && (
-              <label className="block text-xs font-medium text-muted-foreground">{mode === 'upi' ? 'UPI reference (optional)' : 'UTR / reference (optional)'}
-                <input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={80} className={inputCls} />
-              </label>
-            )}
-
-            {data && !cheque && (
+            {data && (
               <div className="overflow-hidden rounded-xl border border-border">
                 <div className="flex items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-2">
                   <p className="text-sm font-semibold">Unpaid bills</p>
@@ -364,7 +264,7 @@ export function RecordPayment({ parties, banks = [], initialPartyId, initialInto
             <div className="sticky bottom-0 -mx-4 border-t border-border bg-card px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 sm:-mx-5 sm:px-5">
               <button type="submit" data-primary disabled={saving || !!problem}
                 className="h-12 w-full rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground disabled:opacity-50">
-                {saving ? 'Saving…' : `Save to ${intoLabel}${amountPaise ? ` · ${formatRs(amountPaise)}` : ''}`}
+                {saving ? 'Saving…' : `Save cash${amountPaise ? ` · ${formatRs(amountPaise)}` : ''}`}
               </button>
             </div>
           </form>
@@ -378,7 +278,7 @@ function receiptText(r: SavedReceipt): string {
   const lines = [
     `Shayona — payment receipt ${r.receiptNo}`,
     `${r.partyName}`,
-    `Received ${formatRs(r.amountPaise)} on ${dayText(r.receivedOn)} (${r.intoLabel}, ${r.mode.toUpperCase()}${r.chequeNo ? ` no. ${r.chequeNo}` : ''})`,
+    `Received ${formatRs(r.amountPaise)} in cash on ${dayText(r.receivedOn)}`,
     ...r.setAgainst.map((s) => `  ${s.refNo}: ${formatRs(s.amountPaise)}`),
     ...(r.discountPaise > 0 ? [`Early-payment discount: ${formatRs(r.discountPaise)}`] : []),
     `Balance now: ${formatRs(r.party.balancePaise)}`,

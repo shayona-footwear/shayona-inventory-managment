@@ -12,6 +12,7 @@ import { FormKeys } from './form-keys'
 import { ArrowNav } from './arrow-nav'
 import { FocusScroll } from './focus-scroll'
 import { KeyboardDismiss } from './keyboard-dismiss'
+import { OutboxSync } from './outbox-sync'
 
 /**
  * Wraps every page (root layout): shares the signed-in user's name and role with the profile menu,
@@ -38,6 +39,7 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
       {u && <ArrowNav />}
       {u && <FocusScroll />}
       {u && <KeyboardDismiss />}
+      {u && hasPermission(u.roles, 'payments.collect') && <OutboxSync userId={u.id} />}
       <ConfirmHost />
       <PrintPreviewHost />
     </SessionUserProvider>

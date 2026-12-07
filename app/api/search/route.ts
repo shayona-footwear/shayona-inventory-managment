@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
       UNION ALL
       (SELECT 'retailer', r.id, r."partyName", concat_ws(' · ', NULLIF(r.city, ''), NULLIF(r.phone, '')), r.status, NULL
          FROM retailers r
-        WHERE ${retailers} AND (r."partyName" ILIKE ${like} OR r.id ILIKE ${like} OR r.phone ILIKE ${like})
+        WHERE ${retailers} AND (r."partyName" ILIKE ${like} OR r.id ILIKE ${like} OR r."partyCode" ILIKE ${like} OR r.phone ILIKE ${like})
         ORDER BY (r."partyName" ~* ${word}) DESC, (r."partyName" ILIKE ${prefix}) DESC, r."partyName"
         LIMIT ${PER_KIND})
       UNION ALL

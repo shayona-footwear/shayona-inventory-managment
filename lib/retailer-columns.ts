@@ -8,6 +8,7 @@ import type { BillingVendor } from '@/components/billing-scanner-page'
 export const retailerColumns = {
   id: retailers.id,
   partyName: retailers.partyName,
+  partyCode: retailers.partyCode,
   gst: retailers.gst,
   phone: retailers.phone,
   email: retailers.email,

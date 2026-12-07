@@ -44,12 +44,15 @@ money twice.
 
 ## Payments (step 4) — `lib/payments/payments.ts`
 
-- **Cash / UPI / bank** count at once: discounts first (each against its bill), then the payment is
-  set against bills as typed, else **oldest first**; the rest is advance.
-- **Cheque** (owner, 23 Nov): only "cheque received" (pending, no ledger entry, not in the balance)
-  until **deposited**; it is counted from the deposit date and set against bills then. Returned
-  before deposit = never counted. **Bounced** = its rows reversed (bills unpaid again) + optional
-  bounce charge (`charge`, stays owed; advance is not applied to it automatically).
+- **Where money comes in (owner, 6 Dec 2026):** the office records only **cash paid at the office**
+  (Record cash). UPI, bank transfers and cheques are counted from the **bank statement** (each line
+  confirmed). Salesmen's money comes through their **day sheets** (below). There are no cheques in
+  hand and no Deposit step any more; an older cheque in hand (before 6 Dec) is counted when its
+  statement line is confirmed, or marked given back (never counted).
+- A payment counts at once: discounts first (each against its bill), then the payment is set against
+  bills as typed, else **oldest first**; the rest is advance.
+- **Bounced** cheque = its rows reversed (bills unpaid again) + optional bounce charge (`charge`, stays
+  owed; advance is not applied to it automatically).
 - **Reverse** a counted payment recorded by mistake, with a reason (its discounts come off too).
 - **Early-payment discount** (owner, 23 Nov): some parties, own % (`earlyPayDiscountBp`) within own
   days (`earlyPayDays`), on the amount **before GST**. Not a formula ("it's subjective"): the screen
@@ -57,21 +60,13 @@ money twice.
   A plain ledger `discount` against the bill; GST on the bill is unchanged. A GST credit note is a
   later step.
 - Receipt numbers R1, R2 … (`document_sequences` 'payment_receipt').
-- Bank and cheque confirmation from the **bank statement** is a later step (needs a sample statement).
 
-## Cash and bank slips (24 Nov 2026, migration 0019) — `lib/payments/slips.ts`
+## Banks (migration 0019) — `lib/payments/banks.ts`
 
-Like the old software: a numbered **slip** holds one day's receipts from many parties — a cash slip,
-or a bank slip for one of the shop's banks. Owner decisions: banks are kept in **Master → Banks**
-(add / edit / retire; never a fixed list); cash slips C1, C2 …, each bank its own series with its own
-prefix (e.g. SBI/1); one slip per day for cash and per bank — the same day's slip takes more lines
-later; a wrong line is reversed with a reason (shown struck out). Every payment is recorded **into**
-cash or a bank (Record payment → Into); bank lines are UPI / bank transfer / cheque, and a cheque on a
-bank slip is a deposited cheque (counted on the slip date). Cheques and UPI land in different banks and
-will be confirmed from each bank's statement (statement import: next step). Receipt no. = slip no. +
-line (C12-3). Per line, the money goes to the oldest bill first; any other bill can be chosen.
-Payments → Slips shows a day's slip (lines, total, Print, Reverse, Add entry). Cost: opening the day's
-slip +1–3 statements in the payment's transaction; a slip view is 1 query.
+The shop's banks are kept in **Master → Banks** (add / edit / retire; never a fixed list), each with a
+short name (stored in `bank_accounts.slipPrefix`). The daily **cash / bank slips** of 0019 (C1, SBI/1 …)
+were taken out on 6 Dec 2026 (owner): the bank statement is the bank book and salesmen's cash comes in
+through their day sheets. Old slips stay in `receipt_slips`; old receipt numbers (C12-3) stay as they are.
 
 ## Bank statement import (25 Nov 2026, migration 0020) — `lib/payments/statements.ts`
 
@@ -92,19 +87,22 @@ should be accurate". So **nothing reaches a ledger until a person confirms the l
   not a payment is saved as *ignored* with the reason — a bounced cheque (credit taken back by a
   "return" debit with the same amount and cheque no. within 10 days; Sarvodaya prints "By-Outward
   Return …" then "To-Outward Return Clg Return …") and a reversal ("… Rev" after the same amount went out
-  with the same long reference). If a bounced cheque was typed on a slip, mark it Bounced in Payments &
-  cheques (the reason says so).
+  with the same long reference). If a bounced cheque was already counted, mark it Bounced in Payments →
+  Payments (the reason says so).
 - Clearing lines give the drawer's name as the payer ("By-Clg. NAME Br-, Chq : n" → `NAME`) and the
   cheque no. of any length when labelled ("Chq : 43"). A typed payment is a ✓ match only when its cheque
   no. equals the line's (or its UTR is in the line). A party whose name equals the payer's name is
   suggested (pre-filled, "(same name)", never pre-ticked) until the payer is learnt.
-- Each money-in line shows: **typed on the slip** (a payment on that bank, same amount, close date;
-  ✓ when its cheque no. / UTR is in the line) → confirming links it, nothing is added; **known payer**
+- Each money-in line shows: **entered** (same amount, close date: a payment counted on that bank, or a
+  salesman's UPI / cheque still waiting; ✓ when its cheque no. / UTR is in the line) → confirming links
+  it (a waiting one is counted then, on the line's date), nothing is added; **salesman's cash deposit**
+  (one or more of the salesmen's day sheets, adding up exactly; a single day of exactly this amount is
+  suggested) → confirming counts that day's cash; **known payer**
   (`payer_aliases`: UPI ID or cleaned name → parties, learnt on confirm; one payer may pay for several
   shops); else choose the party, or **split** across parties (must add up exactly).
 - **Exact** (pre-ticked; one click confirms all): one ✓ typed payment, or one known payer whose amount
   equals one of that party's unpaid bills. Everything else is confirmed line by line.
-- Confirming a party line = a payment on that bank's slip for the statement date (UPI / transfer /
+- Confirming a party line = a payment on that bank for the statement date (UPI / transfer /
   cheque from the details), set against the oldest bills, `payments.statementLineId` set. A typed
   payment may be linked once (the payments guard allows only that change). Lines that are not party
   payments are ignored with a reason; money out is listed, never posted.
@@ -148,28 +146,81 @@ Bill template → Credit note numbers).
 - Receipts and bill details show **Paid / Part-paid / Unpaid**.
 - Master → Retailers: bill type, credit days, credit limit, early-payment discount % and days.
 
+## Salesman collections (owner 26 Nov – 6 Dec 2026, migration 0031) — `lib/payments/collections.ts`
+
+- The salesman, at the shop (`payments.collect`: salesman, admin), records cash / UPI / cheque:
+  party, amount; a cheque needs its number, bank and date. Saved as `payments.source = 'salesman'`,
+  status `pending`: **not counted, no ledger entry**. He cannot edit or delete it.
+- The shopkeeper is sent a receipt naming the amount, mode, salesman and receipt no. (email through
+  the bill Gmail sender, after the answer; `receipt_messages` keeps the delivery state, Resend for a
+  failed one). Until `RECEIPT_EMAIL_TO_PARTIES=on` every message goes to the shop's own inbox.
+- It is **counted from the bank statement** (no Accept button since 6 Dec 2026): a UPI / cheque when its
+  statement line is confirmed; cash when the salesman's deposit line is confirmed against his day sheet
+  (below) — on the statement date, oldest bills first. The office can mark any waiting one **not handed
+  over** (never counted; the shopkeeper is sent a correction).
+- Waiting collections stay out of the older-cheques list; Return / Reverse refuse them. Once counted it
+  is an ordinary payment: bounce + bounce charge work unchanged.
+- Cost: record 1 transaction, 6 statements (+2 for the email afterwards); not handed over 5.
+
+## Salesman day sheets (owner, 6 Dec 2026, migration 0033) — `lib/payments/day-sheets.ts`
+
+The salesman writes the day's money in the account book at headquarters and deposits it in the bank.
+- **Day sheet** = cash collected − **expenses** (diesel, food … typed on the phone, no approval) + **other
+  firms' money** he carries (whose money; never any party's payment) = **to deposit**. Expenses and other
+  firms' money are only a record here (accounts stay in the old software); a wrong one is removed
+  (`removedAt`, never deleted) while not deposited. They go through the phone's outbox like Collect.
+- The deposit's line on the bank statement (cash deposit) is confirmed against one or more day sheets
+  whose amounts add up exactly (`confirmDayDeposits`): the sheet's waiting cash is counted on the line's
+  date and linked to the line, its open expenses / other firms' money point at the deposit
+  (`salesman_deposits`). A day can be deposited in parts; anything added later shows as still to deposit.
+- Payments → Collections: a salesman sees his day (Cash / UPI / Cheque / Expenses / Other firm, **Deposit
+  in the bank**, deposits made, his collections and entries; + Collect / + Expense / + Other firm's money).
+  The office sees one row per salesman's day (or "Not deposited yet (any day)", red after 2 days) and
+  opens a day for its collections (Not handed over / Resend) and entries.
+- Cost: an entry 1 transaction, 3 statements + audit; the day sheets list 1 query (≤ 300); a day's detail
+  2 queries; confirming a deposit 1 transaction, ~4 statements per sheet + ~4 per cash collection.
+- **No signal** (owner, 6 Dec 2026): Collect saves to the phone's outbox first (`lib/outbox.ts`,
+  localStorage, one list per user), then sends (`sendCollectionAction` answers sent / try later /
+  refused instead of throwing). `components/outbox-sync.tsx` sends what waits when the app opens,
+  comes online or comes to the front, and once a minute only while something waits; a badge shows
+  "n waiting" / "n not accepted". The day of the money is the phone's (`collectedAt`; at most 7
+  days back, never ahead), so a late one belongs to its own day sheet, marked "Sent late". The
+  salesman's Payments page saves itself for offline once a day (`lib/offline-page.ts`).
+- **New orders use the same outbox** (migration 0032, `orders."clientId"`, `lib/orders/new-order.ts`):
+  the order saved under a clientId is returned before the credit check, and two sends at once
+  still make one order (ON CONFLICT). Waiting / refused orders show on the salesman's Orders screen
+  (`components/orders/phone-orders.tsx`) with "Back to Drafts"; the ORD number and order date are
+  given when it reaches the server; editing a sent order still needs signal. The app opened with no
+  signal starts on the saved Home page (`public/sw.js`), and New Order saves itself once a day.
+
 ## Screens — `/payments` (`payments.view`: admin, accountant, salesman; record: admin, accountant)
+
+A salesman sees only **Collections** (his own day) and **Party statement**; the office sees every tab.
+The sidebar's sub-items follow the same rule (`lib/nav.ts`).
 
 | Tab | What |
 | --- | --- |
 | Outstanding | Who owes what, by age 0–30 / 31–60 / 61–90 / 90+, totals, search, sort, 50 a page. |
-| Payments & cheques | Cheques to deposit (Deposit / Return); last 60 days (Bounced / Reverse). |
+| Collections | Salesmen's day sheets: collected, expenses, other firm, to deposit, deposited; Not handed over / Resend. |
+| Bank statement | Upload; confirm each money-in line (entered payment, salesman's deposit, known payer, or party). |
+| Payments | Last 60 days (Bounced / Reverse); older cheques still waiting for the bank (Given back). |
 | Party statement | Opening, entries with running balance, closing, unpaid now; Print, WhatsApp. |
 | Credit notes | New credit note (money / goods returned), list, Print, Cancel (money only). |
 | Opening balances | Add one, upload with preview, list with Reverse. |
 
-Record payment: `n` (or the button) → party → amount → mode (← →) → Ctrl+Enter; receipt Print /
-WhatsApp. `g y` opens Payments.
+Record cash: `n` (or the button) → party → amount → Ctrl+Enter; receipt Print / WhatsApp. `g y` opens
+Payments.
 
 ## Cost per action (AGENTS.md)
 
 | Action | Database work |
 | --- | --- |
-| Open Payments | 2 queries in parallel (outstanding page, party list) |
+| Open Payments | office: 3 queries in parallel (outstanding page, party list, banks); salesman: 2 (no outstanding) |
 | Outstanding page / search / statement / payments list / openings list | 1 query each (GET `/api/payments`) |
 | Choose a party (Record payment) | 1 query (`getPartyForPayment`) |
-| Record payment | 1 transaction, ~7 statements + audit |
-| Deposit / bounce / reverse / return | 1 transaction, 3–6 statements + audit |
+| Record cash | 1 transaction, ~6 statements + audit |
+| Bounce / reverse / given back | 1 transaction, 3–6 statements + audit |
+| Bank statement review | 2 queries in parallel (lines, salesmen's days still to deposit) |
 | Opening upload | preview 2 queries; save 1 transaction (lock, 1 insert, 1 matching statement, audit) |
 | Credit check (order form, Direct bill) | 1 query when the party is chosen; 1 query in the save |
 | Bill with advance | +2 statements in the billing transaction (none applied when no advance) |
@@ -177,12 +228,14 @@ WhatsApp. `g y` opens Payments.
 ## Tests
 
 `tests/db/payments.test.ts` (part payment, oldest first, chosen bills, advance → next bill, cancelled
-bill frees money, idempotent retry, cheque pending → deposit → bounce + charge, return, early
-discount, reverse, outstanding ageing, statement running balance, opening balances, credit hold),
-`tests/db/sale-bills.test.ts`, `tests/bill/bill-totals.test.ts`, `tests/payments/*.test.ts`.
+bill frees money, idempotent retry, cheque on the bank → bounce + charge, older cheque given back,
+early discount, reverse, outstanding ageing, statement running balance, opening balances, credit
+hold), `tests/db/statements.test.ts`, `tests/db/sale-bills.test.ts`, `tests/db/collections.test.ts`
+(collect, phone day, UPI / cheque counted from the statement, bounce, day sheet deposit with expenses
+and other firm's money, part deposits, not handed over, cash-only office), `tests/bill/bill-totals.test.ts`,
+`tests/payments/*.test.ts`.
 
 ## Later (not built; room left in the design)
 
-Bank-statement import to confirm UPI / bank /
-cheque deposits; supplier side (what we owe Relaxo) in its own `supplier_*` tables; salesman app
-collections (`payments.source = 'salesman'`, `collectedBy`, pending).
+Supplier side (what we owe Relaxo) in its own `supplier_*` tables. Receipts by WhatsApp: only the
+sender in `sendMessage` changes; the wording (`receipt-message.ts`) is shared.

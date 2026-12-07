@@ -2,12 +2,14 @@
 //
 // Upload a bank's Excel / CSV / PDF statement → its lines are saved (a line already imported is skipped, so
 // an overlapping file adds nothing twice) → each money-in line is reviewed:
-//   already entered  a payment typed on that bank's slip with the same amount (and the cheque no. /
-//                    UTR in the line) → confirming links it, nothing is added;
+//   already entered  a payment with the same amount (and the cheque no. / UTR in the line): one
+//                    counted on that bank, or a UPI / cheque a salesman collected (still waiting) →
+//                    confirming links it (a waiting one is counted then), nothing is added;
+//   salesman's cash  a cash deposit = one or more salesmen's day sheets (lib/payments/day-sheets.ts);
 //   known payer      the payer name / UPI ID was confirmed before for a party (payer_aliases);
 //   unknown          the accountant chooses the party, or splits the amount across several parties.
 // Nothing reaches a ledger until a person confirms the line. Confirming makes each part a payment on
-// that bank's slip for the statement date (UPI / transfer / cheque), set against the oldest bills, and
+// that bank for the statement date (UPI / transfer / cheque), set against the oldest bills, and
 // remembers the payer for next time. Lines that are not party payments are ignored with a reason;
 // bounced cheques and reversals proved by the statement itself are saved already ignored (setAside).
 
@@ -15,7 +17,8 @@ import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import type { Actor, DbOrTx, Tx } from '@/lib/db/types'
 import { audit } from '@/lib/audit'
-import { recordPayment } from './payments'
+import { lockParty, postCounted, recordPayment } from './payments'
+import { confirmDayDeposits } from './day-sheets'
 import { chequeNoOf, guessMode, lineKeys, type StatementColumns, type StatementLine } from './statement-parse'
 
 /** nameKey() of statement-parse.ts in SQL: capitals, letters only, no leading "M/S". */
@@ -70,7 +73,7 @@ export interface ReviewLine {
   id: number; txnDate: string; details: string; reference: string; creditPaise: number; debitPaise: number; payerKey: string
   status: string; ignoreReason: string | null; doneByName: string
   mode: 'cheque' | 'upi' | 'bank'; chequeNo: string
-  /** Payments typed on this bank that this line may be (same amount, close date, unlinked). strong = cheque no. / UTR in the line. */
+  /** Payments this line may be (same amount, close date, unlinked): counted on this bank, or a UPI / cheque still waiting (a salesman's). strong = cheque no. / UTR in the line. */
   typed: Array<{ paymentId: number; receiptNo: string; retailerId: string; partyName: string; receivedOn: string; strong: boolean }>
   /** Parties this payer paid for before (timesUsed 0 = never confirmed, the party's name equals the payer's). exactBill = the amount equals an unpaid bill. */
   known: Array<{ retailerId: string; partyName: string; timesUsed: number; exactBill: boolean }>
@@ -90,8 +93,10 @@ export async function listStatementLines(db: DbOrTx, bankAccountId: number, filt
       CASE WHEN l.status = 'new' AND l."creditPaise" > 0 THEN coalesce((SELECT json_agg(json_build_object('paymentId', p.id, 'receiptNo', p."receiptNo", 'retailerId', p."retailerId",
           'partyName', r."partyName", 'receivedOn', p."receivedOn", 'chequeNo', p."chequeNo", 'ref', p.reference) ORDER BY p.id)
         FROM payments p JOIN retailers r ON r.id = p."retailerId"
-        WHERE p."bankAccountId" = l."bankAccountId" AND p."statementLineId" IS NULL AND p.status = 'active'
-          AND p."amountPaise" = l."creditPaise" AND p."receivedOn" BETWEEN l."txnDate" - 10 AND l."txnDate" + 3), '[]') ELSE '[]' END AS typed,
+        WHERE p."statementLineId" IS NULL AND p."amountPaise" = l."creditPaise" AND p."receivedOn" BETWEEN l."txnDate" - 10 AND l."txnDate" + 3
+          -- counted on this bank, or a UPI / cheque still waiting for its bank (a salesman's, or an older cheque in hand)
+          AND ((p.status = 'active' AND p."bankAccountId" = l."bankAccountId")
+            OR (p.status = 'pending' AND p.mode IN ('upi', 'cheque') AND p."bankAccountId" IS NULL))), '[]') ELSE '[]' END AS typed,
       CASE WHEN l.status = 'new' AND l."payerKey" <> '' THEN coalesce((SELECT json_agg(json_build_object('retailerId', a."retailerId", 'partyName', r."partyName", 'timesUsed', a."timesUsed",
           'exactBill', EXISTS (SELECT 1 FROM party_open_items o WHERE o."retailerId" = a."retailerId" AND o.side = 'debit' AND o."openPaise" = l."creditPaise")) ORDER BY a."timesUsed" DESC)
         FROM payer_aliases a JOIN retailers r ON r.id = a."retailerId" WHERE a."payerKey" = l."payerKey"),
@@ -130,9 +135,14 @@ export interface ConfirmItem {
   link?: number[]
   /** Or make new payments: one per party (split), adding up to the line exactly. */
   splits?: Array<{ retailerId: string; amountPaise: number }>
+  /** Or salesmen's cash deposits: their day sheets, adding up to the line exactly (lib/payments/day-sheets.ts). */
+  sheets?: Array<{ salesmanId: string; day: string }>
 }
 
-/** Confirm lines: link typed payments or make new ones on the bank's slip; remember the payer. */
+/**
+ * Confirm lines: link payments already entered (a waiting UPI / cheque is counted now, on the line's
+ * date), make new ones on the bank, or count salesmen's cash deposits; remember the payer.
+ */
 export async function confirmStatementLines(tx: Tx, actor: Actor, raw: unknown): Promise<{ confirmed: number; payments: number }> {
   const items = (Array.isArray(raw) ? raw : []) as ConfirmItem[]
   if (!items.length) throw new Error('Tick the lines to confirm.')
@@ -149,19 +159,31 @@ export async function confirmStatementLines(tx: Tx, actor: Actor, raw: unknown):
     if (credit <= 0) throw new Error('Money going out is not confirmed against parties.')
     const link = Array.isArray(it.link) ? it.link.map(Number).filter((n) => Number.isInteger(n) && n > 0) : []
     const splits = Array.isArray(it.splits) ? it.splits.map((s) => ({ retailerId: String(s?.retailerId ?? ''), amountPaise: Number(s?.amountPaise) })) : []
-    if (!!link.length === !!splits.length) throw new Error('For each line choose the typed payment, or the party (or parties).')
+    const sheets = Array.isArray(it.sheets) ? it.sheets : []
+    if ([link.length, splits.length, sheets.length].filter(Boolean).length !== 1) throw new Error('For each line choose the payment entered, the party (or parties), or the salesman\'s day.')
     let partyIds: string[]
-    if (link.length) {
-      const ps = (await tx.execute<{ id: string; retailerId: string; amountPaise: string; bankAccountId: number | null; statementLineId: string | null; status: string }>(sql`
-        SELECT id, "retailerId", "amountPaise", "bankAccountId", "statementLineId", status FROM payments
+    if (sheets.length) {
+      made += (await confirmDayDeposits(tx, actor, { id: lineId, txnDate: l.txnDate, creditPaise: credit }, sheets)).counted
+      partyIds = []
+    } else if (link.length) {
+      const ps = (await tx.execute<{ id: string; retailerId: string; receiptNo: string; amountPaise: string; mode: string; bankAccountId: number | null; statementLineId: string | null; status: string; receivedOn: string }>(sql`
+        SELECT id, "retailerId", "receiptNo", "amountPaise", mode, "bankAccountId", "statementLineId", status, "receivedOn"::text AS "receivedOn" FROM payments
         WHERE id IN (SELECT (x)::bigint FROM json_array_elements_text(${J(link)}::json) x) FOR UPDATE`)).rows
       if (ps.length !== link.length) throw new Error('A typed payment was not found. Reload.')
       for (const p of ps) {
         if (p.statementLineId) throw new Error('A typed payment is already confirmed by another statement line.')
-        if (p.status !== 'active') throw new Error('A typed payment was reversed. Choose the party instead.')
-        if (p.bankAccountId !== l.bankAccountId) throw new Error('A typed payment is on another bank.')
+        const waiting = p.status === 'pending' && p.bankAccountId == null && (p.mode === 'upi' || p.mode === 'cheque')
+        if (!waiting && p.status !== 'active') throw new Error(`Receipt ${p.receiptNo} is ${p.status}. Choose the party instead.`)
+        if (!waiting && p.bankAccountId !== l.bankAccountId) throw new Error('A typed payment is on another bank.')
+        if (waiting && p.receivedOn > l.txnDate) throw new Error(`Receipt ${p.receiptNo} was collected after this line's date.`)
       }
       if (ps.reduce((s, p) => s + Number(p.amountPaise), 0) !== credit) throw new Error('The typed payments do not add up to the statement line.')
+      // A waiting UPI / cheque (a salesman's, or an older cheque in hand) counts now: on the line's date, oldest bills first.
+      for (const p of ps.filter((x) => x.status === 'pending')) {
+        await lockParty(tx, p.retailerId)
+        await tx.execute(sql`UPDATE payments SET status = 'active', "countedOn" = ${l.txnDate}::date, "countedBy" = ${actor.id}, "countedByName" = ${actor.name} WHERE id = ${Number(p.id)}`)
+        await postCounted(tx, actor, { id: Number(p.id), retailerId: p.retailerId, receiptNo: p.receiptNo, amountPaise: Number(p.amountPaise), countedOn: l.txnDate }, [], [])
+      }
       await tx.execute(sql`UPDATE payments SET "statementLineId" = ${lineId} WHERE id IN (SELECT (x)::bigint FROM json_array_elements_text(${J(link)}::json) x)`)
       partyIds = ps.map((p) => p.retailerId)
     } else {
@@ -181,7 +203,7 @@ export async function confirmStatementLines(tx: Tx, actor: Actor, raw: unknown):
       partyIds = splits.map((s) => s.retailerId)
     }
     // Remember the payer for these parties (next time it is suggested).
-    if (l.payerKey) {
+    if (l.payerKey && partyIds.length) {
       await tx.execute(sql`
         INSERT INTO payer_aliases ("payerKey", "retailerId")
         SELECT ${l.payerKey}, x FROM json_array_elements_text(${J([...new Set(partyIds)])}::json) x

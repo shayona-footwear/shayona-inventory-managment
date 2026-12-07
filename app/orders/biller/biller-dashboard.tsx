@@ -1,10 +1,10 @@
 'use client'
 
-import { playAlreadyScanned, playScanOk } from '@/lib/scan-sound'
+import { playAlreadyScanned, playScanOk, playWrongColour, playWrongPair } from '@/lib/scan-sound'
 import { useState, useTransition, useRef, useCallback, useEffect } from 'react'
 import jsQR from 'jsqr'
 import { StatusPill, fmt, PageHeader, StatCard } from '../_components/shared'
-import { getOrderWithItems, getBillLines, getBillsForPrint } from '@/app/actions/orders'
+import { getOrderForScan, getOrderWithItems, getBillLines, getBillsForPrint } from '@/app/actions/orders'
 import { billOrder, cancelBill } from '@/app/actions/billing'
 import { PageNav } from '@/components/page-nav'
 import { parseQr, isValidWarehouseQr, normalizeQr } from '@/lib/qr-parser'
@@ -90,6 +90,8 @@ interface DetailItem {
   sizeNumber: string | null
   /** Exact article code when the order saved it (one name can cover several codes with the same sizes). */
   artCode?: string | null
+  /** Colour code from the article master (scan window only; none = any colour is taken). */
+  colourCode?: string | null
   quantityOrdered: number
   quantityPacked: number
   status: string
@@ -370,11 +372,12 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
   const scanDirect = !!scanOrder?.isEmergency
   const scanDirectRef = useRef(false)
   useEffect(() => { scanDirectRef.current = scanDirect }, [scanDirect])
-  function addExtraScan(raw: string, art: string, size: string, why: string) {
+  function addExtraScan(raw: string, art: string, size: string, why: string, wrongColour = false) {
     setScannedQrs(prev => [...prev, raw])
     // key "extra:…": Undo removes the box without touching the per-line counts.
     setScanHistory(prev => [...prev, { type: 'qr', key: `extra:${art}|${size}`, raw, label: `${art} / SZ(${size}) — extra` }])
-    playScanOk()
+    // Billed, but not what was ordered: its own sound (owner, 5 Dec 2026).
+    if (wrongColour) playWrongColour(); else playWrongPair()
     const mrpWarn = mrpWarning(scanNotesRef.current, scanItemsRef.current, art, parseQr(raw).mrp)
     showMsg('warn', `${art} Sz ${size} — ${why}; billed as an extra${mrpWarn ? ` · ${mrpWarn}` : ''}`)
   }
@@ -420,14 +423,9 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     const art    = parsed.articleCode.toUpperCase()
     const size   = String(parsed.size).toUpperCase()
 
-    // TODO: Add color code validation once color codes are stored on order items.
-    // Currently colorNumber on DetailItem is not reliably populated, so we only
-    // validate article + size. The fix below ensures that when multiple items share
-    // the same article + size (e.g. one in-stock and one OOS variant), we always
-    // prefer the item that still has scan capacity rather than blindly taking the
-    // first match (which could be the OOS variant, causing false "not in order" alerts).
-
-    // Collect all candidates matching article + size
+    // Collect all candidates matching article + size (colour is checked below). When several lines
+    // share article + size (e.g. one in-stock and one OOS variant), capacity is pooled across them
+    // rather than taking the first match (which could be the OOS one: a false "not in order").
     const candidates = scanItemsRef.current.filter(i => {
       const iArt  = i.artNumber.toUpperCase()
       const iSize = (i.sizeNumber ?? '').toUpperCase()
@@ -443,6 +441,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
         return
       }
       showMsg('warn', `${art} Sz ${size} — Not in this order` + devSuffix)
+      playWrongPair()
       return
     }
 
@@ -459,15 +458,23 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
       return
     }
 
-    // TODO: Add color code validation once color codes are stored on order items.
-    // When colorNumber is reliably populated, narrow candidates by color here so
-    // each color slot is verified independently.
+    // Colour (owner, 5 Dec 2026): a line whose colour has a code in the article master takes only
+    // boxes of that colour (a BLACK WHITE box is not a WHITE BLACK pair). A line whose colour has no
+    // code yet takes any colour, as before. Wrong colour has its own sound.
+    const codeOf = (s: string | null | undefined) => (s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+    if (!candidates.some(i => !i.colourCode || codeOf(i.colourCode) === codeOf(parsed.colorCode))) {
+      const wanted = [...new Set(candidates.map(i => (i.colorNumber || i.colourCode || '').toUpperCase()))].filter(Boolean).join(', ') || 'another colour'
+      const why = `Colour change: ordered ${wanted}, this box is ${parsed.colorCode.toUpperCase() || 'no colour'}`
+      if (scanDirectRef.current) { addExtraScan(raw, art, size, why, true); return }
+      showMsg('warn', `${art} Sz ${size} — ${why}` + devSuffix)
+      playWrongColour()
+      return
+    }
 
-    // Without color validation, all same-article+size candidates share the same
-    // itemKey (artNumber|sizeNumber), so scannedMap[key] is already a pooled
-    // counter for all of them. Compute total packed capacity across the pool so
-    // that e.g. FL02 RED sz:7 (packed=1) + FL02 GREY sz:7 (packed=1) allows 2
-    // scans total — color is irrelevant until color validation is added.
+    // The count stays per article + size: all same-article+size candidates share one
+    // itemKey (artNumber|sizeNumber), so scannedMap[key] is a pooled counter for all of
+    // them. Total packed capacity is across the pool, so e.g. FL02 RED sz:7 (packed=1) +
+    // FL02 GREY sz:7 (packed=1) allows 2 scans in total, of either ordered colour.
     const sharedKey  = itemKey(candidates[0].artNumber, candidates[0].sizeNumber, candidates[0].artCode)
     const current    = scannedMapRef.current[sharedKey] ?? 0
     const totalCap   = candidates.reduce((sum, i) => sum + (i.status === 'out_of_stock' ? 0 : i.quantityPacked), 0)
@@ -475,6 +482,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     if (current >= totalCap && scanDirectRef.current) { addExtraScan(raw, art, size, `more than ordered (${totalCap})`); return }
     if (current >= totalCap) {
       showMsg('warn', `${art} Size : ${size} — Already fully scanned (${totalCap} pkd)` + devSuffix)
+      playWrongPair()
       return
     }
 
@@ -494,7 +502,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     setLastScannedMsg(successText)
     // The party asked for one MRP of this article: still counted, but say so (owner, 3 Dec 2026).
     const mrpWarn = mrpWarning(scanNotesRef.current, scanItemsRef.current, art, parsed.mrp)
-    if (mrpWarn) { playAlreadyScanned(); showMsg('warn', `${successText} · ${mrpWarn}` + devSuffix) }
+    if (mrpWarn) { playWrongPair(); showMsg('warn', `${successText} · ${mrpWarn}` + devSuffix) }
     else { playScanOk(); showMsg('ok', successText + devSuffix) }
   }
 
@@ -630,9 +638,9 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     // load items if not already loaded for this order
     if (!isSameOrder || scanItems.length === 0) {
       try {
-        const data = await getOrderWithItems(order.id)
+        const data = await getOrderForScan(order.id) // lines with colour codes: a wrong colour is caught
         const items = data.items as DetailItem[]
-        setScanNotes(cleanArticleNotes(data.order.articleNotes))
+        setScanNotes(cleanArticleNotes(data.articleNotes))
         // Direct bill from an order (no picker): scans count against the ORDERED pairs.
         setScanItems(order.isEmergency ? items.map(i => ({ ...i, quantityPacked: i.quantityOrdered, status: 'packed' })) : items)
       } catch {

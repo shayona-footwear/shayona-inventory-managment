@@ -74,6 +74,9 @@ export const PERMISSIONS = {
   // Payments (owner, 22–23 Nov 2026): admin + accountant record; salesmen see every party's balance.
   'payments.view': ['admin', 'accountant', 'salesman'],
   'payments.record': ['admin', 'accountant'],
+  // Salesman collections (owner, 26 Nov – 6 Dec 2026, migration 0031): money handed to the salesman at
+  // the shop; it counts only when the office accepts it.
+  'payments.collect': ['admin', 'salesman'],
   // Reports (owner, 27 Nov 2026): admin every tab; accountant Sales, Money in, Purchases; supervisor
   // Orders & staff only; a salesman later gets "My sales" (his own bills and parties) on the phone.
   // No GST tab: GST filing stays with the old ERP. Built so far: Sales, Pickers.
