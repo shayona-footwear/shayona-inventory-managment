@@ -2,22 +2,22 @@
 
 import { revalidateShopCatalogue } from '@/lib/shop/cache'
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, sql } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import { db } from '@/lib/db'
 import { articles, articleSizes, articleColors, articleMrps, articleScanLinks, missingArticleReviews, catalogReviewItems, type CatalogReviewStatus } from '@/lib/db/schema'
-import type { Tx } from '@/lib/db/types'
 import { AuthError, requirePermission, type SessionUser } from '@/lib/authz'
 import { audit } from '@/lib/audit'
 import { parseSizeText, normalizeArticleName, normalizeArticleValue, hasArticleNumberMismatch } from '@/lib/article-utils'
 import { parseQr, isValidWarehouseQr } from '@/lib/qr-parser'
 import { recordBoxScan, resolvePendingScans } from '@/lib/inventory/scan-service'
-import { expandSizeRange, sizeSortOrders, sortSizes } from '@/lib/catalog/sizes'
+import { expandSizeRange, sortSizes } from '@/lib/catalog/sizes'
 import { DIVISIONS, SEGMENTS } from '@/lib/catalog/assortments'
 import { divisionForArticleCode } from '@/lib/qr-config'
 import { listMissingArticles, type MissingArticle } from '@/lib/catalog/missing-articles'
 import { applyArticleUpload, csvToCells, parseArticleSheet, planArticleUpload, summarise, xlsxToCells, type UploadSummary } from '@/lib/catalog/article-upload'
 import { bumpCatalogueVersion } from '@/lib/catalog/version'
+import { ensureCatalogArticle, syncSizes } from '@/lib/catalog/article-store'
 import { fuzzyScore } from '@/lib/fuzzy'
 
 export type Article = typeof articles.$inferSelect
@@ -99,39 +99,6 @@ const sortSizeLabels = sortSizes
 function sizesFromRange(minSize: string, maxSize: string): string[] {
   const r = expandSizeRange(minSize, maxSize)
   return r.ok ? r.sizes : []
-}
-
-/** Attach a variant to its article-code record (catalog_articles), creating it if needed. */
-async function ensureCatalogArticle(tx: Tx, articleId: number, artCode: string, artName: string, source: 'manual' | 'import' | 'scan_dialog') {
-  if (!artCode) return
-  await tx.execute(sql`
-    WITH c AS (
-      INSERT INTO catalog_articles ("artCode", "artName", source) VALUES (${artCode}, ${artName}, ${source})
-      ON CONFLICT ("artCode") DO UPDATE SET "updatedAt" = catalog_articles."updatedAt"
-      RETURNING id)
-    UPDATE articles SET "catalogArticleId" = (SELECT id FROM c) WHERE id = ${articleId}`)
-}
-
-/**
- * Make the article's active sizes equal `labels`. Existing size rows (SKUs) keep their ids:
- * missing labels are added, removed labels are deactivated — never deleted, because the
- * stock ledger references them.
- */
-async function syncSizes(tx: Tx, articleId: number, labels: string[]) {
-  const sorted = sortSizeLabels([...new Set(labels.map((l) => l.trim()).filter(Boolean))])
-  const order = sizeSortOrders(sorted)
-  const existing = await tx.select().from(articleSizes).where(eq(articleSizes.articleId, articleId))
-  for (const label of sorted) {
-    const row = existing.find((r) => r.sizeLabel === label)
-    const sortOrder = order.get(label)!
-    if (row) {
-      if (!row.active || row.sortOrder !== sortOrder) await tx.update(articleSizes).set({ active: true, sortOrder }).where(eq(articleSizes.id, row.id))
-    } else {
-      await tx.insert(articleSizes).values({ articleId, sizeLabel: label, sortOrder })
-    }
-  }
-  const stale = existing.filter((r) => r.active && !sorted.includes(r.sizeLabel)).map((r) => r.id)
-  if (stale.length) await tx.update(articleSizes).set({ active: false }).where(inArray(articleSizes.id, stale))
 }
 
 // ── Reads ────────────────────────────────────────────────────────────────────

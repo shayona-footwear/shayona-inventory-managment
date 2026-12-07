@@ -65,7 +65,7 @@ export interface ScannerScanInput {
 
 export async function scannerScan(db: Db, actor: Actor, input: ScannerScanInput): Promise<ScanReply> {
   const p = parseQr(input.raw)
-  if (p.kind === 'carton') return { kind: 'carton', check: await checkStocktakeCarton(db, input.raw) }
+  if (p.kind === 'carton') return { kind: 'carton', check: await checkStocktakeCarton(db, input.raw, { canAddArticle: Boolean(input.askIfUnknown) }) }
   if (p.kind !== 'box' || p.status === 'invalid' || p.status === 'unrecognised') {
     return { kind: 'rejected', message: p.issues.find((i) => i.severity === 'error')?.message ?? 'QR code not recognised.' }
   }

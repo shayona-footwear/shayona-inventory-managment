@@ -55,6 +55,7 @@ export function ConfirmCartonCard({ ask, waiting, busy, error, onAnswer }: Props
               <span className="font-mono text-sm font-semibold">{formatSizes(o.sizes)}</span>
               <span className="ml-1.5 text-muted-foreground">{o.segment}</span>
               {o.id === ask.proposal?.id && <span className="ml-1.5 rounded bg-green-100 px-1 py-px text-[10px] font-semibold text-green-800 dark:bg-green-900/40 dark:text-green-300">Suggested</span>}
+              {o.id === ask.lastUsedId && <span className="ml-1.5 text-[11px] text-green-700 dark:text-green-400">used last time for this article</span>}
               {o.onlyFor && (
                 <span className={`block text-[11px] ${o.covers ? 'text-muted-foreground' : 'text-amber-700 dark:text-amber-400'}`} data-no-translate>
                   {o.covers ? `Only for ${describeOnlyFor(o.onlyFor)}` : `Only for ${describeOnlyFor(o.onlyFor)} — choosing it uses it for ${ask.articleCode} too`}

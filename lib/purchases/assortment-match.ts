@@ -31,6 +31,17 @@ export const articleSegmentSql = (articleCode: SQL, colourCode: SQL) => sql`coal
   (SELECT v.segment FROM articles v WHERE ${NORM(sql`v."artCode"`)} = ${articleCode} AND v.active AND v.segment IS NOT NULL ORDER BY v.id LIMIT 1))`
 
 /**
+ * The assortment last used for this article + size range: the newest counted or received carton
+ * that has one (owner, 7 Dec 2026: "remember the assortment for an article"). With `packing`, only
+ * assortments with that many pairs per carton. Null when none.
+ */
+export const lastUsedSql = (articleCode: SQL, sizeFrom: SQL, sizeTo: SQL, packing?: SQL) => sql`(
+  SELECT c."assortmentId" FROM carton_receipts c JOIN carton_assortments ua ON ua.id = c."assortmentId" AND ua.active
+   WHERE c."articleCode" = ${articleCode} AND c."sizeFrom" = ${sizeFrom} AND c."sizeTo" = ${sizeTo} AND c.status = 'active'
+     ${packing ? sql`AND ua.packing = ${packing}` : sql``}
+   ORDER BY c.id DESC LIMIT 1)`
+
+/**
  * Give lines of a bill without an assortment the one the rule proposes (when the best group has one
  * content). Received cartons still ask for confirmation. One statement; returns how many were set.
  */
@@ -49,16 +60,19 @@ async function propose(tx: DbOrTx, where: SQL): Promise<number> {
     WITH cand AS (
       SELECT l2.id AS line_id, a.id AS a_id, a.sizes::text AS sz,
              ${coverRankSql(sql`l2."articleCode"`, sql`a."onlyFor"`)} AS cover,
-             ${segmentRankSql(sql`a.segment`, sql`s.seg`)} AS segr
+             ${segmentRankSql(sql`a.segment`, sql`s.seg`)} AS segr,
+             (a.id IS NOT DISTINCT FROM s.used) AS used
         FROM purchase_bill_lines l2
         JOIN purchase_bills b ON b.id = l2."billId"
-        CROSS JOIN LATERAL (SELECT ${articleSegmentSql(sql`l2."articleCode"`, sql`l2."colourCode"`)} AS seg) s
+        CROSS JOIN LATERAL (SELECT ${articleSegmentSql(sql`l2."articleCode"`, sql`l2."colourCode"`)} AS seg,
+                                   ${lastUsedSql(sql`l2."articleCode"`, sql`l2."sizeFrom"`, sql`l2."sizeTo"`, sql`l2."pairsPerCarton"`)} AS used) s
         JOIN carton_assortments a ON a.active AND a.division = b.division AND a.packing = l2."pairsPerCarton"
          AND a.code = l2."sizeFrom" || lpad(l2."sizeTo", 2, '0')
        WHERE ${where} AND l2."assortmentId" IS NULL AND l2."sizeFrom" <> l2."sizeTo"),
+    -- The one used last time for this article + range comes first; then the most specific.
     top AS (
-      SELECT *, rank() OVER (PARTITION BY line_id ORDER BY cover DESC, segr DESC) AS r
-        FROM cand WHERE cover >= 0 AND segr >= 0)
+      SELECT *, rank() OVER (PARTITION BY line_id ORDER BY used DESC, cover DESC, segr DESC) AS r
+        FROM cand WHERE used OR (cover >= 0 AND segr >= 0))
     UPDATE purchase_bill_lines l SET "assortmentId" = x.id
       FROM (SELECT line_id, min(a_id) AS id FROM top WHERE r = 1 GROUP BY line_id HAVING count(DISTINCT sz) = 1) x
      WHERE l.id = x.line_id`)
@@ -78,9 +92,11 @@ export interface LineChoices {
   options: AssortmentChoice[]
   /** The one to propose: the line's own, else the best by the rule (null = the user chooses or enters one). */
   proposal: AssortmentChoice | null
+  /** = proposal.id when it is the one used last time for this article + range. */
+  lastUsedId: number | null
 }
 
-type Row = { lineId: number; assortmentId: number | null; articleCode: string; seg: string | null; options: AssortmentChoice[] | null }
+type Row = { lineId: number; assortmentId: number | null; articleCode: string; seg: string | null; lastUsedId: number | null; options: AssortmentChoice[] | null }
 
 /** Choices for multi-size bill lines: some lines, or every line of a bill (one query). */
 export async function lineChoices(db: DbOrTx, sel: { lineIds: number[] } | { billId: number }): Promise<Map<number, LineChoices>> {
@@ -91,6 +107,7 @@ export async function lineChoices(db: DbOrTx, sel: { lineIds: number[] } | { bil
     : sql`l.id IN (SELECT json_array_elements_text(${JSON.stringify(sel.lineIds)}::json)::int)`
   const r = await db.execute<Row>(sql`
     SELECT l.id AS "lineId", l."assortmentId", l."articleCode", s.seg,
+           ${lastUsedSql(sql`l."articleCode"`, sql`l."sizeFrom"`, sql`l."sizeTo"`, sql`l."pairsPerCarton"`)} AS "lastUsedId",
            (SELECT json_agg(json_build_object('id', a.id, 'segment', a.segment, 'version', a.version, 'sizes', a.sizes, 'onlyFor', a."onlyFor",
                                               'covers', ${coverRankSql(sql`l."articleCode"`, sql`a."onlyFor"`)} >= 0) ORDER BY a.segment, a."onlyFor", a.id)
               FROM carton_assortments a
@@ -101,10 +118,11 @@ export async function lineChoices(db: DbOrTx, sel: { lineIds: number[] } | { bil
   for (const x of r.rows) {
     const all = (x.options ?? []).map((o) => ({ ...o, id: Number(o.id), version: Number(o.version), onlyFor: o.onlyFor ?? '' }))
     const own = x.assortmentId != null ? all.find((o) => o.id === Number(x.assortmentId)) ?? null : null
-    const proposal = own ?? rankAssortments(all, { code: x.articleCode, segment: x.seg }).pick
+    const lastUsed = x.lastUsedId != null ? all.find((o) => o.id === Number(x.lastUsedId)) ?? null : null
+    const proposal = own ?? lastUsed ?? rankAssortments(all, { code: x.articleCode, segment: x.seg }).pick
     // Identical pairs per size are listed once (the proposal, else the most specific).
     const options = distinctContents(all, { code: x.articleCode, segment: x.seg }, proposal?.id)
-    out.set(Number(x.lineId), { articleSegment: x.seg ?? null, options, proposal })
+    out.set(Number(x.lineId), { articleSegment: x.seg ?? null, options, proposal, lastUsedId: proposal && proposal.id === lastUsed?.id ? proposal.id : null })
   }
   return out
 }
