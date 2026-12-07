@@ -10,7 +10,7 @@
 import { sql, type SQL } from 'drizzle-orm'
 import type { AssortmentSize } from '@/lib/db/schema'
 import type { DbOrTx } from '@/lib/db/types'
-import { rankAssortments } from '@/lib/catalog/assortments'
+import { distinctContents, rankAssortments } from '@/lib/catalog/assortments'
 
 const NORM = (col: unknown) => sql`upper(regexp_replace(btrim(${col}), '\\s+', ' ', 'g'))`
 
@@ -99,9 +99,11 @@ export async function lineChoices(db: DbOrTx, sel: { lineIds: number[] } | { bil
       CROSS JOIN LATERAL (SELECT ${articleSegmentSql(sql`l."articleCode"`, sql`l."colourCode"`)} AS seg) s
      WHERE ${where}`)
   for (const x of r.rows) {
-    const options = (x.options ?? []).map((o) => ({ ...o, id: Number(o.id), version: Number(o.version), onlyFor: o.onlyFor ?? '' }))
-    const own = x.assortmentId != null ? options.find((o) => o.id === Number(x.assortmentId)) ?? null : null
-    const proposal = own ?? rankAssortments(options, { code: x.articleCode, segment: x.seg }).pick
+    const all = (x.options ?? []).map((o) => ({ ...o, id: Number(o.id), version: Number(o.version), onlyFor: o.onlyFor ?? '' }))
+    const own = x.assortmentId != null ? all.find((o) => o.id === Number(x.assortmentId)) ?? null : null
+    const proposal = own ?? rankAssortments(all, { code: x.articleCode, segment: x.seg }).pick
+    // Identical pairs per size are listed once (the proposal, else the most specific).
+    const options = distinctContents(all, { code: x.articleCode, segment: x.seg }, proposal?.id)
     out.set(Number(x.lineId), { articleSegment: x.seg ?? null, options, proposal })
   }
   return out

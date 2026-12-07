@@ -31,7 +31,7 @@ import { normalizeArticleValue } from '@/lib/article-utils'
 import { parseQr } from '@/lib/qr/parser'
 import { divisionForArticleCode } from '@/lib/qr-config'
 import { expandSizeRange } from '@/lib/catalog/sizes'
-import { rankAssortments } from '@/lib/catalog/assortments'
+import { distinctContents, rankAssortments } from '@/lib/catalog/assortments'
 import { addArticleToAssortment } from '@/lib/catalog/assortment-store'
 import { articleSegmentSql, coverRankSql, type AssortmentChoice } from '@/lib/purchases/assortment-match'
 import { createTypedAssortment, rangeCode, type AssortmentAnswer } from '@/lib/purchases/assortment-entry'
@@ -167,9 +167,12 @@ export async function checkStocktakeCarton(db: DbOrTx, raw: string): Promise<Sto
   const packings = [...new Set((f.packings ?? []).map(Number))]
   const invoicePairs = packings.length === 1 ? packings[0] : null
   if (packings.length > 1) warnings.push(`Earlier invoices show ${packings.sort((a, b) => a - b).join(' or ')} pairs for this carton — check which it is.`)
-  const options: StocktakeOption[] = (f.options ?? []).map((o) => ({ ...o, id: Number(o.id), version: Number(o.version), packing: Number(o.packing), onlyFor: o.onlyFor ?? '' }))
-  const pickFrom = invoicePairs != null ? options.filter((o) => o.packing === invoicePairs) : options
-  const proposal = l.from === l.to ? null : rankAssortments(pickFrom, { code: l.art, segment: f.seg }).pick
+  const all: StocktakeOption[] = (f.options ?? []).map((o) => ({ ...o, id: Number(o.id), version: Number(o.version), packing: Number(o.packing), onlyFor: o.onlyFor ?? '' }))
+  // Owner, 7 Dec 2026: when invoices show the pairs per carton, only assortments with that many pairs
+  // are offered, and identical pairs per size are listed once.
+  const fitting = invoicePairs != null ? all.filter((o) => o.packing === invoicePairs) : all
+  const proposal = l.from === l.to ? null : rankAssortments(fitting, { code: l.art, segment: f.seg }).pick
+  const options = distinctContents(fitting, { code: l.art, segment: f.seg }, proposal?.id)
   return {
     status: 'confirm', label: l.label, articleCode: l.art, colourCode: l.col, articleName: f.articleName, mrp: l.mrp,
     sizes: l.sizes, missingSizes, division: f.divisionUsed, articleSegment: f.seg ?? null, invoicePairs, options, proposal, warnings,
@@ -213,6 +216,7 @@ export async function countStocktakeCarton(db: Db, actor: Actor, input: Stocktak
       if (a.assortmentId) {
         const opt = (f.options ?? []).find((o) => Number(o.id) === a.assortmentId)
         if (!opt) throw new CartonCountError('That assortment does not fit this carton (division and size range must match). Scan the carton again.')
+        if (invoicePairs != null && Number(opt.packing) !== invoicePairs) throw new CartonCountError(`That assortment has ${opt.packing} pairs; earlier invoices show ${invoicePairs} pairs in this carton.`)
         if (!opt.covers) {
           if (!a.addArticle) throw new CartonCountError(`That assortment is only for other articles. Confirm using it for ${l.art} too, or enter the pairs per size.`)
           await addArticleToAssortment(tx, actor, Number(opt.id), l.art)

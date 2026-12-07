@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { HEADERS, codeSizes, coverRank, coversArticle, describeOnlyFor, parseAssortmentSheet, planAssortmentUpload, rankAssortments, segmentRank, validateAssortment, type AssortmentInput } from '../../lib/catalog/assortments'
+import { HEADERS, codeSizes, coverRank, coversArticle, describeOnlyFor, distinctContents, parseAssortmentSheet, planAssortmentUpload, rankAssortments, segmentRank, validateAssortment, type AssortmentInput } from '../../lib/catalog/assortments'
 
 const sizes = (o: Record<string, number>) => Object.entries(o).map(([size, pairs]) => ({ size, pairs }))
 const base = (over: Partial<AssortmentInput> = {}): AssortmentInput =>
@@ -93,6 +93,17 @@ describe('which assortment fits an article (most specific wins)', () => {
     assert.equal(rankAssortments([pul, pub], { code: 'PUB010L', segment: 'Ladies' }).pick?.id, 2)
     assert.equal(rankAssortments([pul, pub], { code: 'PFL002L', segment: 'Ladies' }).pick?.id, 1)
     assert.equal(rankAssortments([pul, pub], { code: 'PUL070L', segment: 'Ladies' }).pick?.id, 1)
+  })
+
+  test('identical pairs per size are listed once: the proposal, else the most specific (owner, 7 Dec 2026)', () => {
+    const s = sizes({ 6: 2, 7: 3, 8: 3, 9: 2, 10: 2 })
+    const gents = { id: 10, segment: 'Gents', onlyFor: '', sizes: s }
+    const any = { id: 11, segment: 'Any', onlyFor: '', sizes: s }
+    const other = { id: 12, segment: 'Any', onlyFor: 'SX9008G', sizes: sizes({ 6: 1, 7: 2, 8: 4, 9: 3, 10: 2 }) }
+    const art = { code: 'SS0703G', segment: 'Gents' }
+    assert.deepEqual(distinctContents([any, gents, other], art).map((o) => o.id), [10, 12])
+    assert.deepEqual(distinctContents([gents, any, other], art, 11).map((o) => o.id), [11, 12])
+    assert.deepEqual(distinctContents([gents, other], art).map((o) => o.id), [10, 12])
   })
 
   test('Sparx ladies 12:405 → the Ladies row over the "Any" block (owner: option 2); kids keep the Any row', () => {

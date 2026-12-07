@@ -90,6 +90,22 @@ export function rankAssortments<T extends Rankable>(options: T[], article: { cod
   return { eligible, best, pick }
 }
 
+/**
+ * One option per distinct pairs-per-size (owner, 7 Dec 2026: the same assortment was listed twice,
+ * e.g. as "Gents" and "Any"). Of each group the one kept is `keepId` (the proposal) when it is in
+ * the group, else the most specific for this article; the list keeps its order.
+ */
+export function distinctContents<T extends Rankable & { id: number }>(options: T[], article: { code: string; segment: string | null }, keepId?: number | null): T[] {
+  const score = (o: T) => (o.id === keepId ? 100 : 0) + coverRank(o.onlyFor, article.code) * 10 + segmentRank(o.segment, article.segment)
+  const kept: T[] = []
+  for (const o of options) {
+    const i = kept.findIndex(k => sameSizes(k.sizes, o.sizes))
+    if (i < 0) kept.push(o)
+    else if (score(o) > score(kept[i])) kept[i] = o
+  }
+  return kept
+}
+
 /** "HC003G, PUB… (family)" for screens. */
 export function describeOnlyFor(onlyFor: string | null | undefined): string {
   return (onlyFor ?? '').split(',').filter(Boolean).map(x => (x.endsWith('*') ? `${x.slice(0, -1)}… (family)` : x)).join(', ')

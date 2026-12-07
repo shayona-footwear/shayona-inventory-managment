@@ -27,10 +27,8 @@ export function StocktakeCartonCard({ ask, waiting, busy, error, onCount, onCanc
   const [segment, setSegment] = useState(ask.articleSegment ?? '')
   const [pairs, setPairs] = useState<Record<string, string>>(() => (single && ask.invoicePairs ? { [ask.sizes[0]]: String(ask.invoicePairs) } : {}))
   const total = useMemo(() => Object.values(pairs).reduce((n, v) => n + (Number(v) || 0), 0), [pairs])
-  // The suggested one first, then the invoice's pairs per carton.
-  const options = useMemo(() => [...ask.options].sort((a, b) =>
-    Number(b.id === ask.proposal?.id) - Number(a.id === ask.proposal?.id)
-    || Number(b.packing === ask.invoicePairs) - Number(a.packing === ask.invoicePairs)), [ask])
+  // The suggested one first. (When invoices show the pairs per carton, only assortments with that many come.)
+  const options = useMemo(() => [...ask.options].sort((a, b) => Number(b.id === ask.proposal?.id) - Number(a.id === ask.proposal?.id)), [ask])
   const chosen = typeof choice === 'number' ? ask.options.find((o) => o.id === choice) ?? null : null
   const typedOk = total > 0 && (ask.invoicePairs == null || total === ask.invoicePairs) && (single || Boolean(segment))
   const ready = !busy && (chosen != null || (choice === 'new' && typedOk))
@@ -68,7 +66,6 @@ export function StocktakeCartonCard({ ask, waiting, busy, error, onCount, onCanc
               <span className="ml-1.5 font-semibold">{`${o.packing} pairs`}</span>
               <span className="ml-1.5 text-muted-foreground">{o.segment}</span>
               {o.id === ask.proposal?.id && <span className="ml-1.5 rounded bg-green-100 px-1 py-px text-[10px] font-semibold text-green-800 dark:bg-green-900/40 dark:text-green-300">Suggested</span>}
-              {ask.invoicePairs != null && o.packing !== ask.invoicePairs && <span className="block text-[11px] text-amber-700 dark:text-amber-400">{`Invoices show ${ask.invoicePairs} pairs for this carton`}</span>}
               {o.onlyFor && (
                 <span className={`block text-[11px] ${o.covers ? 'text-muted-foreground' : 'text-amber-700 dark:text-amber-400'}`} data-no-translate>
                   {o.covers ? `Only for ${describeOnlyFor(o.onlyFor)}` : `Only for ${describeOnlyFor(o.onlyFor)} — choosing it uses it for ${ask.articleCode} too`}
