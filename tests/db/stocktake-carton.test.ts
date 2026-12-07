@@ -13,7 +13,10 @@ import type { Actor } from '../../lib/db/types'
 const CARTON_1 = 'PUG105GBRBR0610A339.500109202610101000000011'
 const CARTON_2 = 'PUG105GBRBR0610A339.500109202610101000000012'
 const CARTON_3 = 'PUG105GBRBR0610A339.500109202610101000000013'
+const CARTON_4 = 'PUG105GBRBR0610A339.500109202610101000000014'
+const CARTON_5 = 'PUG105GBRBR0610A339.500109202610101000000015'
 const CARTON_SINGLE = 'SF0192GGFSL0007A199.000109202610101000000021'
+const CARTON_NEW_COLOUR = 'PUG105GMYHN0610A339.500109202610101000000041'
 const CARTON_UNKNOWN = 'PXZ999GBKBK0610A299.000109202610101000000031'
 const BOX_7 = 'A1PUG105G-BRBR0007-0726R10MA0-339.50-1010-Z76BB-1006101799'
 
@@ -148,5 +151,60 @@ describe('stocktake cartons (integration)', { skip: !harnessEnabled() && 'set TE
     assert.equal(await bal('SF0192G', '7', 'carton'), 24)
     const outside = await count(CARTON_SINGLE.replace(/21$/, '22'), { newAssortment: { segment: '', sizes: [{ size: '8', pairs: 24 }] } })
     assert.ok(outside.status === 'rejected' && /Only sizes 7/.test(outside.message))
+  })
+
+  test('the assortment used last time for the article + range is suggested next (owner, 7 Dec 2026)', async () => {
+    // The typed PUG105G-only one (counted last) ranks above the generic Gents one…
+    const first = await checkStocktakeCarton(h.db, CARTON_4)
+    assert.ok(first.status === 'confirm' && first.proposal && first.proposal.id !== gentsId)
+    // …until the worker counts a carton with Gents: from then on Gents is suggested.
+    assert.equal((await count(CARTON_4, { assortmentId: gentsId })).status, 'counted')
+    const next = await checkStocktakeCarton(h.db, CARTON_5)
+    assert.ok(next.status === 'confirm')
+    if (next.status !== 'confirm') return
+    assert.equal(next.proposal?.id, gentsId)
+    assert.equal(next.lastUsedId, gentsId)
+  })
+
+  test('article not in the master: refused without the permission; an admin adds it with the segment from the code (owner, 7 Dec 2026)', async () => {
+    // Without the permission: refused on scan and on count.
+    assert.equal((await checkStocktakeCarton(h.db, CARTON_UNKNOWN)).status, 'rejected')
+    const no = await count(CARTON_UNKNOWN, { assortmentId: gentsId, newArticle: { colour: 'Black', name: 'PXZ-999', segment: 'Gents' } })
+    assert.ok(no.status === 'rejected' && /not in the article master/.test(no.message))
+
+    const c = await checkStocktakeCarton(h.db, CARTON_UNKNOWN, { canAddArticle: true })
+    assert.ok(c.status === 'confirm')
+    if (c.status !== 'confirm') return
+    assert.deepEqual(c.newArticle, { codeKnown: false, name: null, segment: 'Gents', segmentFromCode: true, pendingColours: [] })
+    assert.equal(c.division, 'Flite PU')
+    assert.equal(c.proposal?.id, gentsId) // ranked for Gents (from the G)
+    assert.deepEqual(c.missingSizes, [])
+    const missingName = await countStocktakeCarton(h.db, wh, { rawInput: CARTON_UNKNOWN, clientEventId: randomUUID(), canAddArticle: true, answer: { assortmentId: gentsId, newArticle: { colour: 'Black' } } })
+    assert.ok(missingName.status === 'rejected' && /article name/.test(missingName.message))
+    const r = await countStocktakeCarton(h.db, wh, { rawInput: CARTON_UNKNOWN, clientEventId: randomUUID(), canAddArticle: true, answer: { assortmentId: gentsId, newArticle: { colour: 'Black', name: 'pxz-999', segment: 'Gents' } } })
+    assert.ok(r.status === 'counted' && r.articleAdded && r.pairs === 30, JSON.stringify(r))
+    const art = (await h.db.execute<{ artName: string; segment: string; division: string; sizes: string }>(sql`
+      SELECT a."artName", a.segment, a.division, (SELECT string_agg(s."sizeLabel", ',' ORDER BY s."sortOrder") FROM article_sizes s WHERE s."articleId" = a.id AND s.active) AS sizes
+        FROM articles a WHERE a."artCode" = 'PXZ999G' AND a."colorCode" = 'BKBK'`)).rows
+    assert.deepEqual(art, [{ artName: 'PXZ-999', segment: 'Gents', division: 'Flite PU', sizes: '6,7,8,9,10' }])
+    assert.equal(await bal('PXZ999G', '8', 'carton'), 6)
+  })
+
+  test('a colour of the article without a colour code: the admin picks it and it gets the carton\'s colour code', async () => {
+    const p = await h.db.execute<{ id: number }>(sql`INSERT INTO articles ("artName","artCode",color,"colorCode",division,segment) VALUES ('PUG-105', 'PUG105G', 'Mallard Grey Honey', '', 'Flite PU', 'Gents') RETURNING id`)
+    const pid = Number(p.rows[0].id)
+    await h.db.execute(sql`INSERT INTO article_sizes ("articleId","sizeLabel","sortOrder") VALUES (${pid}, '7', 7), (${pid}, '8', 8)`)
+    const c = await checkStocktakeCarton(h.db, CARTON_NEW_COLOUR, { canAddArticle: true })
+    assert.ok(c.status === 'confirm' && c.newArticle)
+    if (c.status !== 'confirm' || !c.newArticle) return
+    assert.equal(c.newArticle.codeKnown, true)
+    assert.deepEqual(c.newArticle.pendingColours, [{ id: pid, color: 'Mallard Grey Honey' }])
+    const typedSame = await countStocktakeCarton(h.db, wh, { rawInput: CARTON_NEW_COLOUR, clientEventId: randomUUID(), canAddArticle: true, answer: { assortmentId: gentsId, newArticle: { colour: 'mallard grey honey' } } })
+    assert.ok(typedSame.status === 'rejected' && /choose it in the list/.test(typedSame.message))
+    const r = await countStocktakeCarton(h.db, wh, { rawInput: CARTON_NEW_COLOUR, clientEventId: randomUUID(), canAddArticle: true, answer: { assortmentId: gentsId, newArticle: { pendingId: pid } } })
+    assert.ok(r.status === 'counted' && r.articleAdded, JSON.stringify(r))
+    const row = (await h.db.execute<{ colorCode: string; sizes: string }>(sql`
+      SELECT a."colorCode", (SELECT string_agg(s."sizeLabel", ',' ORDER BY s."sortOrder") FROM article_sizes s WHERE s."articleId" = a.id AND s.active) AS sizes FROM articles a WHERE a.id = ${pid}`)).rows[0]
+    assert.deepEqual(row, { colorCode: 'MYHN', sizes: '6,7,8,9,10' })
   })
 })

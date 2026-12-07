@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cleanArticleNotes, cleanNote, mrpWarning, noteFor, noteLabel, orderArticleFor } from '../../lib/orders/article-notes'
+import { cartonWarning, cleanArticleNotes, cleanNote, mrpWarning, noteDiscFor, noteFor, noteLabel, orderArticleFor } from '../../lib/orders/article-notes'
 import { parseDrafts } from '../../lib/orders/drafts'
 import { pickListHtml } from '../../lib/orders/pick-list-print'
 
@@ -52,6 +52,48 @@ describe('article notes on an order (lib/orders/article-notes)', () => {
     assert.equal(mrpWarning({}, items, 'SS0101S', 549), null)
     // Typed by hand with the order's article name (biller's manual verify)
     assert.match(mrpWarning(notes, [], 'SS-101', 399) ?? '', /₹499 only — this is ₹399/)
+  })
+})
+
+describe('Carton pack and Disc % on an article note (owner, 7 Dec 2026)', () => {
+  test('kept when valid, dropped when not', () => {
+    assert.deepEqual(cleanNote({ carton: true }), { carton: true })
+    assert.deepEqual(cleanNote({ disc: 35 }), { disc: 35 })
+    assert.deepEqual(cleanNote({ disc: '35.555' }), { disc: 35.56 })
+    assert.deepEqual(cleanNote({ disc: 0 }), { disc: 0 }) // 0 % is a real discount (net rate)
+    assert.equal(cleanNote({ disc: 101 }), null)
+    assert.equal(cleanNote({ disc: -1 }), null)
+    assert.equal(cleanNote({ disc: '' }), null)
+    assert.equal(cleanNote({ carton: 'yes' }), null)
+    assert.deepEqual(cleanNote({ carton: true, disc: 35, mrp: 499, text: 'x' }), { mrp: 499, carton: true, disc: 35, text: 'x' })
+  })
+
+  test('how it reads', () => {
+    assert.equal(noteLabel({ carton: true }), 'Carton pack')
+    assert.equal(noteLabel({ disc: 35 }), 'Disc 35%')
+    assert.equal(noteLabel({ disc: 32.5 }), 'Disc 32.5%')
+    assert.equal(noteLabel({ carton: true, disc: 35, mrp: 499, text: 'urgent' }), 'Carton pack · Disc 35% · MRP ₹499 only · urgent')
+  })
+
+  test('billing: Disc % found by the order article name or a box code', () => {
+    const items = [{ artNumber: 'SS-101', artCode: 'SS0101S' }, { artNumber: 'FL-02', artCode: null }]
+    const notes = { 'SS-101': { disc: 35 }, 'FL-02': { carton: true as const } }
+    assert.equal(noteDiscFor(notes, items, 'SS-101'), 35)
+    assert.equal(noteDiscFor(notes, items, 'SS0101S'), 35)
+    assert.equal(noteDiscFor(notes, items, 'SS0101C'), null) // another article line
+    assert.equal(noteDiscFor(notes, items, 'FL02'), null) // note without Disc %
+    assert.equal(noteDiscFor(notes, [{ artNumber: 'SS-101' }], 'SS0101S'), 35) // matched by name only ("Bill on ORD-…")
+    assert.equal(noteDiscFor({}, items, 'SS0101S'), null)
+    assert.equal(noteDiscFor(null, items, 'SS0101S'), null)
+  })
+
+  test('billing warns when a Carton pack order has no cartons typed', () => {
+    const notes = { 'SS-101': { carton: true as const }, 'FL-02': { disc: 30 } }
+    assert.equal(cartonWarning(notes, null), 'Carton pack on this order (SS-101) — no cartons typed. Packed in bundles?')
+    assert.match(cartonWarning(notes, 0) ?? '', /SS-101/)
+    assert.equal(cartonWarning(notes, 2), null)
+    assert.equal(cartonWarning({ 'FL-02': { disc: 30 } }, null), null)
+    assert.equal(cartonWarning(null, null), null)
   })
 })
 

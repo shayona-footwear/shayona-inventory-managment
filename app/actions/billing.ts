@@ -115,7 +115,8 @@ export async function generateDirectBillFromDraft(
 export async function billOrder(
   orderId: number,
   scannedQrs: string[],
-  lines: { artNumber: string; mrp: number; qty: number }[],
+  /** disc: the row's own % (the order's article note Disc %, owner 7 Dec 2026); absent = lineDiscPct. */
+  lines: { artNumber: string; mrp: number; qty: number; disc?: number | null }[],
   lineDiscPct: number,
   opts: { taxType?: TaxType; packed?: { itemId: number; qty: number }[]; rates?: BillRates; pickerId?: string; bundles?: number | null; cartons?: number | null } = {},
 ): Promise<StockOutCounts & { skipped: number; billNo: string; taxType: TaxType; totals: BillTotalsPaise }> {
@@ -141,10 +142,14 @@ export async function billOrder(
     if (opts.packed?.length) await recordReceivedPairs(tx, actor, orderId, opts.packed)
     await tx.delete(billLines).where(eq(billLines.orderId, orderId))
     const clean = lines
-      .map((l) => ({ artNumber: String(l.artNumber ?? '').trim(), mrp: Math.max(0, Math.round(Number(l.mrp) * 100) / 100 || 0), qty: Math.floor(Number(l.qty)) }))
+      .map((l) => {
+        const d = l.disc == null ? NaN : Number(l.disc)
+        const disc = Number.isFinite(d) && d >= 0 && d <= 100 ? Math.round(d * 100) / 100 : pct
+        return { artNumber: String(l.artNumber ?? '').trim(), mrp: Math.max(0, Math.round(Number(l.mrp) * 100) / 100 || 0), qty: Math.floor(Number(l.qty)), disc }
+      })
       .filter((l) => l.artNumber && l.qty > 0)
     if (!clean.length) throw new Error('No items on this bill.')
-    await tx.insert(billLines).values(clean.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(pct) })))
+    await tx.insert(billLines).values(clean.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(l.disc) })))
     // Official bill number, frozen amounts and the ledger entry; HSN on each line — same transaction.
     const bill = await freezeSaleBill(tx, actor, { orderId, source: 'invoice', lines: clean, lineDiscPct: pct, party: { retailerId: o.retailerId, taxType: opts.taxType ?? o.taxType }, rates: opts.rates })
     await applyAdvance(tx, actor, o.retailerId, bill.saleBillId) // the party's advance goes to this bill (owner, 22 Nov 2026)

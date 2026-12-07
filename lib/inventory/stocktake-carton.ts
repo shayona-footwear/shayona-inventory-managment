@@ -19,6 +19,11 @@
  *    carton must add up to it. Typed pairs are saved to Master → Assortments exactly as at receiving.
  *  - Every size must be in the article master; otherwise nothing is counted (scan the boxes instead:
  *    they are kept as missing articles).
+ *  - Article + colour not in the master (owner, 7 Dec 2026): refused, except for people who may add
+ *    articles (articles.create_from_scan, admins). They say which colour it is (a colour of the code
+ *    without a colour code yet, or a new one) and, for a new code, its name and segment (suggested from
+ *    the code's last letter); counting adds it with the carton's sizes in the same transaction
+ *    (lib/catalog/article-store.ts addArticleFromCarton) and posts box scans that were waiting for it.
  *  - Undo = void + reversing movements (voidCartonReceipt), refused if its pairs were already
  *    scanned or sold out of carton stock.
  */
@@ -33,9 +38,10 @@ import { divisionForArticleCode } from '@/lib/qr-config'
 import { expandSizeRange } from '@/lib/catalog/sizes'
 import { distinctContents, rankAssortments } from '@/lib/catalog/assortments'
 import { addArticleToAssortment } from '@/lib/catalog/assortment-store'
-import { articleSegmentSql, coverRankSql, type AssortmentChoice } from '@/lib/purchases/assortment-match'
+import { articleSegmentSql, coverRankSql, lastUsedSql, type AssortmentChoice } from '@/lib/purchases/assortment-match'
 import { createTypedAssortment, rangeCode, type AssortmentAnswer } from '@/lib/purchases/assortment-entry'
 import { voidCartonReceipt } from '@/lib/purchases/store'
+import { addArticleFromCarton, CartonArticleError, segmentFromCode, type CartonArticleInput } from '@/lib/catalog/article-store'
 import { mainLocationId } from './ledger'
 import { sessionStamp } from './stocktake-sessions'
 
@@ -64,6 +70,17 @@ export interface StocktakeCartonAsk {
   invoicePairs: number | null
   options: StocktakeOption[]
   proposal: StocktakeOption | null
+  /** = proposal.id when it is suggested because it was used last time for this article + range. */
+  lastUsedId: number | null
+  /**
+   * The article + colour is not in the master (only offered to people who may add articles):
+   * counting adds it. codeKnown = other colours of the code exist (name, segment, division from them);
+   * pendingColours = its colours without a colour code yet (one of them is probably this one).
+   */
+  newArticle: {
+    codeKnown: boolean; name: string | null; segment: string | null; segmentFromCode: boolean
+    pendingColours: Array<{ id: number; color: string }>
+  } | null
   warnings: string[]
 }
 
@@ -73,7 +90,7 @@ export type StocktakeCheck =
   | { status: 'rejected'; message: string }
 
 export type StocktakeCount =
-  | { status: 'counted'; receiptId: number; label: string; pairs: number; sizes: AssortmentSize[]; replay: boolean }
+  | { status: 'counted'; receiptId: number; label: string; pairs: number; sizes: AssortmentSize[]; replay: boolean; articleAdded?: boolean }
   | { status: 'duplicate'; label: string; message: string }
   | { status: 'rejected'; message: string }
 
@@ -111,6 +128,8 @@ type Facts = {
   masterSizes: string[] | null; packings: number[] | null
   openBill: { refNo: string; cartons: number; received: number } | null
   options: Array<StocktakeOption & { id: number; version: number }> | null
+  lastUsedId: number | null
+  pendingColours: Array<{ id: number; color: string }> | null
 }
 
 /** Everything the confirm card needs, in one statement. */
@@ -141,19 +160,34 @@ async function cartonFacts(db: DbOrTx, l: ReadLabel): Promise<Facts & { division
         ORDER BY pb."expectedOn", pb.id LIMIT 1) AS "openBill",
       (SELECT json_agg(json_build_object('id', a.id, 'segment', a.segment, 'version', a.version, 'sizes', a.sizes, 'onlyFor', a."onlyFor", 'packing', a.packing,
                                          'covers', ${coverRankSql(sql`${l.art}::text`, sql`a."onlyFor"`)} >= 0) ORDER BY a.packing, a.segment, a."onlyFor", a.id)
-         FROM carton_assortments a WHERE a.active AND a.division = coalesce(art.division, ${fallback}) AND a.code = ${code}) AS options
+         FROM carton_assortments a WHERE a.active AND a.division = coalesce(art.division, ${fallback}) AND a.code = ${code}) AS options,
+      ${lastUsedSql(sql`${l.art}::text`, sql`${l.from}::text`, sql`${l.to}::text`)} AS "lastUsedId",
+      CASE WHEN NOT art.known THEN (SELECT json_agg(json_build_object('id', a.id, 'color', a.color) ORDER BY a.color) FROM articles a
+        WHERE ${NORM(sql`a."artCode"`)} = ${l.art} AND a.active AND btrim(a."colorCode") = '') END AS "pendingColours"
     FROM art`)
   return r.rows[0]
 }
 
-/** Step 1: read the label and what fits. Reads only (one statement). */
-export async function checkStocktakeCarton(db: DbOrTx, raw: string): Promise<StocktakeCheck> {
+const notInMaster = (l: ReadLabel) => `${l.art} ${l.col} is not in the article master, so this carton cannot be counted. Ask an admin to add it, or open the carton and scan its boxes.`
+
+/**
+ * Step 1: read the label and what fits. Reads only (one statement).
+ * Article + colour not in the master: refused, unless the person may add articles (canAddArticle) —
+ * then the card asks for the colour (and, for a new code, the name and segment) and counting adds it.
+ */
+export async function checkStocktakeCarton(db: DbOrTx, raw: string, opts: { canAddArticle?: boolean } = {}): Promise<StocktakeCheck> {
   const l = readLabel(raw)
   if (!l.ok) return { status: 'rejected', message: l.message }
   const f = await cartonFacts(db, l)
   if (f.held) return { status: 'duplicate', label: l.label, message: heldMessage(f.held) }
-  if (!f.known) {
-    return { status: 'rejected', message: `${l.art} ${l.col} is not in the article master, so this carton cannot be counted. Ask an admin to add it, or open the carton and scan its boxes.` }
+  if (!f.known && !opts.canAddArticle) return { status: 'rejected', message: notInMaster(l) }
+  // Owner, 7 Dec 2026: for an article not in the master the segment comes from the code (G Gents,
+  // L Ladies, B/C Kids) when the master has none, and the assortments are ranked for it.
+  const codeSegment = !f.known && !f.seg ? segmentFromCode(l.art) : null
+  const seg = f.seg ?? codeSegment
+  const newArticle: StocktakeCartonAsk['newArticle'] = f.known ? null : {
+    codeKnown: f.articleName != null, name: f.articleName, segment: seg, segmentFromCode: codeSegment != null,
+    pendingColours: (f.pendingColours ?? []).map((p) => ({ id: Number(p.id), color: String(p.color) })),
   }
   const warnings: string[] = []
   if (f.openBill) {
@@ -162,7 +196,8 @@ export async function checkStocktakeCarton(db: DbOrTx, raw: string): Promise<Sto
   if (l.pack && l.pack !== 'A') warnings.push(`Pack letter "${l.pack}" (not A) — possibly factory seconds; check the carton.`)
   if (!f.division) warnings.push(`${l.art} has no division in the article master; showing ${f.divisionUsed} assortments.`)
   const master = new Set((f.masterSizes ?? []).map(String))
-  const missingSizes = l.sizes.filter((s) => !master.has(s))
+  // A new article gets the carton's sizes when it is added.
+  const missingSizes = newArticle ? [] : l.sizes.filter((s) => !master.has(s))
   if (missingSizes.length) warnings.push(`Size ${missingSizes.join(', ')} of ${l.art} ${l.col} is not in the article master.`)
   const packings = [...new Set((f.packings ?? []).map(Number))]
   const invoicePairs = packings.length === 1 ? packings[0] : null
@@ -171,11 +206,14 @@ export async function checkStocktakeCarton(db: DbOrTx, raw: string): Promise<Sto
   // Owner, 7 Dec 2026: when invoices show the pairs per carton, only assortments with that many pairs
   // are offered, and identical pairs per size are listed once.
   const fitting = invoicePairs != null ? all.filter((o) => o.packing === invoicePairs) : all
-  const proposal = l.from === l.to ? null : rankAssortments(fitting, { code: l.art, segment: f.seg }).pick
-  const options = distinctContents(fitting, { code: l.art, segment: f.seg }, proposal?.id)
+  // Owner, 7 Dec 2026: the assortment last used for this article + size range is suggested again.
+  const lastUsed = fitting.find((o) => o.id === Number(f.lastUsedId)) ?? null
+  const proposal = l.from === l.to ? null : lastUsed ?? rankAssortments(fitting, { code: l.art, segment: seg }).pick
+  const options = distinctContents(fitting, { code: l.art, segment: seg }, proposal?.id)
   return {
     status: 'confirm', label: l.label, articleCode: l.art, colourCode: l.col, articleName: f.articleName, mrp: l.mrp,
-    sizes: l.sizes, missingSizes, division: f.divisionUsed, articleSegment: f.seg ?? null, invoicePairs, options, proposal, warnings,
+    sizes: l.sizes, missingSizes, division: f.divisionUsed, articleSegment: seg ?? null, invoicePairs, options, proposal,
+    lastUsedId: proposal && proposal === lastUsed ? proposal.id : null, newArticle, warnings,
   }
 }
 
@@ -186,8 +224,13 @@ export interface StocktakeCountInput {
   /** Stocktake session (rack count); its rack name becomes the flag. */
   sessionId?: number | null
   /** An assortment (one of the options), or typed pairs per size. A single-size carton: typed. */
-  answer: AssortmentAnswer
+  answer: StocktakeAnswer
+  /** The person may add articles (articles.create_from_scan): an article not in the master is added. */
+  canAddArticle?: boolean
 }
+
+/** The assortment answer, plus the article details when the article + colour is not in the master. */
+export type StocktakeAnswer = AssortmentAnswer & { newArticle?: CartonArticleInput | null }
 
 /** Step 2: count the carton. One transaction; a retried clientEventId returns the first result. */
 export async function countStocktakeCarton(db: Db, actor: Actor, input: StocktakeCountInput): Promise<StocktakeCount> {
@@ -203,16 +246,22 @@ export async function countStocktakeCarton(db: Db, actor: Actor, input: Stocktak
         const id = Number(replay.rows[0].id)
         return { status: 'counted', receiptId: id, label: l.label, pairs: Number(replay.rows[0].postedPairs ?? 0), sizes: await countedSizes(tx, id), replay: true } as const
       }
-      const f = await cartonFacts(tx, l)
+      let f = await cartonFacts(tx, l)
       if (f.held) return { status: 'duplicate', label: l.label, message: heldMessage(f.held) } as const
-      if (!f.known) throw new CartonCountError(`${l.art} ${l.col} is not in the article master, so this carton cannot be counted.`)
+      const a = input.answer ?? {}
+      let articleAdded = false
+      if (!f.known) {
+        if (!input.canAddArticle || !a.newArticle) throw new CartonCountError(notInMaster(l))
+        await addArticleFromCarton(tx, actor, { artCode: l.art, colourCode: l.col, sizes: l.sizes, division: f.divisionUsed, rawQr: String(input.rawInput).trim(), input: a.newArticle })
+        articleAdded = true
+        f = await cartonFacts(tx, l)
+      }
       const packings = [...new Set((f.packings ?? []).map(Number))]
       const invoicePairs = packings.length === 1 ? packings[0] : null
 
       // What is inside: a fitting assortment, or the typed pairs per size.
       let sizes: AssortmentSize[]
       let assortmentId: number | null = null
-      const a = input.answer ?? {}
       if (a.assortmentId) {
         const opt = (f.options ?? []).find((o) => Number(o.id) === a.assortmentId)
         if (!opt) throw new CartonCountError('That assortment does not fit this carton (division and size range must match). Scan the carton again.')
@@ -268,10 +317,10 @@ export async function countStocktakeCarton(db: Db, actor: Actor, input: Stocktak
         SELECT x.sku, ${loc}, 'carton', x.qty, 'stocktake_carton', 'carton_receipt', ${String(receiptId)}, 'carton_receipt:' || ${receiptId} || ':' || x.sku, ${actor.id}, 'carton counted at stocktake'
         FROM json_to_recordset(${J(moves)}::json) AS x(sku int, qty int)`)
       await audit(tx, { actor, action: 'carton.stocktake_counted', entityType: 'carton_receipt', entityId: receiptId, after: { label: l.label, assortmentId, sizes, pairs, sessionId: stamp?.sessionId ?? null } })
-      return { status: 'counted', receiptId, label: l.label, pairs, sizes, replay: false } as const
+      return { status: 'counted', receiptId, label: l.label, pairs, sizes, replay: false, articleAdded } as const
     })
   } catch (e) {
-    if (e instanceof CartonCountError) return { status: 'rejected', message: e.message }
+    if (e instanceof CartonCountError || e instanceof CartonArticleError) return { status: 'rejected', message: e.message }
     throw e
   }
 }

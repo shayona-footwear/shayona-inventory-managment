@@ -355,6 +355,8 @@ export interface ConfirmCarton {
   articleSegment: string | null
   /** The proposed assortment (null = none fits or the best ones differ: choose or enter). */
   proposal: AssortmentOption | null
+  /** = proposal.id when it is the one used last time for this article + range. */
+  lastUsedId: number | null
   /** Every assortment with this division, pairs per carton and size code. */
   options: AssortmentOption[]
   warnings: string[]
@@ -448,7 +450,7 @@ export async function receiveCarton(db: Db, actor: Actor, input: { rawInput: str
           status: 'confirm', label, billId: Number(line.billId), refNo: line.refNo, lineNo: Number(line.lineNo),
           lineReceived: Number(line.received), lineCartons: Number(line.cartons), articleCode: art, pairsPerCarton: Number(line.pairsPerCarton),
           sizes: range.ok ? range.sizes : [from, to], articleSegment: ch?.articleSegment ?? null,
-          proposal: ch?.proposal ?? null, options: ch?.options ?? [], warnings,
+          proposal: ch?.proposal ?? null, lastUsedId: ch?.lastUsedId ?? null, options: ch?.options ?? [], warnings,
         }
         return ask
       }

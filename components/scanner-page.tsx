@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { Camera, CameraOff, ChevronDown, Flashlight, ImageUp, Keyboard, ListChecks, MapPin, MoreHorizontal, RefreshCw, Settings2, WifiOff, BarChart3 } from 'lucide-react'
+import { Camera, CameraOff, ChevronDown, ChevronLeft, Flashlight, ImageUp, Keyboard, ListChecks, MapPin, MoreHorizontal, RefreshCw, Settings2, WifiOff, BarChart3 } from 'lucide-react'
 import { playAlreadyScanned, playNewArticle, playScanOk } from '@/lib/scan-sound'
 import { addManualEntry, countStocktakeCartonAction, deleteScan, undoStocktakeCartonAction } from '@/app/actions/scan'
 import { getScannerBoot, refreshSessionAction, type ScannerUser } from '@/app/actions/scanner'
@@ -513,7 +513,10 @@ export function ScannerPage() {
       <div className="mx-auto max-w-3xl space-y-3">
         <header className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <h1 className="truncate text-xl font-bold tracking-tight sm:text-2xl">Warehouse Scanner</h1>
+            <Link href="/inventory" aria-label="Back to Inventory" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border hover:bg-muted">
+              <ChevronLeft className="h-4 w-4" aria-hidden />
+            </Link>
+            <h1 className="truncate text-xl font-bold tracking-tight sm:text-2xl">Stocktake</h1>
             {!online && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700 dark:text-amber-300"><WifiOff className="h-3 w-3" />Offline</span>}
           </div>
           <PageNav />

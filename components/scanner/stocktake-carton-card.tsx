@@ -3,11 +3,13 @@
 // Warehouse Scanner: count a sealed carton at stocktake (lib/inventory/stocktake-carton.ts).
 // Shows the proposed pairs per size; the worker confirms it, chooses another, or types the pairs.
 // "Open — I'll scan its pairs": an open carton is not counted; its pairs are scanned one by one.
+// Article + colour not in the master (admins only): the card asks for its colour — one of the
+// article's colours without a colour code, or a new one — and, for a new code, its name and segment
+// (suggested from the code's last letter). Counting adds it to the master first (owner, 7 Dec 2026).
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { SEGMENTS, describeOnlyFor, formatSizes } from '@/lib/catalog/assortments'
-import type { AssortmentAnswer } from '@/lib/purchases/assortment-entry'
-import type { StocktakeCartonAsk } from '@/lib/inventory/stocktake-carton'
+import type { StocktakeAnswer, StocktakeCartonAsk } from '@/lib/inventory/stocktake-carton'
 
 const inputCls = 'rounded-lg border border-border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring'
 
@@ -17,7 +19,7 @@ type Props = {
   waiting: number
   busy: boolean
   error: string
-  onCount: (answer: AssortmentAnswer) => void
+  onCount: (answer: StocktakeAnswer) => void
   onCancel: () => void
 }
 
@@ -31,7 +33,14 @@ export function StocktakeCartonCard({ ask, waiting, busy, error, onCount, onCanc
   const options = useMemo(() => [...ask.options].sort((a, b) => Number(b.id === ask.proposal?.id) - Number(a.id === ask.proposal?.id)), [ask])
   const chosen = typeof choice === 'number' ? ask.options.find((o) => o.id === choice) ?? null : null
   const typedOk = total > 0 && (ask.invoicePairs == null || total === ask.invoicePairs) && (single || Boolean(segment))
-  const ready = !busy && (chosen != null || (choice === 'new' && typedOk))
+  // Not in the master: which colour (a code-pending one, or a new name), and for a new code its name + segment.
+  const na = ask.newArticle
+  const [pending, setPending] = useState<number | 'other' | null>(na && !na.pendingColours.length ? 'other' : null)
+  const [colour, setColour] = useState('')
+  const [name, setName] = useState('')
+  const [artSegment, setArtSegment] = useState(na?.segment ?? '')
+  const articleOk = !na || ((typeof pending === 'number' || (pending === 'other' && colour.trim().length > 0)) && (na.codeKnown || (name.trim().length > 0 && Boolean(artSegment))))
+  const ready = !busy && articleOk && (chosen != null || (choice === 'new' && typedOk))
   const countPairs = chosen ? chosen.packing : total
   // On a phone the card can open under the bottom menu bar: bring its Sealed / Open buttons into view.
   const actionsRef = useRef<HTMLDivElement>(null)
@@ -39,8 +48,9 @@ export function StocktakeCartonCard({ ask, waiting, busy, error, onCount, onCanc
 
   function count() {
     if (!ready) return
-    if (chosen) onCount({ assortmentId: chosen.id, addArticle: !chosen.covers })
-    else onCount({ newAssortment: { segment, sizes: ask.sizes.map((s) => ({ size: s, pairs: Number(pairs[s]) || 0 })).filter((s) => s.pairs > 0) } })
+    const newArticle = na ? (typeof pending === 'number' ? { pendingId: pending } : { colour: colour.trim(), name: na.codeKnown ? null : name.trim(), segment: na.codeKnown ? null : artSegment }) : null
+    if (chosen) onCount({ assortmentId: chosen.id, addArticle: !chosen.covers, newArticle })
+    else onCount({ newAssortment: { segment, sizes: ask.sizes.map((s) => ({ size: s, pairs: Number(pairs[s]) || 0 })).filter((s) => s.pairs > 0) }, newArticle })
   }
 
   return (
@@ -55,6 +65,46 @@ export function StocktakeCartonCard({ ask, waiting, busy, error, onCount, onCanc
         {ask.warnings.map((w) => <p key={w} className="mt-1 text-xs text-amber-700 dark:text-amber-400">{w}</p>)}
       </div>
 
+      {na && (
+        <div className="space-y-2 rounded-lg border border-amber-500/60 bg-background p-3">
+          <p className="text-xs font-semibold text-amber-700 dark:text-amber-400" data-no-translate>
+            {na.codeKnown ? `${ask.colourCode} is a new colour of ${ask.articleCode} — it is added to the article master when you count` : `${ask.articleCode} ${ask.colourCode} is not in the article master — it is added when you count`}
+          </p>
+          {!na.codeKnown && (
+            <>
+              <label className="block text-xs">
+                <span className="mb-1 block font-medium">Article name</span>
+                <input value={name} onChange={(e) => setName(e.target.value)} disabled={busy} className={`${inputCls} w-full`} placeholder="As on the price list" aria-label="Article name" />
+              </label>
+              <label className="block text-xs">
+                <span className="mb-1 block font-medium">Segment</span>
+                <select value={artSegment} onChange={(e) => setArtSegment(e.target.value)} disabled={busy} className={`${inputCls} w-full`}>
+                  <option value="">Choose…</option>
+                  {SEGMENTS.map((s) => <option key={s} value={s}>{s}</option>)}
+                </select>
+                {na.segmentFromCode && artSegment === na.segment && <span className="mt-0.5 block text-[11px] text-muted-foreground" data-no-translate>{`From the code (${ask.articleCode.slice(-1)} = ${na.segment}); assortments below are suggested for it.`}</span>}
+              </label>
+            </>
+          )}
+          <p className="text-xs font-medium">Which colour is this carton?</p>
+          {na.pendingColours.map((c) => (
+            <label key={c.id} className={`flex items-center gap-2 rounded-lg border p-2 text-xs ${pending === c.id ? 'border-foreground' : 'border-border'}`}>
+              <input type="radio" name="carton-colour" checked={pending === c.id} onChange={() => setPending(c.id)} disabled={busy} />
+              <span><span className="font-semibold" data-no-translate>{c.color}</span><span className="ml-1.5 text-muted-foreground">no colour code yet</span></span>
+            </label>
+          ))}
+          {na.pendingColours.length > 0 && (
+            <label className="flex items-center gap-2 px-2 text-xs">
+              <input type="radio" name="carton-colour" checked={pending === 'other'} onChange={() => setPending('other')} disabled={busy} />
+              <span>Another colour</span>
+            </label>
+          )}
+          {pending === 'other' && (
+            <input value={colour} onChange={(e) => setColour(e.target.value)} disabled={busy} className={`${inputCls} w-full`} placeholder="Colour name, e.g. Mallard Grey Honey" aria-label="Colour name" />
+          )}
+        </div>
+      )}
+
       <div className="space-y-1.5">
         {!single && <p className="text-sm font-medium">{ask.options.length ? 'Pairs in each size — check against the carton' : 'Pairs in each size'}</p>}
         {ask.options.length > 0 && !single && !ask.proposal && <p className="text-xs text-amber-700 dark:text-amber-400">More than one assortment fits. Choose the one in this carton.</p>}
@@ -66,6 +116,7 @@ export function StocktakeCartonCard({ ask, waiting, busy, error, onCount, onCanc
               <span className="ml-1.5 font-semibold">{`${o.packing} pairs`}</span>
               <span className="ml-1.5 text-muted-foreground">{o.segment}</span>
               {o.id === ask.proposal?.id && <span className="ml-1.5 rounded bg-green-100 px-1 py-px text-[10px] font-semibold text-green-800 dark:bg-green-900/40 dark:text-green-300">Suggested</span>}
+              {o.id === ask.lastUsedId && <span className="ml-1.5 text-[11px] text-green-700 dark:text-green-400">used last time for this article</span>}
               {o.onlyFor && (
                 <span className={`block text-[11px] ${o.covers ? 'text-muted-foreground' : 'text-amber-700 dark:text-amber-400'}`} data-no-translate>
                   {o.covers ? `Only for ${describeOnlyFor(o.onlyFor)}` : `Only for ${describeOnlyFor(o.onlyFor)} — choosing it uses it for ${ask.articleCode} too`}

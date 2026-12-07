@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
+import { revalidateShopCatalogue } from '@/lib/shop/cache'
 import { db } from '@/lib/db'
 import { articles } from '@/lib/db/schema'
 import { AuthError, requirePermission, requireUser } from '@/lib/authz'
@@ -229,8 +230,8 @@ function screenMessage(e: unknown, fallback: string): string {
 /** A carton label was scanned: what fits inside it (one read; nothing saved). */
 export async function checkStocktakeCartonAction(rawQr: string): Promise<StocktakeCheck> {
   try {
-    await requirePermission('scan.record')
-    return await checkStocktakeCarton(db, rawQr)
+    const u = await requirePermission('scan.record')
+    return await checkStocktakeCarton(db, rawQr, { canAddArticle: hasPermission(u.roles, 'articles.create_from_scan') })
   } catch (e) {
     if (!(e instanceof AuthError)) console.error('checkStocktakeCarton failed', e)
     return { status: 'rejected', message: screenMessage(e, 'The carton could not be checked. Try again.') }
@@ -244,7 +245,9 @@ export async function countStocktakeCartonAction(input: StocktakeCountInput): Pr
     const actor = { id: u.id, name: u.name }
     // Always the OPEN stocktake (started now when none is open), like a live pair scan.
     const sessionId = (await ensureOpenStocktake(db, actor)).id
-    const out = await countStocktakeCarton(db, actor, { ...input, sessionId })
+    const out = await countStocktakeCarton(db, actor, { ...input, sessionId, canAddArticle: hasPermission(u.roles, 'articles.create_from_scan') })
+    // A carton of an article not in the master added it (Master, shop catalogue).
+    if (out.status === 'counted' && out.articleAdded) { revalidatePath('/master'); revalidateShopCatalogue() }
     return { ...out, sessionId }
   } catch (e) {
     if (!(e instanceof AuthError)) console.error('countStocktakeCarton failed', e)

@@ -8,7 +8,7 @@ import { sql } from 'drizzle-orm'
 import { createHarness, harnessEnabled, type Harness } from './_harness'
 import { recordBoxScan } from '../../lib/inventory/scan-service'
 import { addDraftScan, createDraft, generateDirectBill } from '../../lib/billing/bill-stock'
-import { cancelCreditNote, checkReturnBox, createCreditNote, creditNoteForPrint, listCreditNotes, listPartyBills, moneyNoteTotals } from '../../lib/payments/credit-notes'
+import { cancelCreditNote, checkReturnBox, createCreditNote, createReturnNotes, creditNoteForPrint, findReturnBox, listCreditNotes, listPartyBills, moneyNoteTotals } from '../../lib/payments/credit-notes'
 import { partySummary } from '../../lib/payments/payments'
 import type { Actor } from '../../lib/db/types'
 
@@ -95,6 +95,27 @@ describe('credit notes (integration)', { skip: !harnessEnabled() && 'set TEST_DB
     const p = await creditNoteForPrint(h.db, n.creditNoteId)
     assert.deepEqual([p?.kind, p?.bill?.billNo, p?.lines[0].qty, p?.party.partyName], ['return', bill.billNo, 1, 'Om Shoes'])
     assert.equal((await listCreditNotes(h.db, 'om')).length, 2)
+    await healthy()
+  })
+
+  test('Returns tab: a scanned box finds its own bill and party; save = one note per bill, retry saves once', async () => {
+    // BOX was returned above; BOX_2 is still on the bill.
+    await assert.rejects(findReturnBox(h.db, BOX), /already returned on credit note CN/)
+    const found = await findReturnBox(h.db, BOX_2)
+    assert.deepEqual([found.saleBillId, found.billNo, found.retailerId, found.partyName, found.taxType], [bill.saleBillId, bill.billNo, 'R1', 'Om Shoes', 'intra_state'])
+    const before = (await partySummary(h.db, 'R1')).balancePaise
+    const input = { retailerId: 'R1', noteDate: '2026-11-25', reason: 'size problem', bills: [{ clientId: randomUUID(), saleBillId: bill.saleBillId, boxes: [BOX_2] }] }
+    await assert.rejects(h.db.transaction((tx) => createReturnNotes(tx, admin, { ...input, retailerId: 'R2' })), /not this party/)
+    const r = await h.db.transaction((tx) => createReturnNotes(tx, admin, input))
+    assert.equal(r.notes.length, 1)
+    assert.equal(r.notes[0].totals.totalQty, 1)
+    assert.equal(r.party.balancePaise, before - r.notes[0].totals.totalPaise)
+    assert.equal(await bal('scanned'), 2) // both boxes back in stock
+    const again = await h.db.transaction((tx) => createReturnNotes(tx, admin, input))
+    assert.deepEqual([again.notes[0].repeated, again.notes[0].noteNo], [true, r.notes[0].noteNo])
+    await assert.rejects(findReturnBox(h.db, BOX_2), /already returned/)
+    const returns = await listCreditNotes(h.db, '', 'return')
+    assert.ok(returns.length === 2 && returns.every((n) => n.kind === 'return'))
     await healthy()
   })
 })

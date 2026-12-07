@@ -18,8 +18,8 @@ import {
 import { applyOpenings, parseOpeningSheet, planOpenings, reverseOpening, type OpeningPlan, type OpeningRow } from '@/lib/payments/opening'
 import { csvToCells, xlsxToCells } from '@/lib/catalog/article-upload'
 import {
-  cancelCreditNote, checkReturnBox, createCreditNote, creditNoteForPrint, listPartyBills,
-  type CreditNotePrint, type PartyBill, type ReturnBox, type SavedCreditNote,
+  cancelCreditNote, checkReturnBox, createCreditNote, createReturnNotes, creditNoteForPrint, findReturnBox, listPartyBills,
+  type CreditNotePrint, type FoundReturnBox, type PartyBill, type ReturnBox, type SavedCreditNote, type SavedReturn,
 } from '@/lib/payments/credit-notes'
 import { listBanks, saveBank, type BankAccount } from '@/lib/payments/banks'
 import { createHash } from 'node:crypto'
@@ -169,6 +169,18 @@ export async function checkReturnBoxAction(saleBillId: number, raw: string): Pro
 export async function createCreditNoteAction(input: unknown): Promise<SavedCreditNote> {
   const u = await requirePermission('payments.record')
   return db.transaction((tx) => createCreditNote(tx, actorOf(u), input))
+}
+
+/** Returns tab: a scanned box and the bill + party it was sold to. 1 query. */
+export async function findReturnBoxAction(raw: string): Promise<FoundReturnBox> {
+  await requirePermission('payments.record')
+  return findReturnBox(db, String(raw ?? ''))
+}
+
+/** Returns tab: one goods-return credit note per bill, all in one transaction. */
+export async function saveReturnAction(input: unknown): Promise<SavedReturn> {
+  const u = await requirePermission('payments.record')
+  return db.transaction((tx) => createReturnNotes(tx, actorOf(u), input))
 }
 
 export async function cancelCreditNoteAction(id: number, reason: string) {
