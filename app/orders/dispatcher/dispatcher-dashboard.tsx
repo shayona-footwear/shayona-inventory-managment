@@ -3,7 +3,7 @@
 import { sizeWithCode } from '@/lib/orders/size-label'
 import { useRef, useState, useTransition } from 'react'
 import { useListKeys } from '@/lib/shortcuts/list'
-import { StatusPill, fmt, PageHeader, StatCard } from '../_components/shared'
+import { StatusPill, fmt, PageHeader } from '../_components/shared'
 import { markDelivered, getOrderWithItems } from '@/app/actions/orders'
 import { PageNav } from '@/components/page-nav'
 import { DialogKeys } from '@/components/dialog-keys'
@@ -36,6 +36,8 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
   const [pickupBills, setPickupBills] = useState<DispatchOrder[] | null>(null)
   const [ticked, setTicked] = useState<Set<number>>(new Set())
   const [notice, setNotice] = useState('')
+  const [view, setView] = useState<'ready' | 'out' | null>(null)
+  const [search, setSearch] = useState('')
 
   // Order detail panel state
   const [detailOrder, setDetailOrder] = useState<DispatchOrder | null>(null)
@@ -134,9 +136,41 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
     }))
   })()
 
+  // Ready / Out for delivery switch + search, all in memory (no extra queries).
+  const effectiveView = view ?? (counts.billed > 0 || counts.dispatched === 0 ? 'ready' : 'out')
+  const q = search.trim().toLowerCase()
+  const visible = orders.filter(o =>
+    (effectiveView === 'ready' ? o.status === 'billed' : o.status === 'dispatched') &&
+    (!q || [o.shopkeeperName, o.orderNumber, o.area, o.city, o.shopkeeperAddress, o.deliveryAgentName, o.shopkeeperPhone]
+      .some(v => v?.toLowerCase().includes(q))))
+  // Ready bills grouped by area (drivers go by area); out-for-delivery grouped by driver.
+  const groups = (() => {
+    const map = new Map<string, DispatchOrder[]>()
+    for (const o of visible) {
+      const key = effectiveView === 'ready' ? (o.area || '') : (o.deliveryAgentName || '')
+      if (!map.has(key)) map.set(key, [])
+      map.get(key)!.push(o)
+    }
+    return [...map.entries()]
+      .sort(([a, x], [b, y]) => (a === '' ? 1 : 0) - (b === '' ? 1 : 0) || y.length - x.length || a.localeCompare(b))
+      .map(([key, list]) => ({ key, list }))
+  })()
+  const canTick = readyIds.length > 1
+
+  function setTickMany(ids: number[], on: boolean) {
+    setTicked(prev => {
+      const next = new Set(prev)
+      for (const id of ids) { if (on) next.add(id); else next.delete(id) }
+      return next
+    })
+  }
+
+  const tabBtn = (active: boolean) =>
+    `inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${active ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`
+
   return (
     <div className={embedded ? '' : 'min-h-screen bg-background'}>
-      <div className={embedded ? '' : 'max-w-2xl mx-auto px-4 py-6'}>
+      <div className={embedded ? '' : 'max-w-3xl mx-auto px-4 py-6'}>
         {!embedded && (
         <div className="flex items-center justify-between mb-6">
           <PageHeader title="Dispatch Queue" subtitle="Packed orders ready for delivery" />
@@ -144,100 +178,130 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
         </div>
         )}
 
-        <div className="grid grid-cols-4 gap-3 mb-6">
-          <StatCard label="Active" value={counts.active} />
-          <StatCard label="Ready" value={counts.billed} color="text-blue-600 dark:text-blue-400" />
-          <StatCard label="Out for Delivery" value={counts.dispatched} color="text-orange-600 dark:text-orange-400" />
-          <StatCard label="My Bundles" value={counts.myBundlesOut} color="text-orange-600 dark:text-orange-400" />
+        {/* Ready / Out switch, my bundles, search */}
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <div role="tablist" className="inline-flex rounded-xl border border-border bg-muted/50 p-1">
+            <button type="button" role="tab" aria-selected={effectiveView === 'ready'} onClick={() => setView('ready')} className={tabBtn(effectiveView === 'ready')}>
+              Ready <span className="rounded-full bg-blue-500/15 px-1.5 text-xs font-semibold tabular-nums text-blue-600 dark:text-blue-400">{counts.billed}</span>
+            </button>
+            <button type="button" role="tab" aria-selected={effectiveView === 'out'} onClick={() => setView('out')} className={tabBtn(effectiveView === 'out')}>
+              Out for delivery <span className="rounded-full bg-orange-500/15 px-1.5 text-xs font-semibold tabular-nums text-orange-600 dark:text-orange-400">{counts.dispatched}</span>
+            </button>
+          </div>
+          {counts.myBundlesOut > 0 && (
+            <span className="text-xs text-muted-foreground">My bundles out: <span className="font-semibold tabular-nums text-foreground">{counts.myBundlesOut}</span></span>
+          )}
+          <input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search shop, area, ORD…"
+            aria-label="Search bills"
+            className="ml-auto h-9 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-primary sm:w-64" />
         </div>
 
         {notice && <p role="status" className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">{notice}</p>}
 
         {/* Several ready bills, one driver: tick them, then Pick up together */}
-        {readyIds.length > 1 && (
-          <div className={`mb-3 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${tickedReady.length ? 'sticky top-2 z-20 border-orange-500/50 bg-background shadow-md' : 'border-border'}`}>
-            <span className="text-muted-foreground">
-              {tickedReady.length ? `${tickedReady.length} bill${tickedReady.length === 1 ? '' : 's'} ticked${tickedPackages ? ` · ${tickedPackages}` : ''}` : 'Tick bills to give them to one driver'}
+        {effectiveView === 'ready' && canTick && (
+          <div className={`mb-3 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs ${tickedReady.length ? 'sticky top-2 z-20 border-orange-500/50 bg-background shadow-md' : 'border-border bg-card'}`}>
+            <span className={tickedReady.length ? 'font-semibold text-foreground' : 'text-muted-foreground'}>
+              {tickedReady.length ? `${tickedReady.length} bill${tickedReady.length === 1 ? '' : 's'} ticked${tickedPackages ? ` · ${tickedPackages}` : ''}` : 'Tick bills (or a whole area) to give them to one driver'}
             </span>
             {tickedReady.length > 0 && (
               <button type="button" onClick={() => setTicked(new Set())} className="rounded-lg px-2 py-1 font-medium text-muted-foreground hover:bg-muted">Clear</button>
             )}
-            {tickedReady.length < readyIds.length && (
-              <button type="button" onClick={() => setTicked(new Set(readyIds))} className="rounded-lg px-2 py-1 font-medium text-muted-foreground hover:bg-muted">Tick all ready</button>
-            )}
             <button type="button" onClick={openPickupTogether} disabled={tickedReady.length === 0}
-              className="ml-auto rounded-lg bg-orange-500 px-3 py-1.5 font-semibold text-white hover:bg-orange-600 disabled:opacity-40">
+              className="ml-auto rounded-lg bg-orange-500 px-3 py-1.5 font-semibold text-white hover:bg-orange-600 disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground">
               Pick up together
             </button>
           </div>
         )}
 
-        <div ref={listRef} className="space-y-3">
-          {orders.length === 0 && (
-            <div className="text-center py-12 text-muted-foreground text-sm">No orders to dispatch 🎉</div>
-          )}
-          {orders.map(order => (
-            <div
-              key={order.id}
-              data-list-row
-              onClick={() => handleViewOrder(order)}
-              className="w-full text-left rounded-xl border border-border bg-card p-4 hover:bg-muted/30 transition-colors cursor-pointer"
-            >
-              <div className="flex items-start justify-between gap-2 mb-3">
-                <div className="flex items-start gap-3 min-w-0">
-                  {order.status === 'billed' && readyIds.length > 1 && (
-                    <input type="checkbox" checked={ticked.has(order.id)} onChange={() => toggleTick(order.id)} onClick={e => e.stopPropagation()}
-                      aria-label={`Tick ${order.shopkeeperName} to pick up together`}
-                      className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-border accent-orange-500" />
-                  )}
-                  <div className="min-w-0">
-                    <button type="button" data-row-open onClick={e => { e.stopPropagation(); handleViewOrder(order) }} className="rounded text-left font-medium text-sm hover:underline">{order.shopkeeperName}</button>
-                    {order.shopkeeperPhone && (
-                      <span className="ml-2 text-xs text-primary">{order.shopkeeperPhone}</span>
-                    )}
-                    {order.shopkeeperAddress && <p className="text-xs text-muted-foreground mt-0.5">{order.shopkeeperAddress}</p>}
-                    {order.area && <p className="mt-1 flex w-fit rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">{order.area}</p>}
-                    {order.status === 'billed' && packagesLabel(order.totalBundles, order.totalCartons) ? (
-                      <p className="mt-0.5 text-xs font-semibold tabular-nums text-foreground">{packagesLabel(order.totalBundles, order.totalCartons)}</p>
-                    ) : null}
-                    {order.status === 'dispatched' && order.deliveryAgentName && (
-                      <p className="mt-0.5 text-xs text-muted-foreground">Driver: <span className="text-foreground">{order.deliveryAgentName}</span>{packagesLabel(order.totalBundles, order.totalCartons) ? ` · ${packagesLabel(order.totalBundles, order.totalCartons)}` : ''}</p>
-                    )}
-                  </div>
-                </div>
-                <StatusPill status={order.status} />
-              </div>
-
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-mono text-xs text-muted-foreground">{order.orderNumber}</p>
-                  <p className="text-xs text-muted-foreground">Packed: {fmt(order.packedAt)}</p>
-                </div>
-                <div className="flex gap-2" onClick={e => e.stopPropagation()}>
-                  {order.status === 'billed' && (
-                    <button
-                      type="button"
-                      onClick={() => openPickupModal(order)}
-                      disabled={isPending && activeId === order.id}
-                      className="rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-600 disabled:opacity-50 transition-colors"
-                    >
-                      {isPending && activeId === order.id ? '…' : 'Pick Up'}
-                    </button>
-                  )}
-                  {order.status === 'dispatched' && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeliver(order.id)}
-                      disabled={isPending && activeId === order.id}
-                      className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50 transition-colors"
-                    >
-                      {isPending && activeId === order.id ? '…' : '✓ Delivered'}
-                    </button>
-                  )}
-                </div>
-              </div>
+        <div ref={listRef} className="space-y-4">
+          {visible.length === 0 && (
+            <div className="rounded-xl border border-dashed border-border py-12 text-center text-sm text-muted-foreground">
+              {q ? 'No bills match the search.' : effectiveView === 'ready' ? 'No bills waiting for pick up 🎉' : 'Nothing out for delivery.'}
             </div>
-          ))}
+          )}
+          {groups.map(({ key, list }) => {
+            const groupReady = list.filter(o => o.status === 'billed').map(o => o.id)
+            const allTicked = groupReady.length > 0 && groupReady.every(id => ticked.has(id))
+            const someTicked = groupReady.some(id => ticked.has(id))
+            const groupPackages = packagesLabel(list.reduce((s, o) => s + (o.totalBundles ?? 0), 0), list.reduce((s, o) => s + (o.totalCartons ?? 0), 0))
+            const label = key || (effectiveView === 'ready' ? 'No area set' : 'No driver')
+            return (
+              <section key={key || '__none'} className="overflow-hidden rounded-xl border border-border bg-card">
+                <header className="flex items-center gap-3 border-b border-border bg-muted/40 px-3 py-2">
+                  {effectiveView === 'ready' && canTick && (
+                    <input type="checkbox" checked={allTicked}
+                      ref={el => { if (el) el.indeterminate = someTicked && !allTicked }}
+                      onChange={() => setTickMany(groupReady, !allTicked)}
+                      aria-label={`Tick all bills in ${label}`}
+                      className="h-4 w-4 shrink-0 cursor-pointer accent-orange-500" />
+                  )}
+                  <span className={`text-xs font-semibold uppercase tracking-wide ${key ? 'text-foreground' : 'text-muted-foreground'}`}>
+                    {effectiveView === 'out' && key ? `Driver · ${label}` : label}
+                  </span>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {list.length} bill{list.length === 1 ? '' : 's'}{groupPackages ? ` · ${groupPackages}` : ''}
+                  </span>
+                </header>
+                <ul className="divide-y divide-border">
+                  {list.map(order => {
+                    const pk = packagesLabel(order.totalBundles, order.totalCartons)
+                    const place = order.city || order.shopkeeperAddress
+                    const isTicked = ticked.has(order.id)
+                    return (
+                      <li
+                        key={order.id}
+                        data-list-row
+                        onClick={() => handleViewOrder(order)}
+                        className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 transition-colors hover:bg-muted/40 ${isTicked ? 'bg-orange-500/5' : ''}`}
+                      >
+                        {order.status === 'billed' && canTick && (
+                          <input type="checkbox" checked={isTicked} onChange={() => toggleTick(order.id)} onClick={e => e.stopPropagation()}
+                            aria-label={`Tick ${order.shopkeeperName} to pick up together`}
+                            className="h-4 w-4 shrink-0 cursor-pointer accent-orange-500" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-baseline gap-2">
+                            <button type="button" data-row-open onClick={e => { e.stopPropagation(); handleViewOrder(order) }}
+                              className="truncate rounded text-left text-sm font-medium text-foreground hover:underline">{order.shopkeeperName}</button>
+                            {pk && <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-foreground">{pk}</span>}
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                            <span className="font-mono">{order.orderNumber}</span>
+                            {place && place !== key ? ` · ${place}` : ''}
+                            {order.packedAt ? ` · ${fmt(order.packedAt)}` : ''}
+                            {order.shopkeeperPhone ? ` · ${order.shopkeeperPhone}` : ''}
+                          </p>
+                        </div>
+                        <div className="shrink-0" onClick={e => e.stopPropagation()}>
+                          {order.status === 'billed' && (
+                            <button
+                              type="button"
+                              onClick={() => openPickupModal(order)}
+                              disabled={isPending && activeId === order.id}
+                              className="rounded-lg border border-orange-500/60 px-3 py-1.5 text-xs font-semibold text-orange-600 transition-colors hover:bg-orange-500 hover:text-white disabled:opacity-50 dark:text-orange-400"
+                            >
+                              {isPending && activeId === order.id ? '…' : 'Pick Up'}
+                            </button>
+                          )}
+                          {order.status === 'dispatched' && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeliver(order.id)}
+                              disabled={isPending && activeId === order.id}
+                              className="rounded-lg bg-green-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-green-700 disabled:opacity-50"
+                            >
+                              {isPending && activeId === order.id ? '…' : '✓ Delivered'}
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            )
+          })}
         </div>
       </div>
 
