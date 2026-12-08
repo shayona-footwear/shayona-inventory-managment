@@ -12,7 +12,11 @@ Status: built on development, 18 Nov 2026. Home → Inventory. Visible to all st
   (name, code, colour), division filter, "show articles with no stock". 50 per page.
 - **Movements tab:** every ledger line, newest first — scans, undone scans / corrections, hand
   corrections — with who, when, MRP of the box and the reason. Filters: type, staff, date range,
-  search. 50 per page (keyset).
+  search. 50 per page (keyset). Each row names its type in plain words (8 Dec 2026: "Carton
+  received" was unclear → "Sealed carton · purchase" = unopened carton received on a supplier bill,
+  pairs from its assortment; "Sealed carton · stocktake"; "Box scanned"; "Hand count" …) and shows
+  **MFG**: box month from the scan (or the billed box's label), carton label date for cartons
+  (`madeOf` in stock-queries.ts; same query, no extra round trip), plus the supplier invoice no. (RV…) of a carton.
 - **Article dialog** (tap a row): pairs per size, value, latest 30 movements. Admin / supervisor
   can tap a size to add or remove pairs with a reason, and undo a correction with a reason.
 
@@ -64,8 +68,32 @@ Cards (tap one for its list; tap a row for the article dialog):
 | Top selling | Pairs billed in 7 / 30 / 90 days (undone bills subtracted), sold per size. Plus sizes and colours: share of 30-day sales vs share of stock; highlighted when sales share is 10+ points above stock share. |
 | Reorder sizes | Per size: 30-day sales rate; listed when stock covers < 30 days; suggested pairs cover 60 days. |
 | Cut size | Article colour in stock where a size has ≤ half the pairs of its fullest size (0 counts). Filters: any size ≤ half / sizes missing / half or more sizes short. |
-| Old stock | Age from the manufacturing month on boxes still in stock (scanned in, not billed): < 6, 6–12, 12+ months (old). Carton / hand-counted pairs = age unknown. |
+| Old stock | Age from the made month of pairs still in stock (`lib/inventory/dated-stock.ts`): box label month, or the carton label date for sealed cartons (8 Dec 2026): < 6, 6–12, 12+ months (old). Hand-counted pairs = age unknown. |
 | Non-moving / Dead | In stock, no sale for 60+ / 180+ days, counted from the later of the last sale and the first stock-in. |
+
+Cut size, Old stock and Non-moving / Dead are grouped **article → colour → size range** (owner,
+7 Dec 2026; `lib/inventory/insight-groups.ts`, on the phone, no extra query): one card per article
+name, the same colour under two codes is one colour, each code is a size range with a box per size
+(pairs; Old stock also "N old" per size). Old stock groups are ordered by old pairs, largest first.
+
+**Made month** (owner, 8 Dec 2026; `lib/inventory/dated-stock.ts`, shared by Old stock and Stock):
+boxes scanned in (not on a live bill) by their box label month; sealed cartons (Purchases receipt or
+stocktake, not undone) by the carton label date read in SQL from the stored label (the 8 digits after
+the MRP; a manual carton uses its box's MMYY) — checked against the label parser in
+tests/db/inventory-screen.test.ts. Each lot is capped by its own stock (box stock / carton stock),
+dropping the newest first, so a box scanned out of a carton counts once, by its own month.
+
+**Stock → Made from / up to** (owner, 8 Dec 2026, moved here from the Old stock card): only article
+colours with pairs made in those months (either end open), most made first; chips show made / in
+stock per size; the count line shows the pairs made. Same single query (extra CTEs only while a month
+is picked).
+
+A **Division / Article** picker sits above the cards (owner, 8 Dec 2026). Article = family name
+(e.g. SM-1078: all its colours and codes); Division = the article's division, else its catalogue brand.
+The filter is applied in `buildInsights` BEFORE totals and the top-N cuts, so cards, lists and the size
+/ colour mix count only the pick. Each pick = 1 call (same 2 queries);
+clearing it shows the overall figures already loaded (no call); Refresh reloads. Pick lists
+(`options`) come from the same unfiltered rows. Test: `tests/inventory/insight-filter.test.ts`.
 
 Rules live in `INSIGHT_RULES`. Database: 2 queries in parallel per Overview open (~80 ms from a
 laptop in India to the development database, Nov 2026); period and filters switch on the phone.

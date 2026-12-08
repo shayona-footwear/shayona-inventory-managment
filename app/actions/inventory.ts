@@ -7,12 +7,12 @@ import {
   listMovements, listStock, listUnscannedDispatch, stockSummary,
   type Movement, type MovementFilters, type UnscannedDispatch, type StockFilters, type StockSummary, type StockVariant, type VariantDetail,
 } from '@/lib/inventory/stock-queries'
-import { inventoryInsights, type InventoryInsights } from '@/lib/inventory/insights'
+import { inventoryInsights, type InsightFilter, type InventoryInsights } from '@/lib/inventory/insights'
 
 // Inventory screen. Reads: one query each. Writes: one transaction each.
 // No revalidatePath: the screen updates the affected rows itself.
 
-export async function getStockPage(f: StockFilters): Promise<{ rows: StockVariant[]; total: number }> {
+export async function getStockPage(f: StockFilters): Promise<{ rows: StockVariant[]; total: number; madeTotal?: number }> {
   await requirePermission('inventory.view.all')
   return listStock(db, f)
 }
@@ -60,8 +60,9 @@ export async function getUnscannedDispatch(before?: number): Promise<{ rows: Uns
   return listUnscannedDispatch(db, { before })
 }
 
-/** Inventory → Overview: old, cut-size, non-moving / dead, top movers, size mix, reorder. 2 reads in parallel. */
-export async function getInventoryInsights(): Promise<InventoryInsights> {
+/** Inventory → Overview: old, cut-size, non-moving / dead, top movers, size mix, reorder. 2 reads in parallel.
+ *  Optional division / article filter (empty = the whole stock). */
+export async function getInventoryInsights(filter?: InsightFilter | null): Promise<InventoryInsights> {
   await requirePermission('inventory.view.all')
-  return inventoryInsights(db)
+  return inventoryInsights(db, filter)
 }

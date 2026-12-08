@@ -387,7 +387,7 @@ export async function bulkSaveAndPackOrder(
 
 // ── Biller actions ────────────────────────────────────────────────────────────
 
-/** Returns all orders the biller can verify (status = packed) */
+/** The biller's orders: open ones to bill (pending / assigned / packed) and billed ones (Receipts). 1 query. */
 export async function getBillerQueue() {
   await requireRole('biller', 'admin', 'accountant')
   return db
@@ -399,6 +399,10 @@ export async function getBillerQueue() {
       shopkeeperPhone: orders.shopkeeperPhone,
       shopkeeperAddress: orders.shopkeeperAddress,
       status: orders.status,
+      orderedAt: orders.orderedAt,
+      // Shown on the Bills list like the Orders list (owner, 7 Dec 2026): the note and who ordered it.
+      notes: orders.notes,
+      salesmanName: sql<string | null>`(SELECT u.name FROM "user" u WHERE u.id = "orders"."salesmanId")`,
       packedAt: orders.packedAt,
       billedAt: orders.billedAt,
       billerId: orders.billerId,
@@ -422,7 +426,9 @@ export async function getBillerQueue() {
         WHERE sb."orderId" = "orders".id AND sb.status = 'active' LIMIT 1)`,
     })
     .from(orders)
-    .where(inArray(orders.status, ['packed', 'billed']))
+    // Open orders too (owner, 7 Dec 2026: no Picker tab): pickers pick from the printed order and the
+    // biller bills it from the Bills tab. Same one query.
+    .where(inArray(orders.status, ['pending', 'assigned', 'packed', 'billed']))
     .orderBy(desc(orders.packedAt))
 }
 

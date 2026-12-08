@@ -46,7 +46,8 @@ export async function startDirectBillDraft(header: Partial<DraftHeader> = {}): P
  */
 export async function openDirectBillForOrder(orderId: number): Promise<OrderForDirectBill & { draft: DraftDetail }> {
   const u = await requireAnyRole('biller', 'admin')
-  const out = await openOrderDraft(db, { id: u.id, name: u.name }, Math.floor(Number(orderId)), { allowOpen: u.roles.includes('admin') })
+  // Billers open open orders too (owner, 7 Dec 2026): the Bills tab lists them, no picker step first.
+  const out = await openOrderDraft(db, { id: u.id, name: u.name }, Math.floor(Number(orderId)), { allowOpen: true })
   return { ...out, draft: await loadDraft(db, out.draftId) }
 }
 

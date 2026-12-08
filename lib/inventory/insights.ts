@@ -2,9 +2,9 @@
 // top movers and size-wise reorder suggestions. Read-only; nothing is cached or stored.
 //
 // Rules (owner's choices):
-//   • Old stock: age from the MANUFACTURING month on each box label still in stock. Bands 0–6,
-//     6–12, 12+ months (12+ = old). Pairs never scanned box by box (carton / hand-counted) are
-//     "age unknown".
+//   • Old stock: age from the MANUFACTURING month of the pairs still in stock — box label month,
+//     or the carton label date for sealed cartons (8 Dec 2026; see dated-stock.ts). Bands 0–6,
+//     6–12, 12+ months (12+ = old). Hand-counted pairs have no label: "age unknown".
 //   • Cut size: an article colour in stock where some size of its range has HALF OR LESS of the
 //     pairs of its fullest size (0 counts). Filters on screen: any short size / missing sizes /
 //     half or more sizes short.
@@ -17,9 +17,14 @@
 //
 // Database work: 2 queries in parallel per Overview open (stock + sales per size; box ages).
 // Both read the ledger once; fine at today's volume — measure before adding summaries.
+//
+// Division / article filter (owner, 8 Dec 2026): applied here, BEFORE totals and the top-N lists,
+// so every card and list counts only the picked division and/or article family (empty = all).
+// Same 2 queries per filter change; the pick lists come from the same rows.
 
 import { sql } from 'drizzle-orm'
 import type { DbOrTx } from '@/lib/db/types'
+import { DATED_STOCK } from './dated-stock'
 
 export const INSIGHT_RULES = {
   oldMonths: 12,
@@ -33,7 +38,8 @@ export const INSIGHT_RULES = {
   listLimit: 200,
 } as const
 
-const DIVISION = sql`coalesce(nullif(a.division, ''), initcap(c.brand), '')`
+export const DIVISION = sql`coalesce(nullif(a.division, ''), initcap(c.brand), '')`
+
 
 export interface InsightSize { skuId: number; size: string; pairs: number; sold7: number; sold30: number; sold90: number }
 export interface InsightVariant {
@@ -47,15 +53,40 @@ export interface InsightVariant {
   pairs: number
   sizes: InsightSize[]
 }
-export interface OldRow extends InsightVariant { bands: { lt6: number; m6to12: number; old: number; unknown: number }; oldestMfg: string | null }
+/** A size of an old-stock row: its pairs in stock and how many of them are 12+ months old. */
+export interface OldSize extends InsightSize { old: number }
+export interface OldRow extends InsightVariant { sizes: OldSize[]; bands: { lt6: number; m6to12: number; old: number; unknown: number }; oldestMfg: string | null }
 export interface CutRow extends InsightVariant { fullest: number; missing: string[]; short: string[] }
 export interface IdleRow extends InsightVariant { idleDays: number; lastSale: string | null; since: string }
 export interface MoverRow extends InsightVariant { sold: number }
 export interface ReorderRow { articleId: number; artName: string; artCode: string; color: string; size: string; pairs: number; sold30: number; coverDays: number | null; suggest: number }
 export interface ShareRow { key: string; sold: number; pairs: number; soldShare: number; stockShare: number; ahead: boolean }
 
+/** Division and/or article family (name, e.g. SM-1078). Empty = the whole stock. */
+export interface InsightFilter { division?: string | null; article?: string | null }
+/** What the filter can pick: divisions, and article families with the divisions they are in. */
+export interface InsightOptions { divisions: string[]; articles: { name: string; divisions: string[] }[] }
+
+/** Article family name as the Overview groups it (see insight-groups.ts). */
+export const familyName = (v: { artName: string; artCode: string }) => v.artName.trim() || v.artCode
+
+/** Trimmed, length-capped filter; empty parts become null. */
+export function cleanFilter(f: InsightFilter | null | undefined): { division: string | null; article: string | null } {
+  const c = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, 120) : null)
+  return { division: c(f?.division), article: c(f?.article) }
+}
+
+export function matchesFilter(v: { division: string; artName: string; artCode: string }, f: InsightFilter | null | undefined): boolean {
+  const { division, article } = cleanFilter(f)
+  if (division && v.division.trim().toUpperCase() !== division.toUpperCase()) return false
+  if (article && familyName(v).toUpperCase() !== article.toUpperCase()) return false
+  return true
+}
+
 export interface InventoryInsights {
   generatedAt: string
+  filter: { division: string | null; article: string | null }
+  options: InsightOptions
   rules: typeof INSIGHT_RULES
   /** Date of the first stock movement: before it there is no history (non-moving needs time). */
   historySince: string | null
@@ -70,7 +101,7 @@ export interface InventoryInsights {
 
 const DAY = 86_400_000
 
-export async function inventoryInsights(db: DbOrTx): Promise<InventoryInsights> {
+export async function inventoryInsights(db: DbOrTx, filter?: InsightFilter | null): Promise<InventoryInsights> {
   const [skuRes, ageRes] = await Promise.all([
     // Per size of every article colour that has stock or sold in 90 days: on hand, sold 7/30/90,
     // last sale, first stock-in.
@@ -102,27 +133,21 @@ export async function inventoryInsights(db: DbOrTx): Promise<InventoryInsights> 
       LEFT JOIN bal ON bal."skuId" = s.id LEFT JOIN mv ON mv."skuId" = s.id
       WHERE s.active OR coalesce(bal.q, 0) <> 0
       ORDER BY a."artName", a."artCode", a.color, a.id, s."sortOrder", s."sizeLabel"`),
-    // Boxes still in stock (scanned in, not billed) with their manufacturing age in months.
+    // Pairs in stock with a made month (boxes and sealed cartons, dated-stock.ts), by age in months.
     db.execute<{ skuId: number; lt6: number; m6to12: number; old: number; oldest: string | null }>(sql`
-      WITH billed AS (
-        SELECT b."dedupeKey" FROM bill_scans b
-        WHERE EXISTS (SELECT 1 FROM stock_movements m WHERE m."sourceType" = 'bill_scan' AND m."sourceId" = b.id::text AND m."movementType" = 'dispatch'
-                        AND NOT EXISTS (SELECT 1 FROM stock_movements r WHERE r."reversalOfId" = m.id))
-      ),
-      boxes AS (
-        SELECT e."skuId", (extract(year FROM now())::int * 12 + extract(month FROM now())::int) - (e."mfgYear" * 12 + e."mfgMonth") AS age, make_date(e."mfgYear", e."mfgMonth", 1) AS mfg
-        FROM scan_events e
-        WHERE e.status = 'active' AND e.resolution = 'resolved' AND e."skuId" IS NOT NULL AND e."mfgYear" IS NOT NULL AND e."mfgMonth" BETWEEN 1 AND 12
-          AND NOT EXISTS (SELECT 1 FROM billed WHERE billed."dedupeKey" = e."dedupeKey")
+      WITH ${DATED_STOCK},
+      aged AS (
+        SELECT "skuId", n, mfg, (extract(year FROM now())::int * 12 + extract(month FROM now())::int) - (extract(year FROM mfg)::int * 12 + extract(month FROM mfg)::int) AS age
+        FROM dated_stock
       )
       SELECT "skuId",
-             count(*) FILTER (WHERE age < ${INSIGHT_RULES.midMonths})::int AS lt6,
-             count(*) FILTER (WHERE age >= ${INSIGHT_RULES.midMonths} AND age < ${INSIGHT_RULES.oldMonths})::int AS m6to12,
-             count(*) FILTER (WHERE age >= ${INSIGHT_RULES.oldMonths})::int AS old,
+             coalesce(sum(n) FILTER (WHERE age < ${INSIGHT_RULES.midMonths}), 0)::int AS lt6,
+             coalesce(sum(n) FILTER (WHERE age >= ${INSIGHT_RULES.midMonths} AND age < ${INSIGHT_RULES.oldMonths}), 0)::int AS m6to12,
+             coalesce(sum(n) FILTER (WHERE age >= ${INSIGHT_RULES.oldMonths}), 0)::int AS old,
              min(mfg)::text AS oldest
-      FROM boxes GROUP BY "skuId"`),
+      FROM aged GROUP BY "skuId"`),
   ])
-  return buildInsights(skuRes.rows, ageRes.rows, new Date())
+  return buildInsights(skuRes.rows, ageRes.rows, new Date(), filter)
 }
 
 /** Pure part (unit-testable): rows → sections. */
@@ -130,7 +155,9 @@ export function buildInsights(
   skuRows: Record<string, unknown>[],
   ageRows: { skuId: number; lt6: number; m6to12: number; old: number; oldest: string | null }[],
   now: Date,
+  filterIn?: InsightFilter | null,
 ): InventoryInsights {
+  const filter = cleanFilter(filterIn)
   const R = INSIGHT_RULES
   const variants = new Map<number, InsightVariant & { lastSale: number | null; firstIn: number | null }>()
   let historySince: string | null = null
@@ -151,7 +178,9 @@ export function buildInsights(
     if (fi != null && (v.firstIn == null || fi < v.firstIn)) v.firstIn = fi
     if (r.historySince && !historySince) historySince = new Date(r.historySince as string).toISOString()
   }
-  const all = [...variants.values()]
+  const every = [...variants.values()]
+  const options = filterOptions(every)
+  const all = every.filter((v) => matchesFilter(v, filter))
   const strip = ({ lastSale: _l, firstIn: _f, ...v }: InsightVariant & { lastSale: number | null; firstIn: number | null }): InsightVariant => v
   const inStock = all.filter((v) => v.pairs > 0)
 
@@ -162,8 +191,9 @@ export function buildInsights(
   for (const v of inStock) {
     const bands = { lt6: 0, m6to12: 0, old: 0, unknown: 0 }
     let oldest: string | null = null
+    const sizes: OldSize[] = []
     for (const s of v.sizes) {
-      if (s.pairs <= 0) continue
+      if (s.pairs <= 0) { sizes.push({ ...s, old: 0 }); continue }
       const a = ageBySku.get(s.skuId)
       let b = { lt6: a?.lt6 ?? 0, m6to12: a?.m6to12 ?? 0, old: a?.old ?? 0 }
       // Hand corrections can leave fewer pairs than boxes on record: drop the newest first.
@@ -172,9 +202,10 @@ export function buildInsights(
       bands.lt6 += b.lt6; bands.m6to12 += b.m6to12; bands.old += b.old
       bands.unknown += Math.max(0, s.pairs - (b.lt6 + b.m6to12 + b.old))
       if (b.old > 0 && a?.oldest && (!oldest || a.oldest < oldest)) oldest = a.oldest
+      sizes.push({ ...s, old: b.old })
     }
     for (const k of Object.keys(oldTotals) as (keyof typeof oldTotals)[]) oldTotals[k] += bands[k]
-    if (bands.old > 0) oldRows.push({ ...strip(v), bands, oldestMfg: oldest })
+    if (bands.old > 0) oldRows.push({ ...strip(v), sizes, bands, oldestMfg: oldest })
   }
   oldRows.sort((a, b) => b.bands.old - a.bands.old)
 
@@ -247,6 +278,8 @@ export function buildInsights(
 
   return {
     generatedAt: now.toISOString(),
+    filter,
+    options,
     rules: R,
     historySince,
     old: { totals: oldTotals, rows: oldRows.slice(0, R.listLimit) },
@@ -256,5 +289,25 @@ export function buildInsights(
     sizes,
     colours,
     reorder: { count: reorder.length, rows: reorder.slice(0, R.listLimit) },
+  }
+}
+
+/** Divisions and article families of every row (before the filter), sorted by name. */
+function filterOptions(rows: InsightVariant[]): InsightOptions {
+  const divisions = new Map<string, string>()
+  const articles = new Map<string, { name: string; divisions: Set<string> }>()
+  for (const v of rows) {
+    const d = v.division.trim()
+    if (d && !divisions.has(d.toUpperCase())) divisions.set(d.toUpperCase(), d)
+    const name = familyName(v)
+    if (!name) continue
+    let a = articles.get(name.toUpperCase())
+    if (!a) { a = { name, divisions: new Set() }; articles.set(name.toUpperCase(), a) }
+    if (d) a.divisions.add(divisions.get(d.toUpperCase())!)
+  }
+  const byName = (x: string, y: string) => x.localeCompare(y, 'en', { numeric: true, sensitivity: 'base' })
+  return {
+    divisions: [...divisions.values()].sort(byName),
+    articles: [...articles.values()].map((a) => ({ name: a.name, divisions: [...a.divisions] })).sort((x, y) => byName(x.name, y.name)),
   }
 }

@@ -496,7 +496,7 @@ function RetailersCard({ data, qs }: { data: SalesReport; qs: string }) {
             Bought before, nothing now ({n(data.lapsed.count)}) {lapsedOpen ? '▲' : '▼'}
           </button>
         )}
-        <Link href="/payments" className="font-semibold text-primary hover:underline">Who owes what → Payments</Link>
+        <Link href="/payments#outstanding" className="font-semibold text-primary hover:underline">Who owes what → Payments</Link>
         {err && <span role="alert" className="text-red-700 dark:text-red-400">{err}</span>}
       </div>
       {lapsedOpen && (
