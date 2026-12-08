@@ -7,10 +7,13 @@
 import { sql, type SQL } from 'drizzle-orm'
 import type { DbOrTx } from '@/lib/db/types'
 import { pgWordPattern } from '@/lib/search/word-match'
+import { parseQr } from '@/lib/qr/parser'
+import { DATED_STOCK, madeRange } from './dated-stock'
 
 export const PAGE_SIZE = 50
 
-export interface StockSize { skuId: number; size: string; pairs: number }
+/** made: pairs of this size made in the Made from / up to months (only when that filter is on). */
+export interface StockSize { skuId: number; size: string; pairs: number; made?: number }
 
 export interface StockVariant {
   articleId: number
@@ -25,6 +28,8 @@ export interface StockVariant {
   unvaluedPairs: number
   sizes: StockSize[]
   lastMovementAt: string | null
+  /** Pairs made in the Made from / up to months (only when that filter is on). */
+  made?: number
 }
 
 export interface StockFilters {
@@ -42,6 +47,9 @@ export interface StockFilters {
   page?: number
   /** One variant only (detail view). */
   articleId?: number
+  /** Made month range, 'YYYY-MM' (either end may be open): only variants with pairs made then (dated-stock.ts). */
+  madeFrom?: string
+  madeTo?: string
 }
 
 export interface StockSummary {
@@ -81,8 +89,16 @@ const squash = (v: unknown) => String(v ?? '').toLowerCase().replace(/[\s\-_/.]+
 const SQUASH_RE = '[[:space:]_/.-]+'
 const likeEscape = (v: string) => v.replace(/[%_\\]/g, (m) => `\\${m}`)
 
-/** One page of variants with their sizes, pairs and value. One query. */
-export async function listStock(db: DbOrTx, f: StockFilters): Promise<{ rows: StockVariant[]; total: number }> {
+/** One page of variants with their sizes, pairs and value. One query (the Made filter adds CTEs to it, not a query). */
+export async function listStock(db: DbOrTx, f: StockFilters): Promise<{ rows: StockVariant[]; total: number; madeTotal?: number }> {
+  const mr = madeRange(f.madeFrom, f.madeTo)
+  const madeOn = Boolean(mr.from || mr.to)
+  const fromD = mr.from ? `${mr.from}-01` : null
+  const toD = mr.to ? `${mr.to}-01` : null
+  const madeCtes = madeOn ? sql`${DATED_STOCK},
+    made AS (SELECT "skuId", sum(n)::int AS m FROM dated_stock
+             WHERE (${fromD}::date IS NULL OR mfg >= ${fromD}::date) AND (${toD}::date IS NULL OR mfg <= ${toD}::date) GROUP BY 1),` : sql``
+  const madeSum = sql`coalesce(sum(made.m), 0)`
   const page = Math.max(0, Math.floor(f.page ?? 0))
   const q = (f.search ?? '').trim().slice(0, 60)
   const like = `%${q.replace(/[%_\\]/g, (m) => `\\${m}`)}%`
@@ -103,34 +119,37 @@ export async function listStock(db: DbOrTx, f: StockFilters): Promise<{ rows: St
     f.articleId ? sql`a.id = ${f.articleId}` : sql`TRUE`,
   ], sql` AND `)
   const r = await db.execute<Record<string, unknown>>(sql`
-    WITH bal AS (SELECT "skuId", sum(quantity)::int AS q, max("updatedAt") AS at FROM stock_balances GROUP BY 1),
+    WITH ${madeCtes} bal AS (SELECT "skuId", sum(quantity)::int AS q, max("updatedAt") AS at FROM stock_balances GROUP BY 1),
     v AS (
       SELECT a.id, a."artName", a."artCode", a.color, a."colorCode", a.active, ${DIVISION} AS division,
              coalesce(sum(bal.q), 0)::int AS pairs, max(bal.at) AS at,
-             count(*) OVER () AS total, ${rank} AS hit
+             count(*) OVER () AS total, ${rank} AS hit,
+             ${madeOn ? sql`${madeSum}::int AS made, sum(${madeSum}) OVER ()::int AS "madeTotal"` : sql`NULL::int AS made, NULL::int AS "madeTotal"`}
       FROM articles a
       LEFT JOIN catalog_articles c ON c.id = a."catalogArticleId"
       JOIN article_sizes s ON s."articleId" = a.id
       LEFT JOIN bal ON bal."skuId" = s.id
+      ${madeOn ? sql`LEFT JOIN made ON made."skuId" = s.id` : sql``}
       WHERE ${where}
       GROUP BY a.id, c.brand
-      HAVING ${f.articleId ? sql`TRUE` : inStockOnly ? sql`coalesce(sum(bal.q), 0) <> 0 OR bool_or(bal.q <> 0)` : sql`a.active OR bool_or(bal.q <> 0)`}
-      ORDER BY hit, a."artName", a."artCode", a.color, a.id
+      HAVING ${madeOn ? sql`${madeSum} > 0` : f.articleId ? sql`TRUE` : inStockOnly ? sql`coalesce(sum(bal.q), 0) <> 0 OR bool_or(bal.q <> 0)` : sql`a.active OR bool_or(bal.q <> 0)`}
+      ORDER BY ${madeOn ? sql`${madeSum} DESC, ` : sql``}hit, a."artName", a."artCode", a.color, a.id
       LIMIT ${PAGE_SIZE} OFFSET ${page * PAGE_SIZE}
     ),
     sz AS (
-      SELECT s.id AS "skuId", s."articleId", s."sizeLabel", s."sortOrder", coalesce(bal.q, 0) AS q
-      FROM article_sizes s JOIN v ON v.id = s."articleId" LEFT JOIN bal ON bal."skuId" = s.id
+      SELECT s.id AS "skuId", s."articleId", s."sizeLabel", s."sortOrder", coalesce(bal.q, 0) AS q, ${madeOn ? sql`coalesce(made.m, 0)` : sql`NULL::int`} AS made
+      FROM article_sizes s JOIN v ON v.id = s."articleId" LEFT JOIN bal ON bal."skuId" = s.id ${madeOn ? sql`LEFT JOIN made ON made."skuId" = s.id` : sql``}
       WHERE s.active OR coalesce(bal.q, 0) <> 0
     ),
     mrp AS (${AVG_MRP(sql`m."skuId" IN (SELECT "skuId" FROM sz)`)})
     SELECT v.*,
-      (SELECT json_agg(json_build_object('skuId', sz."skuId", 'size', sz."sizeLabel", 'pairs', sz.q) ORDER BY sz."sortOrder", sz."sizeLabel")
+      (SELECT json_agg(json_build_object('skuId', sz."skuId", 'size', sz."sizeLabel", 'pairs', sz.q, 'made', sz.made) ORDER BY sz."sortOrder", sz."sizeLabel")
          FROM sz WHERE sz."articleId" = v.id) AS sizes,
       (SELECT coalesce(sum(sz.q * mrp.mrp), 0) FROM sz JOIN mrp ON mrp."skuId" = sz."skuId" WHERE sz."articleId" = v.id AND sz.q > 0) AS value,
       (SELECT coalesce(sum(sz.q), 0) FROM sz LEFT JOIN mrp ON mrp."skuId" = sz."skuId" WHERE sz."articleId" = v.id AND sz.q > 0 AND mrp.mrp IS NULL)::int AS unvalued
-    FROM v ORDER BY v.hit, v."artName", v."artCode", v.color, v.id`)
-  return { rows: r.rows.map(toVariant), total: Number(r.rows[0]?.total ?? 0) }
+    FROM v ORDER BY ${madeOn ? sql`v.made DESC, ` : sql``}v.hit, v."artName", v."artCode", v.color, v.id`)
+  const rows = r.rows.map(toVariant)
+  return madeOn ? { rows, total: Number(r.rows[0]?.total ?? 0), madeTotal: Number(r.rows[0]?.madeTotal ?? 0) } : { rows, total: Number(r.rows[0]?.total ?? 0) }
 }
 
 function toVariant(x: Record<string, unknown>): StockVariant {
@@ -145,8 +164,9 @@ function toVariant(x: Record<string, unknown>): StockVariant {
     pairs: Number(x.pairs ?? 0),
     value: Math.round(Number(x.value ?? 0) * 100) / 100,
     unvaluedPairs: Number(x.unvalued ?? 0),
-    sizes: ((x.sizes as StockSize[] | null) ?? []).map((s) => ({ skuId: Number(s.skuId), size: String(s.size), pairs: Number(s.pairs) })),
+    sizes: ((x.sizes as StockSize[] | null) ?? []).map((s) => ({ skuId: Number(s.skuId), size: String(s.size), pairs: Number(s.pairs), ...(s.made != null ? { made: Number(s.made) } : {}) })),
     lastMovementAt: x.at ? new Date(x.at as string).toISOString() : null,
+    ...(x.made != null ? { made: Number(x.made) } : {}),
   }
 }
 
@@ -199,6 +219,14 @@ export interface Movement {
   userName: string
   reason: string | null
   mrp: number | null
+  /**
+   * Manufacturing date from the label behind the movement: 'YYYY-MM' (box label, MMYY) or
+   * 'YYYY-MM-DD' (carton label date, which the owner calls MFG DATE). Null when there is no label
+   * (hand count, correction, undo …).
+   */
+  made: string | null
+  /** Supplier invoice no. (RV…) of a carton received in Purchases; the bill reference when it has none. */
+  billRef: string | null
   /** A correction that has not been undone yet. */
   canUndo: boolean
   undone: boolean
@@ -246,13 +274,18 @@ export async function listMovements(db: DbOrTx, f: MovementFilters): Promise<{ r
   const r = await db.execute<Record<string, unknown>>(sql`
     SELECT m.id, m."createdAt", m."skuId", m.quantity, m."movementType", m.provenance, m.reason, m."sourceType",
            s."sizeLabel", s."articleId", a."artName", a."artCode", a.color, a."colorCode",
-           coalesce(u.name, e."userName", '') AS "userName", e.mrp,
+           coalesce(u.name, e."userName", '') AS "userName", coalesce(e.mrp, bs.mrp, cr.mrp) AS mrp,
+           e."mfgYear", e."mfgMonth", bs."rawInput" AS "boxRaw", cr."rawInput" AS "cartonRaw", coalesce(nullif(pb."invoiceNo", ''), pb."refNo") AS "billRef",
            EXISTS (SELECT 1 FROM stock_movements r WHERE r."reversalOfId" = m.id) AS undone
     FROM stock_movements m
     JOIN article_sizes s ON s.id = m."skuId"
     JOIN articles a ON a.id = s."articleId"
     LEFT JOIN "user" u ON u.id = m."userId"
     LEFT JOIN scan_events e ON m."sourceType" = 'scan_event' AND e.id::text = m."sourceId"
+    -- Billed box / carton behind the movement: CASE keeps the cast away from other source ids.
+    LEFT JOIN bill_scans bs ON bs.id = CASE WHEN m."sourceType" = 'bill_scan' AND m."sourceId" ~ '^[0-9]+$' THEN m."sourceId"::bigint END
+    LEFT JOIN carton_receipts cr ON cr.id = CASE WHEN m."sourceType" = 'carton_receipt' AND m."sourceId" ~ '^[0-9]+$' THEN m."sourceId"::bigint END
+    LEFT JOIN purchase_bills pb ON pb.id = cr."billId"
     WHERE ${sql.join(conds, sql` AND `)}
     ORDER BY m.id DESC
     LIMIT ${limit + 1}`)
@@ -266,10 +299,28 @@ export async function listMovements(db: DbOrTx, f: MovementFilters): Promise<{ r
       color: String(x.color ?? ''), colorCode: String(x.colorCode ?? ''), size: String(x.sizeLabel ?? ''),
       quantity: Number(x.quantity), kind, movementType: type, provenance: String(x.provenance),
       userName: String(x.userName ?? ''), reason: (x.reason as string) ?? null, mrp: x.mrp != null ? Number(x.mrp) : null,
+      made: madeOf(x), billRef: (x.billRef as string | null) ?? null,
       canUndo: kind === 'correction' && x.sourceType === 'adjustment' && !undone, undone,
     }
   })
   return { rows, hasMore: r.rows.length > limit }
+}
+
+/** Made date of a movement row: stored on the box scan, else read from the billed box or carton label. */
+export function madeOf(x: Record<string, unknown>): string | null {
+  const ym = (y: unknown, m: unknown) => (Number(y) > 2000 && Number(m) >= 1 && Number(m) <= 12 ? `${Number(y)}-${String(Number(m)).padStart(2, '0')}` : null)
+  if (x.mfgYear != null) return ym(x.mfgYear, x.mfgMonth)
+  if (typeof x.boxRaw === 'string') {
+    const f = parseQr(x.boxRaw).fields
+    return ym(f.mfgYear?.value, f.mfgMonth?.value)
+  }
+  if (typeof x.cartonRaw === 'string') {
+    // A manual carton (damaged label) stores the one box scanned instead: its month.
+    const f = parseQr(x.cartonRaw).fields
+    const d = f.cartonDate?.value
+    return d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : ym(f.mfgYear?.value, f.mfgMonth?.value)
+  }
+  return null
 }
 
 /** Pairs on hand of one SKU at one location, all provenances. */

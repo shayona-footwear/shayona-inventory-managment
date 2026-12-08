@@ -6,6 +6,7 @@ import { createHarness, harnessEnabled, type Harness } from './_harness'
 import { recordBoxScan } from '../../lib/inventory/scan-service'
 import { addDraftScan, createDraft, generateDirectBill } from '../../lib/billing/bill-stock'
 import { inventoryInsights } from '../../lib/inventory/insights'
+import { listStock } from '../../lib/inventory/stock-queries'
 import type { Actor } from '../../lib/db/types'
 
 // Box label: article(…) colour(4) size(4) - MMYY + plant/line - MRP - … - serial. MMYY = manufacturing month.
@@ -53,6 +54,9 @@ describe('inventory overview: old, cut size, idle, movers, reorder (integration)
     // Old stock: 5 pairs of PUG200G made Jul 2024; sold boxes are not counted.
     assert.equal(x.old.totals.old, 5)
     assert.deepEqual(x.old.rows.map((r) => [r.artCode, r.bands.old]), [['PUG200G', 5]])
+    // Per size: old pairs add up to the row's old total and never exceed the size's stock.
+    assert.equal(x.old.rows[0].sizes.reduce((n, s) => n + s.old, 0), 5)
+    assert.ok(x.old.rows[0].sizes.every((s) => s.old <= Math.max(0, s.pairs)))
     assert.equal(x.old.totals.lt6, 16 - 6 + 8)
     // Cut size: PUG105G sizes 8/9 have 1 left vs 4 (≤ half); PUG200G has 7 at 1 of 4 and 8/9 missing.
     const cut = new Map(x.cut.rows.map((r) => [r.artCode, r]))
@@ -69,4 +73,22 @@ describe('inventory overview: old, cut size, idle, movers, reorder (integration)
     // Size mix: 8 and 9 are all the sales but a small share of stock → selling ahead.
     assert.deepEqual(x.sizes.filter((s) => s.ahead).map((s) => s.key), ['8', '9'])
   })
+
+  test('Stock → Made from / up to: pairs in stock by the made month on the box; billed boxes are not counted', async () => {
+    const made = (madeFrom?: string, madeTo?: string) => listStock(h.db, { madeFrom, madeTo })
+    const jul24 = await made('2024-07', '2024-07')
+    assert.equal(jul24.madeTotal, 5)
+    assert.deepEqual(jul24.rows.map((r) => [r.artCode, r.made, r.sizes.map((s) => s.made)]), [['PUG200G', 5, [4, 1, 0, 0]]])
+    assert.equal((await made(undefined, '2024-12')).madeTotal, 5)
+    // Jul 2026 onwards: PUG105G 16 made − 6 billed = 10, PUG300G 8; most made first.
+    const later = await made('2026-07')
+    assert.deepEqual(later.rows.map((r) => [r.artCode, r.made, r.pairs]), [['PUG105G', 10, 10], ['PUG300G', 8, 8]])
+    assert.equal(later.total, 2)
+    const none = await made('2025-01', '2025-12')
+    assert.deepEqual([none.total, none.madeTotal, none.rows.length], [0, 0, 0])
+    // Without months nothing changes: no made figures.
+    assert.ok((await listStock(h.db, {})).rows.every((r) => r.made === undefined))
+    await assert.rejects(listStock(h.db, { madeFrom: '2024-13' }), /month/)
+  })
+
 })

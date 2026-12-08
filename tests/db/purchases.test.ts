@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm'
 import { createHarness, harnessEnabled, type Harness } from './_harness'
 import { recordBoxScan, voidScanEvent } from '../../lib/inventory/scan-service'
 import { addDraftScan, createDraft, generateDirectBill } from '../../lib/billing/bill-stock'
+import { listMovements, listStock } from '../../lib/inventory/stock-queries'
 import { billDetail, cancelBill, expectedStock, listBills, purchaseSummary, receiveCarton, saveBill, setLineAssortment, voidCartonReceipt } from '../../lib/purchases/store'
 // Rule under test: a carton adds stock only when received; otherwise it is checked against the bill only.
 import type { ParsedBill } from '../../lib/purchases/relaxo-bill'
@@ -83,6 +84,14 @@ describe('purchases: expected stock, carton receiving (integration)', { skip: !h
     assert.equal(r1.status, 'received')
     assert.ok(r1.status === 'received' && r1.match === 'matched' && r1.posted && r1.postedPairs === 30 && r1.lineReceived === 1)
     assert.deepEqual(await Promise.all(['6', '7', '10'].map((s) => bal(s, 'carton'))), [6, 6, 6])
+    // Movements show the carton's MFG (label date 01092026) and its bill.
+    const mv = (await listMovements(h.db, { kind: 'received' })).rows
+    assert.ok(mv.length >= 5 && mv.every((m) => m.made === '2026-09-01' && m.billRef === 'RV0000000009' && m.movementType === 'receipt'), JSON.stringify(mv[0]))
+    // Stock → Made: the sealed carton's pairs count by the carton date (Sep 2026), per size.
+    const sep = await listStock(h.db, { madeFrom: '2026-09', madeTo: '2026-09' })
+    assert.equal(sep.madeTotal, 30)
+    assert.deepEqual(sep.rows.map((r) => [r.artCode, r.made]), [['PUG105G', 30]])
+    assert.equal((await listStock(h.db, { madeTo: '2026-08' })).total, 0)
     assert.equal((await receive(carton('PUG105G', 'BRBR', '0610', '1000000001'))).status, 'duplicate')
     assert.equal((await receive(BOX_7)).status, 'rejected')
     const unknown = await receive(carton('PUG105G', 'TNTN', '0610', '1000000002'))
@@ -126,6 +135,10 @@ describe('purchases: expected stock, carton receiving (integration)', { skip: !h
     const r = await recordBoxScan(h.db, wh, { clientEventId: randomUUID(), rawInput: BOX_7 })
     assert.equal(r.status, 'saved')
     assert.deepEqual([await bal('7', 'carton'), await bal('7', 'scanned')], [before7 - 1, 1])
+    // Made: the box counts once, by its own month (Jul 2026); its carton (Sep 2026) is one pair less.
+    const size7 = async (madeFrom: string, madeTo?: string) => (await listStock(h.db, { madeFrom, madeTo, code: 'PUG105G' })).rows
+      .flatMap((v) => v.sizes).filter((s) => s.size === '7').reduce((n, s) => n + (s.made ?? 0), 0)
+    assert.deepEqual([await size7('2026-07', '2026-07'), await size7('2026-09', '2026-09'), await size7('2000-01')], [1, before7 - 1, before7])
     if (r.status === 'saved') await voidScanEvent(h.db, admin, { eventId: r.event.id, reason: 'test undo', canVoidAny: true })
     assert.deepEqual([await bal('7', 'carton'), await bal('7', 'scanned')], [before7, 0])
     assert.equal(await mismatches(), 0)
