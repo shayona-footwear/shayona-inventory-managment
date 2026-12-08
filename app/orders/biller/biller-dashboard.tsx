@@ -33,8 +33,8 @@ import { amountsFromLines, formatRs, type BillAmounts } from '@/lib/billing/bill
 import { MAX_BUNDLES, MAX_CARTONS, cleanBundles, cleanCartons } from '@/lib/billing/bundles'
 import { useUrlScreen } from '@/lib/use-url-screen'
 
-// Two tabs (owner, 23 Nov 2026): Bills (orders to bill, incl. orders the admin sent straight to
-// billing) and Receipts. A bill without an order opens from the Direct bill button in the corner
+// Two tabs (owner, 23 Nov 2026): Bills (orders to bill: every open order since the Picker tab went,
+// 7 Dec 2026, plus orders the admin sent straight to billing) and Receipts. A bill without an order opens from the Direct bill button in the corner
 // (view 'emergency', kept mounted so its scans survive switching back and forth).
 const BILLER_TABS: { value: BillerTab; label: string }[] = [
   { value: 'verify', label: 'Bills' }, { value: 'generated', label: 'Receipts' },
@@ -52,6 +52,11 @@ interface BillerOrder {
   shopkeeperPhone: string | null
   shopkeeperAddress: string | null
   status: string
+  /** When the salesman placed it (open orders show it). */
+  orderedAt?: Date | null
+  /** The order note and who ordered it (Bills list, like the Orders list). */
+  notes?: string | null
+  salesmanName?: string | null
   packedAt: Date | null
   billedAt: Date | null
   billerId: string | null
@@ -164,7 +169,11 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
   // A Direct bill sent by an admin (isEmergency): billed on the Direct Billing screen, as ⚡ on the
   // Orders list does (owner, 27 Nov 2026: the old scan window was the old version).
   const [directOrder, setDirectOrder] = useState<BillerOrder | null>(null)
-  const openOrder = (o: BillerOrder) => (o.isEmergency ? setDirectOrder(o) : openScanner(o))
+  // Bills list search (owner, 7 Dec 2026: every open order is listed now): shop or order number.
+  const [billSearch, setBillSearch] = useState('')
+  // Open orders (pending / assigned; no Picker tab since 7 Dec 2026) are billed there too: scan the
+  // boxes against the order, choose who picked it. Only an order a picker packed uses the old scanner.
+  const openOrder = (o: BillerOrder) => (o.isEmergency || o.status !== 'packed' ? setDirectOrder(o) : openScanner(o))
   // Bill type of the bill being made (owner, 23 Nov 2026): starts from the retailer, changeable here.
   const [billType, setBillType] = useState<TaxType>('intra_state')
   // Bill discount / GST typed on this bill (owner, 24 Nov 2026); empty = the Master defaults.
@@ -1130,7 +1139,14 @@ Why is it cancelled?`)
   })()
 
   // ── Derived lists ────────────────────────────────────────────────────────────
-  const verifyOrders = orders.filter(o => o.status === 'packed')
+  // To bill: open orders and packed ones, newest first (pending orders have no packed time).
+  const when = (o: BillerOrder) => new Date(o.packedAt ?? o.orderedAt ?? 0).getTime()
+  const verifyOrders = orders.filter(o => o.status === 'packed' || o.status === 'pending' || o.status === 'assigned')
+    .sort((a, b) => when(b) - when(a) || b.id - a.id)
+  // Every word typed must be in the shop name or the order number.
+  const billWords = billSearch.toLowerCase().split(/\s+/).filter(Boolean)
+  const shownBills = billWords.length === 0 ? verifyOrders
+    : verifyOrders.filter(o => { const t = `${o.shopkeeperName} ${o.orderNumber}`.toLowerCase(); return billWords.every(w => t.includes(w)) })
   // Newest bill first (owner, 24 Nov 2026).
   const billedOrders = orders.filter(o => o.status === 'billed')
     .sort((a, b) => (b.billedAt ? new Date(b.billedAt).getTime() : 0) - (a.billedAt ? new Date(a.billedAt).getTime() : 0) || b.id - a.id)
@@ -1157,7 +1173,7 @@ Why is it cancelled?`)
         {/* Counts are hidden while making a direct bill: only the bill matters then (owner, 21 Nov 2026). */}
         <div className={`grid grid-cols-4 gap-3 mb-6 ${activeTab === 'emergency' ? 'hidden' : ''}`}>
           <StatCard label="Total"     value={counts.total} />
-          <StatCard label="To Verify" value={counts.packed}  color="text-purple-600 dark:text-purple-400" />
+          <StatCard label="To bill"   value={counts.packed}  color="text-purple-600 dark:text-purple-400" />
           <StatCard label="Billed"    value={counts.billed}  color="text-blue-600 dark:text-blue-400" />
           <StatCard label="My Bills"  value={counts.myBills} color="text-blue-600 dark:text-blue-400" />
         </div>
@@ -1203,48 +1219,65 @@ Why is it cancelled?`)
         )}
 
         {/* ── Bills tab (orders to bill) ── */}
+        {/* Compact rows like Orders → Salesman (owner, 7 Dec 2026): shop, order no · date · salesman,
+            note, status, and ⚡ to bill. The row itself opens the order details. */}
         {activeTab === 'verify' && (
-          <div ref={verifyListRef} className="space-y-3">
-            {verifyOrders.length === 0 && (
-              <div className="text-center py-12 text-muted-foreground text-sm">No orders to bill 🎉</div>
+          <div className="space-y-3">
+            {verifyOrders.length > 0 && (
+              <div className="relative">
+                <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                </svg>
+                <input type="search" data-list-search value={billSearch} onChange={e => setBillSearch(e.target.value)} aria-label="Search orders to bill"
+                  placeholder="Shop or order number"
+                  className="h-10 w-full rounded-xl border border-border bg-background pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
+              </div>
             )}
-            {verifyOrders.map(order => {
-              const isProcessing = isPending && activeId === order.id
-              return (
-                <div
-                  key={order.id}
-                  data-list-row
-                  onClick={() => handleViewOrder(order)}
-                  className="w-full text-left rounded-xl border border-border bg-card p-4 hover:bg-muted/30 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-start justify-between gap-2 mb-3">
-                    <div className="min-w-0">
-                      <button type="button" data-row-open onClick={e => { e.stopPropagation(); handleViewOrder(order) }} className="rounded text-left font-medium text-sm hover:underline">{order.shopkeeperName}</button>
-                      <p className="font-mono text-xs text-muted-foreground mt-0.5">{order.orderNumber}</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {order.isEmergency && <DirectBillBadge />}
-                      <StatusPill status={order.status} />
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs text-muted-foreground">{order.isEmergency ? 'Sent to billing' : 'Packed'}: {fmt(order.packedAt)}</p>
-                    </div>
-                    <div onClick={e => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        onClick={() => openOrder(order)}
-                        disabled={isProcessing}
-                        className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
-                      >
-                        {isProcessing ? '…' : order.isEmergency ? 'Direct bill' : 'Scan Items'}
+            <div ref={verifyListRef} className="space-y-2">
+              {verifyOrders.length === 0 && (
+                <div className="text-center py-12 text-muted-foreground text-sm">No orders to bill 🎉</div>
+              )}
+              {verifyOrders.length > 0 && shownBills.length === 0 && (
+                <div className="text-center py-8 text-muted-foreground text-sm">No order matches this search.</div>
+              )}
+              {shownBills.map(order => {
+                const isProcessing = isPending && activeId === order.id
+                const scanOld = order.status === 'packed' && !order.isEmergency
+                return (
+                  <div key={order.id} data-list-row className="flex items-stretch rounded-xl border border-border bg-card">
+                    <button
+                      type="button"
+                      data-row-open
+                      onClick={() => handleViewOrder(order)}
+                      className="min-w-0 flex-1 text-left rounded-xl px-3.5 py-3 hover:bg-muted/30 active:bg-muted/50 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="min-w-0 flex-1 truncate font-semibold text-sm text-foreground">{order.shopkeeperName}</p>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {order.isEmergency && <DirectBillBadge />}
+                          <StatusPill status={order.status} />
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-x-2 gap-y-0.5 flex-wrap text-xs text-muted-foreground">
+                        <span className="font-mono" data-no-translate>{order.orderNumber}</span>
+                        <span aria-hidden>·</span>
+                        <span>{order.status === 'packed' ? fmt(order.packedAt) : fmt(order.orderedAt ?? null)}</span>
+                        {order.salesmanName && <span className="truncate">{`· ${order.salesmanName}`}</span>}
+                      </div>
+                      {order.notes && <p className="mt-1 line-clamp-1 text-xs italic text-muted-foreground">{order.notes}</p>}
+                    </button>
+                    <div className="flex shrink-0 items-center py-2 pr-2.5">
+                      <button type="button" onClick={() => openOrder(order)} disabled={isProcessing}
+                        title={scanOld ? 'Scan items' : 'Bill this order'}
+                        aria-label={`${scanOld ? 'Scan items for' : 'Bill'} ${order.orderNumber}`}
+                        className="flex h-9 w-9 items-center justify-center rounded-lg border border-amber-300 bg-amber-50 text-base text-amber-700 hover:bg-amber-100 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300 dark:hover:bg-amber-950/60">
+                        {isProcessing ? '…' : <span aria-hidden>⚡</span>}
                       </button>
                     </div>
                   </div>
-                </div>
-              )
-            })}
+                )
+              })}
+            </div>
           </div>
         )}
 
@@ -1690,14 +1723,14 @@ Why is it cancelled?`)
                 return <BillDetailCard lines={detailBill.lines} lineDiscPct={detailBill.lineDiscPct} amounts={detailBill.amounts} unpaidPaise={detailBill.unpaidPaise} />
               })()}
 
-              {detailOrder.status === 'packed' && (
+              {['packed', 'pending', 'assigned'].includes(detailOrder.status) && (
                 <button
                   type="button"
                   disabled={isPending && activeId === detailOrder.id}
                   onClick={() => { const o = detailOrder; setDetailOrder(null); openOrder(o) }}
                   className="w-full rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
                 >
-                  Scan Items
+                  {detailOrder.status === 'packed' && !detailOrder.isEmergency ? 'Scan Items' : 'Bill'}
                 </button>
               )}
 
@@ -1828,7 +1861,7 @@ Why is it cancelled?`)
               embedded
               onBillGenerated={(res) => {
                 const id = directOrder.id
-                setOrders(prev => prev.map(o => o.id === id ? { ...o, status: 'billed', billNo: res.billNo, billerId: currentBillerId, billedAt: new Date(res.billedAt) } : o))
+                setOrders(prev => prev.map(o => o.id === id ? { ...o, status: 'billed', isEmergency: true, billNo: res.billNo, billerId: currentBillerId, billedAt: new Date(res.billedAt) } : o))
                 setDirectOrder(null)
                 showMsg('ok', `${res.orderNumber} billed · bill ${res.billNo}`)
                 setActiveTab('generated')

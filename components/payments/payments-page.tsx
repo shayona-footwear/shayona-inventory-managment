@@ -61,7 +61,8 @@ export function PaymentsPage({ userId, initialOutstanding, parties, banks = [], 
   initialOutstanding: OutstandingPage | null; parties: PartyChoice[]; banks?: BankAccount[]; canRecord: boolean; canCollect: boolean
 }) {
   const tabs = canRecord ? OFFICE_TABS : SALESMAN_TABS
-  const [tab, setTab] = useHashTab(tabs, tabs[0])
+  // Opens on Collections for everyone (owner, 7 Dec 2026); a #hash in the link still picks another tab.
+  const [tab, setTab] = useHashTab(tabs, 'collections')
   useTabKeys(tabs.map((t) => ({ value: t, label: LABEL[t] })), setTab, { group: 'Payments tabs' })
   const [recordFor, setRecordFor] = useState<{ partyId: string | null } | null>(null)
   const [collecting, setCollecting] = useState(false)
