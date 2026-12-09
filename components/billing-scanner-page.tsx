@@ -19,7 +19,7 @@ import { PageNav } from '@/components/page-nav'
 import { NewArticleDialog } from '@/components/scanner/new-article-dialog'
 import {
   discardDirectBillDraft, generateDirectBillFromDraft, getOpenDirectBillDrafts, getOpenOrdersForParty, openAdminBillEditor, openDirectBillDraft, openDirectBillForOrder,
-  removeFromDirectBill, saveAdminBillEditor, saveDirectBillDraft, scanIntoDirectBill, startDirectBillDraft,
+  moveDirectBillToOrder, removeFromDirectBill, saveAdminBillEditor, saveDirectBillDraft, scanIntoDirectBill, startDirectBillDraft,
 } from '@/app/actions/billing'
 import type { DraftDetail, DraftHeader, DraftSummary, GeneratedBill, MasterMatch, OrderForDirectBill } from '@/lib/billing/bill-stock'
 import type { AdminEditedBill, BillEditInfo } from '@/lib/billing/admin-edit-bill'
@@ -315,6 +315,11 @@ interface Props {
    */
   orderId?: number
   /**
+   * Direct Billing: "Bill on ORD-…" opens the order's own billing screen (owner, 9 Dec 2026) — the
+   * boxes scanned here move onto the order first. Without it the button only marks the bill for the order.
+   */
+  onOpenOrder?: (order: { id: number; orderNumber: string; shopkeeperName: string }) => void
+  /**
    * Admin Edit bill (owner, 1 Dec 2026): a billed bill opened here with everything on it. Boxes scanned
    * are reserved at once; boxes taken off and other changes apply only on "Save changes".
    */
@@ -326,7 +331,7 @@ interface Props {
 
 // ── Main Component ─────────────────────────────────────────────────────────────
 
-export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pickers = [], rateDefaults = DEFAULT_BILL_RATES, embedded, orderId, editOrderId, onBillEdited, onEditDiscarded }: Props) {
+export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pickers = [], rateDefaults = DEFAULT_BILL_RATES, embedded, orderId, onOpenOrder, editOrderId, onBillEdited, onEditDiscarded }: Props) {
   const forOrder = orderId != null
   const isEdit = editOrderId != null
 
@@ -1211,6 +1216,36 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   }
   const canSaveDraft = directBill && !forOrder && (billLines.length > 0 || selectedVendor != null) && pendingScans === 0 && !isSaving && !savingDraft
 
+  /**
+   * "Bill on ORD-…" (owner, 9 Dec 2026): open the order's billing screen. The boxes and hand pairs on
+   * this bill go with it (the draft becomes the order's); this screen starts empty again.
+   * 1 request (+1 if a header change was waiting), then the order screen loads as usual.
+   */
+  const [openingOrderId, setOpeningOrderId] = useState<number | null>(null)
+  async function openOnOrder(o: OpenPartyOrder) {
+    if (!onOpenOrder || !partyId || !selectedVendor) return
+    if (pendingScans > 0) { showWarning('Still saving scans — try again in a moment.'); return }
+    setOpeningOrderId(o.id)
+    try {
+      const header = unsavedHeaderRef.current
+      if (header) {
+        const id = await ensureDraft()
+        await saveDirectBillDraft(id, header)
+        unsavedHeaderRef.current = null
+      } else if (draftPromiseRef.current && !draftIdRef.current) {
+        await draftPromiseRef.current
+      }
+      if (draftIdRef.current) await moveDirectBillToOrder(draftIdRef.current, o.id, partyId)
+      const party = selectedVendor.name
+      resetLocal()
+      onOpenOrder({ id: o.id, orderNumber: o.orderNumber, shopkeeperName: party })
+    } catch (e) {
+      showError(`Could not open ${o.orderNumber}: ${errMsg(e)}`)
+    } finally {
+      setOpeningOrderId(null)
+    }
+  }
+
   const totalQty   = billLines.reduce((s, l) => s + l.qty, 0)
   // Same arithmetic as the saved and printed bill (lib/billing/bill-totals.ts), for the chosen bill type.
   const walkDiscNum = Math.round(Number(walkDisc) * 100) / 100
@@ -1363,6 +1398,11 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                       </span>
                       {o.boxesElsewhere > 0 ? (
                         <span className="text-xs">Being billed on another screen ({o.boxesElsewhere} box(es))</span>
+                      ) : onOpenOrder ? (
+                        <button type="button" onClick={() => void openOnOrder(o)} disabled={openingOrderId != null || pendingScans > 0}
+                          className="h-9 shrink-0 rounded-lg border border-amber-500 bg-background px-3 text-xs font-semibold hover:bg-amber-100 disabled:opacity-60 dark:hover:bg-amber-900/40">
+                          {openingOrderId === o.id ? `Opening ${o.orderNumber}…` : `Bill on ${o.orderNumber}`}
+                        </button>
                       ) : (
                         <button type="button" aria-pressed={on} onClick={() => setMatchOrderId(on ? null : o.id)}
                           className={`h-9 shrink-0 rounded-lg border px-3 text-xs font-semibold ${on ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-amber-500 bg-background hover:bg-amber-100 dark:hover:bg-amber-900/40'}`}>
@@ -1373,7 +1413,9 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                   )
                 })}
                 <p className="text-xs opacity-80">
-                  {matchOrderId != null
+                  {onOpenOrder
+                    ? 'Bill on the order if these goods are for it — the order\'s billing screen opens and boxes scanned here go with it. Otherwise the order stays open and may be picked again.'
+                    : matchOrderId != null
                     ? 'This bill closes the order: it gets the order\'s number, and pairs that did not come stay marked on it.'
                     : 'Bill on the order if these goods are for it — otherwise the order stays open and may be picked again.'}
                 </p>

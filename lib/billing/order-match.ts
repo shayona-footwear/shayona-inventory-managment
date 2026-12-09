@@ -16,7 +16,7 @@
 // order; afterwards, at least one article on both.
 
 import { sql } from 'drizzle-orm'
-import type { Actor, DbOrTx, Tx } from '@/lib/db/types'
+import type { Actor, Db, DbOrTx, Tx } from '@/lib/db/types'
 import { audit } from '@/lib/audit'
 import { readBoxLabel } from './box-label'
 import { matchBoxesToOrder } from './order-receipt'
@@ -104,6 +104,25 @@ export async function claimOrderForDraft(tx: Tx, actor: Actor, draftId: number, 
   }
   await tx.execute(sql`UPDATE direct_bill_drafts SET "orderId" = ${orderId}, "updatedAt" = now() WHERE id = ${draftId} AND status = 'open'`)
   await audit(tx, { actor, action: 'direct_bill.matched_order', entityType: 'order', entityId: orderId, after: { orderNumber: o.orderNumber, draftId, when: 'billing' } })
+}
+
+/**
+ * Direct Billing → "Bill on ORD-…" (owner, 9 Dec 2026): the order's own billing screen opens (order
+ * check, size / colour changes) and the boxes already scanned here go with it. The draft is tied to
+ * the order now, under the same rules as claimOrderForDraft; the order screen then finds it as the
+ * order's open draft. One transaction, 4–6 statements.
+ */
+export async function moveDraftToOrder(db: Db, actor: Actor, draftId: number, orderId: number, retailerId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [d] = (await tx.execute<{ status: string; orderId: number | null }>(sql`
+      SELECT status, "orderId" FROM direct_bill_drafts WHERE id = ${draftId} FOR UPDATE`)).rows
+    if (!d || d.status !== 'open') throw new Error('This draft was already generated or discarded.')
+    if (d.orderId != null) {
+      if (Number(d.orderId) === orderId) return
+      throw new Error('This bill is already on another order.')
+    }
+    await claimOrderForDraft(tx, actor, draftId, orderId, retailerId)
+  })
 }
 
 /** A Direct bill an order can be matched to (afterwards). */

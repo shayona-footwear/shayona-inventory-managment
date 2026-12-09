@@ -1291,6 +1291,11 @@ Why is it cancelled?`)
                 pickers={pickers}
                 rateDefaults={billTemplate ? templateRates(billTemplate) : undefined}
                 embedded
+                // "Bill on ORD-…" opens the order's billing screen (owner, 9 Dec 2026), as on the Bills tab.
+                onOpenOrder={(o) => setDirectOrder(orders.find(x => x.id === o.id) ?? {
+                  id: o.id, orderNumber: o.orderNumber, shopkeeperName: o.shopkeeperName, shopkeeperPhone: null, shopkeeperAddress: null,
+                  status: 'pending', packedAt: null, billedAt: null, billerId: null, salesmanId: null, isEmergency: false,
+                })}
                 onBillGenerated={(data) => {
                   const newOrder: BillerOrder = {
                     id:                data.id,
@@ -1861,7 +1866,9 @@ Why is it cancelled?`)
               embedded
               onBillGenerated={(res) => {
                 const id = directOrder.id
-                setOrders(prev => prev.map(o => o.id === id ? { ...o, status: 'billed', isEmergency: true, billNo: res.billNo, billerId: currentBillerId, billedAt: new Date(res.billedAt) } : o))
+                const billed = { status: 'billed', isEmergency: true, billNo: res.billNo, billerId: currentBillerId ?? null, billedAt: new Date(res.billedAt) }
+                // An order opened from Direct Billing may not be in this list yet: it is added.
+                setOrders(prev => prev.some(o => o.id === id) ? prev.map(o => o.id === id ? { ...o, ...billed } : o) : [{ ...directOrder, ...billed }, ...prev])
                 setDirectOrder(null)
                 showMsg('ok', `${res.orderNumber} billed · bill ${res.billNo}`)
                 setActiveTab('generated')

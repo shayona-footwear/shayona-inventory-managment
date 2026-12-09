@@ -6,8 +6,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { createHarness, harnessEnabled, type Harness } from './_harness'
-import { addDraftScan, createDraft, generateDirectBill, saveDraftHeader } from '../../lib/billing/bill-stock'
-import { directBillsForOrder, matchOrderToDirectBill, openOrdersForParty } from '../../lib/billing/order-match'
+import { addDraftScan, createDraft, generateDirectBill, loadDraft, openOrderDraft, saveDraftHeader } from '../../lib/billing/bill-stock'
+import { directBillsForOrder, matchOrderToDirectBill, moveDraftToOrder, openOrdersForParty } from '../../lib/billing/order-match'
 import type { Actor } from '../../lib/db/types'
 
 // Real labels: PUG-N42 White, MRP 339.50 — size 6 (several boxes) and size 8.
@@ -118,5 +118,26 @@ describe('direct bill ↔ salesman order matching (integration)', { skip: !harne
     await h.db.execute(sql`UPDATE orders SET "billedAt" = now() - interval '8 days' WHERE id = ${bill.id}`)
     await h.db.execute(sql`UPDATE orders SET "orderedAt" = now() - interval '8 days 1 hour' WHERE id = ${fresh}`)
     assert.deepEqual(await directBillsForOrder(h.db, fresh), [])
+  })
+
+  test('"Bill on ORD-…" opens the order\'s screen: the scanned boxes move onto the order; other parties refused', async () => {
+    const m1 = await order('ORD-M1', 'Test Shop', { retailerId: 'V901' })
+    const other = await order('ORD-M2', 'Other Shop', { retailerId: 'V902' })
+    const d = await draftWith('Test Shop', [box6('MD001'), box6('MD002')])
+    await assert.rejects(moveDraftToOrder(h.db, admin, d, other, 'V901'), /another party/)
+    // The order's own draft, opened earlier and left empty, is closed; this one becomes the order's.
+    const empty = (await openOrderDraft(h.db, admin, m1)).draftId
+    await moveDraftToOrder(h.db, admin, d, m1, 'V901')
+    await moveDraftToOrder(h.db, admin, d, m1, 'V901') // a second tap: nothing changes
+    assert.equal((await openOrderDraft(h.db, admin, m1)).draftId, d)
+    assert.equal((await loadDraft(h.db, d)).scans.length, 2)
+    const [e] = await q<{ status: string }>(sql`SELECT status FROM direct_bill_drafts WHERE id = ${empty}`)
+    assert.equal(e.status, 'discarded')
+    assert.equal((await openOrdersForParty(h.db, 'V901')).find((o) => o.id === m1)?.boxesElsewhere, 2)
+    await assert.rejects(moveDraftToOrder(h.db, admin, d, other, 'V902'), /another order/)
+    // Billing it bills the order itself.
+    const bill = await generateDirectBill(h.db, admin, d, { shopkeeperName: 'Test Shop' }, { pickerId: 'u-admin' })
+    assert.deepEqual([bill.id, bill.orderNumber], [m1, 'ORD-M1'])
+    await assert.rejects(moveDraftToOrder(h.db, admin, d, m1, 'V901'), /already generated/)
   })
 })

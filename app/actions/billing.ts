@@ -7,7 +7,7 @@ import { applyAdvance } from '@/lib/payments/payments'
 import type { BillTotalsPaise } from '@/lib/billing/bill-totals'
 import { recordReceivedPairs } from '@/lib/billing/received-pairs'
 import { cleanBundles, cleanCartons } from '@/lib/billing/bundles'
-import { openOrdersForParty, type OpenPartyOrder } from '@/lib/billing/order-match'
+import { moveDraftToOrder, openOrdersForParty, type OpenPartyOrder } from '@/lib/billing/order-match'
 import { assertPickerChoice } from '@/lib/orders/pickers'
 import { editBillByScan, loadBillForEdit, type BillForEdit, type EditedBill } from '@/lib/billing/edit-bill'
 import { cancelOrderBill, restoreCancelledBill, type RestoredBill } from '@/lib/billing/cancel-bill'
@@ -87,6 +87,15 @@ export async function discardDirectBillDraft(draftId: number): Promise<void> {
 export async function getOpenOrdersForParty(retailerId: string): Promise<OpenPartyOrder[]> {
   await biller()
   return openOrdersForParty(db, String(retailerId ?? ''))
+}
+
+/**
+ * "Bill on ORD-…" opens the order's billing screen (owner, 9 Dec 2026): this Direct Billing draft,
+ * with its boxes, becomes the order's draft (same rules as billing on it). One transaction.
+ */
+export async function moveDirectBillToOrder(draftId: number, orderId: number, retailerId: string): Promise<void> {
+  const u = await biller()
+  await moveDraftToOrder(db, { id: u.id, name: u.name }, Math.floor(Number(draftId)), Math.floor(Number(orderId)), String(retailerId ?? ''))
 }
 
 /**
