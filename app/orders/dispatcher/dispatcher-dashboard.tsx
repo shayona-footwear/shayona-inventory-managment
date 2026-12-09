@@ -4,7 +4,7 @@ import { sizeWithCode } from '@/lib/orders/size-label'
 import { useRef, useState, useTransition } from 'react'
 import { useListKeys } from '@/lib/shortcuts/list'
 import { StatusPill, fmt, PageHeader } from '../_components/shared'
-import { markDelivered, getOrderWithItems } from '@/app/actions/orders'
+import { markDelivered, getDispatchDetail } from '@/app/actions/orders'
 import { PageNav } from '@/components/page-nav'
 import { DialogKeys } from '@/components/dialog-keys'
 import { PickupDialog, type Packages } from '@/components/orders/pickup-dialog'
@@ -42,8 +42,11 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
   // Order detail panel state
   const [detailOrder, setDetailOrder] = useState<DispatchOrder | null>(null)
   const [detailItems, setDetailItems] = useState<DetailItem[]>([])
+  // A direct bill made at the counter has no order lines, only bill lines (article, MRP, pairs).
+  const [detailBillLines, setDetailBillLines] = useState<{ id: number; artNumber: string; mrp: number; qty: number }[]>([])
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
+  const detailFor = useRef<number | null>(null)
 
   const counts = {
     active:         orders.length,
@@ -57,15 +60,19 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
   async function handleViewOrder(order: DispatchOrder) {
     setDetailOrder(order)
     setDetailItems([])
+    setDetailBillLines([])
     setDetailError('')
     setDetailLoading(true)
+    detailFor.current = order.id
     try {
-      const { items } = await getOrderWithItems(order.id)
+      const { items, billLines } = await getDispatchDetail(order.id)
+      if (detailFor.current !== order.id) return // another bill was opened meanwhile
       setDetailItems(items as DetailItem[])
+      setDetailBillLines(billLines)
     } catch (e: unknown) {
-      setDetailError(e instanceof Error ? e.message : 'Failed to load order details.')
+      if (detailFor.current === order.id) setDetailError(e instanceof Error ? e.message : 'Failed to load order details.')
     } finally {
-      setDetailLoading(false)
+      if (detailFor.current === order.id) setDetailLoading(false)
     }
   }
 
@@ -141,7 +148,7 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
   const q = search.trim().toLowerCase()
   const visible = orders.filter(o =>
     (effectiveView === 'ready' ? o.status === 'billed' : o.status === 'dispatched') &&
-    (!q || [o.shopkeeperName, o.orderNumber, o.area, o.city, o.shopkeeperAddress, o.deliveryAgentName, o.shopkeeperPhone]
+    (!q || [o.shopkeeperName, o.orderNumber, o.billNo, o.area, o.city, o.shopkeeperAddress, o.deliveryAgentName, o.shopkeeperPhone]
       .some(v => v?.toLowerCase().includes(q))))
   // Ready bills grouped by area (drivers go by area); out-for-delivery grouped by driver.
   const groups = (() => {
@@ -267,9 +274,10 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
                             {pk && <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-foreground">{pk}</span>}
                           </div>
                           <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                            {order.billNo && <span className="font-mono font-semibold text-foreground/80">{order.billNo} · </span>}
                             <span className="font-mono">{order.orderNumber}</span>
                             {place && place !== key ? ` · ${place}` : ''}
-                            {order.packedAt ? ` · ${fmt(order.packedAt)}` : ''}
+                            {(order.billedAt ?? order.packedAt) ? ` · ${fmt(order.billedAt ?? order.packedAt)}` : ''}
                             {order.shopkeeperPhone ? ` · ${order.shopkeeperPhone}` : ''}
                           </p>
                         </div>
@@ -325,7 +333,10 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
             <div className="sticky top-0 z-10 flex items-center justify-between px-5 py-4 bg-background border-b border-border">
               <div>
                 <p className="font-semibold text-sm text-foreground">{detailOrder.shopkeeperName}</p>
-                <p className="font-mono text-xs text-muted-foreground mt-0.5">{detailOrder.orderNumber}</p>
+                <p className="font-mono text-xs text-muted-foreground mt-0.5">
+                  {detailOrder.billNo && <span className="font-semibold text-foreground/80">Bill {detailOrder.billNo} · </span>}
+                  {detailOrder.orderNumber}
+                </p>
               </div>
               <button type="button" onClick={() => setDetailOrder(null)}
                 className="flex items-center justify-center w-8 h-8 rounded-lg hover:bg-muted transition-colors">
@@ -354,15 +365,42 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
                       <span className="text-foreground">{detailOrder.shopkeeperAddress}</span>
                     </>
                   )}
-                  <span className="text-muted-foreground">Packed</span>
-                  <span className="text-foreground">{fmt(detailOrder.packedAt)}</span>
+                  {detailOrder.billedAt && (
+                    <>
+                      <span className="text-muted-foreground">Billed</span>
+                      <span className="text-foreground">{fmt(detailOrder.billedAt)}</span>
+                    </>
+                  )}
+                  {detailOrder.packedAt && (
+                    <>
+                      <span className="text-muted-foreground">Packed</span>
+                      <span className="text-foreground">{fmt(detailOrder.packedAt)}</span>
+                    </>
+                  )}
+                  {packagesLabel(detailOrder.totalBundles, detailOrder.totalCartons) && (
+                    <>
+                      <span className="text-muted-foreground">Packages</span>
+                      <span className="font-semibold tabular-nums text-foreground">{packagesLabel(detailOrder.totalBundles, detailOrder.totalCartons)}</span>
+                    </>
+                  )}
+                  {detailOrder.status === 'dispatched' && detailOrder.deliveryAgentName && (
+                    <>
+                      <span className="text-muted-foreground">Driver</span>
+                      <span className="text-foreground">{detailOrder.deliveryAgentName}</span>
+                    </>
+                  )}
                 </div>
               </div>
 
-              {/* Order Items */}
+              {/* Items: the bill's lines (what goes in the packages); an order without a bill yet shows its order lines */}
               <div className="rounded-xl border border-border bg-card overflow-hidden">
-                <div className="px-4 py-3 bg-muted/30 border-b border-border">
-                  <p className="text-sm font-semibold text-foreground">Order Items</p>
+                <div className="flex items-center justify-between px-4 py-3 bg-muted/30 border-b border-border">
+                  <p className="text-sm font-semibold text-foreground">{detailBillLines.length > 0 ? 'Bill items' : 'Order items'}</p>
+                  {detailBillLines.length > 0 && (
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {detailBillLines.reduce((s, l) => s + l.qty, 0)} pairs
+                    </p>
+                  )}
                 </div>
                 {detailLoading && (
                   <p className="px-4 py-6 text-sm text-muted-foreground text-center">Loading items…</p>
@@ -370,10 +408,30 @@ export function DispatcherDashboard({ orders: initialOrders, drivers = [], curre
                 {detailError && (
                   <p role="alert" className="px-4 py-4 text-sm text-red-600 dark:text-red-400">{detailError}</p>
                 )}
-                {!detailLoading && !detailError && detailItems.length === 0 && (
+                {!detailLoading && !detailError && detailItems.length === 0 && detailBillLines.length === 0 && (
                   <p className="px-4 py-6 text-sm text-muted-foreground text-center">No items found.</p>
                 )}
-                {!detailLoading && detailItems.length > 0 && (
+                {!detailLoading && detailBillLines.length > 0 && (
+                  <table className="w-full text-sm border-collapse">
+                    <thead className="bg-muted/20 border-b border-border">
+                      <tr>
+                        <th className="text-left px-4 py-2 text-xs font-medium text-muted-foreground">Article</th>
+                        <th className="text-right px-3 py-2 text-xs font-medium text-muted-foreground">MRP</th>
+                        <th className="text-right px-4 py-2 text-xs font-medium text-muted-foreground">Pairs</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {detailBillLines.map(l => (
+                        <tr key={l.id} className="border-b border-border last:border-b-0">
+                          <td className="px-4 py-2 text-xs font-semibold text-foreground">{l.artNumber}</td>
+                          <td className="px-3 py-2 text-right text-xs tabular-nums text-muted-foreground">₹{l.mrp.toLocaleString('en-IN')}</td>
+                          <td className="px-4 py-2 text-right text-xs font-semibold tabular-nums text-foreground">{l.qty}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {!detailLoading && detailBillLines.length === 0 && detailItems.length > 0 && (
                   <table className="w-full text-sm border-collapse">
                     <thead className="bg-muted/20 border-b border-border">
                       <tr>
