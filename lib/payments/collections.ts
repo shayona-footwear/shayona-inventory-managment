@@ -15,8 +15,9 @@
 //   notHandedOver      the office did NOT get it: never counted (status 'returned', with the reason) and
 //                      the shopkeeper is sent a correction — he knows at once if he did pay.
 //
-// Where messages go: until RECEIPT_EMAIL_TO_PARTIES is 'on', every message goes to the shop's own
-// Gmail — the bill email sender — headed with the party address it would have gone to.
+// Where messages go: Master → Settings (lib/settings/messages.ts). Until "Receipt emails to parties"
+// is on, every email goes to the shop's own Gmail — the bill email sender — headed with the party
+// address it would have gone to; the same for WhatsApp (the shop's own chat).
 
 import { sql } from 'drizzle-orm'
 import type { Actor, DbOrTx, Tx } from '@/lib/db/types'
@@ -26,14 +27,10 @@ import { SETTING_BILL_EMAIL_SENDER, senderFromSetting, sendMail } from '@/lib/bi
 import { isEmail } from '@/lib/email-address'
 import { cleanPaymentInput } from './payments'
 import { queueWhatsApp } from './whatsapp'
+import { SETTING_MESSAGES, normalizeMessageSettings, type MessageSettings } from '@/lib/settings/messages'
 import { correctionText, receiptText, testInboxText, textToHtml, type CollectMode, type ReceiptFacts } from './receipt-message'
 
 export const COLLECT_MODES: readonly CollectMode[] = ['cash', 'upi', 'cheque']
-
-/** Real shopkeepers get messages only when this is switched on. */
-export function messagesToParties(): boolean {
-  return process.env.RECEIPT_EMAIL_TO_PARTIES === 'on'
-}
 
 /** Today in India (YYYY-MM-DD). */
 export function istDay(now = Date.now()): string {
@@ -61,12 +58,13 @@ export interface RecordedCollection {
   repeated: boolean
 }
 
-type PartyRow = { id: string; partyName: string; email: string; phone: string; shopPhone: string; tpl: unknown }
+type PartyRow = { id: string; partyName: string; email: string; phone: string; shopPhone: string; tpl: unknown; msg: unknown }
 
-/** The party (locked) with its email and the shop's name / phone from the bill template. 1 statement. */
+/** The party (locked) with its email, the shop's name / phone from the bill template and the message settings. 1 statement. */
 async function lockPartyForMessage(tx: Tx, retailerId: string): Promise<PartyRow> {
   const r = (await tx.execute<PartyRow>(sql`
-    SELECT r.id, r."partyName", r.email, r.phone, r."shopPhone", (SELECT value FROM app_settings WHERE key = ${SETTING_BILL_TEMPLATE}) AS tpl
+    SELECT r.id, r."partyName", r.email, r.phone, r."shopPhone", (SELECT value FROM app_settings WHERE key = ${SETTING_BILL_TEMPLATE}) AS tpl,
+           (SELECT value FROM app_settings WHERE key = ${SETTING_MESSAGES}) AS msg
     FROM retailers r WHERE r.id = ${retailerId} FOR UPDATE OF r`)).rows[0]
   if (!r) throw new Error('This party is not in the retailer master.')
   return r
@@ -79,9 +77,10 @@ function shopOf(tpl: unknown): { shopName: string; shopPhone: string } {
 
 /** Queue the email for a payment (1 statement) and its WhatsApp copy when that is on (+1). */
 async function queueMessage(tx: Tx, paymentId: number, kind: 'receipt' | 'correction', party: PartyRow, m: { subject: string; text: string }) {
-  const whatsapp = await queueWhatsApp(tx, paymentId, kind, [party.phone, party.shopPhone], m.text)
+  const settings: MessageSettings = normalizeMessageSettings(party.msg)
+  const whatsapp = await queueWhatsApp(tx, paymentId, kind, [party.phone, party.shopPhone], m.text, settings.whatsappToParties)
   const to = isEmail(party.email) ? party.email.trim().toLowerCase() : ''
-  const test = !messagesToParties()
+  const test = !settings.emailToParties
   // While testing, the shop inbox gets it even when the party has no email (so it can be checked).
   const status: MessageStatus = to || test ? 'queued' : 'no_address'
   const row = (await tx.execute<{ id: string }>(sql`

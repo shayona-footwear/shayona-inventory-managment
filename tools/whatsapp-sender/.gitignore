@@ -7,3 +7,4 @@ sender.lock
 sender.log
 sender.old.log
 qr.png
+state.json

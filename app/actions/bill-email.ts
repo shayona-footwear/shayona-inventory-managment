@@ -1,8 +1,9 @@
 'use server'
 
-// Bills by email (owner, 21 Nov 2026). Sender set by an admin (Master → Bill template); bills sent
+// Bills by email (owner, 21 Nov 2026). Sender set by an admin (Master → Settings); bills sent
 // from Biller → Receipts → Mail as PDF attachments. Query counts are noted per action.
 
+import { after } from 'next/server'
 import { sql } from 'drizzle-orm'
 import { db } from '@/lib/db'
 import { AuthError, requireAnyRole, requirePermission, type SessionUser } from '@/lib/authz'
@@ -13,6 +14,7 @@ import { buildBillPdf } from '@/lib/bill-pdf'
 import type { MrpLine } from '@/lib/bill-html'
 import { SALE_BILL_AMOUNT_COLUMNS, amountsFromLines, amountsFromRow, rupees, type SaleBillAmountRow } from '@/lib/billing/bill-amounts'
 import { parseEmailList } from '@/lib/email-address'
+import { wakeWhatsAppSender } from '@/lib/payments/whatsapp'
 
 const MAX_BILLS = 20
 const BILLED = ['billed', 'dispatched', 'delivered']
@@ -30,17 +32,23 @@ function failure(error: unknown, fallback: string): { ok: false; error: string }
   return { ok: false, error: fallback }
 }
 
-/** Master → Bill template: sender shown (no password). 1 query. */
+/** Master → Settings: sender shown (no password). 1 query. */
 export async function getBillEmailSetup(): Promise<SenderInfo> {
   await requirePermission('settings.bill')
   return getSenderInfo(db)
 }
 
-/** Save the sender (blank password keeps the saved one). 1 transaction. */
+/**
+ * Save the sender (blank password keeps the saved one). 1 query + 1 transaction + 1 query. The office
+ * PC's WhatsApp sender watches this Gmail too: it is told by a wake email from the new Gmail to the
+ * new and the old address (it is still watching the old one), and then fetches the new one.
+ */
 export async function saveBillEmailSender(email: string, password: string): Promise<BillEmailResult<{ info: SenderInfo }>> {
   const u = await requirePermission('settings.bill')
   try {
+    const before = await getSenderInfo(db)
     await saveSender(db, { id: u.id, name: u.name }, email, password)
+    after(() => wakeWhatsAppSender(db, before.email ? [before.email] : []))
     return { ok: true, info: await getSenderInfo(db) }
   } catch (e) {
     return failure(e, 'Sender not saved. Try again.')

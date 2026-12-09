@@ -6,19 +6,21 @@
 // already allows it) and the PC program:
 //   1. hears about new rows from a short "wake" email to the shop's own Gmail (IMAP IDLE on the PC),
 //      so nothing polls the database and Neon can sleep (Free plan, 100 CU-hours a month);
-//   2. GET /api/whatsapp/outbox  — the queued rows, text ready to send (1 query);
-//   3. POST /api/whatsapp/outbox — sent / retry / failed for each one (1 update).
+//   2. GET /api/whatsapp/outbox  — the queued rows, text ready to send, and its settings (1 query);
+//   3. POST /api/whatsapp/outbox — sent / retry / failed for each one (1 update);
+//   4. GET /api/whatsapp/config  — the Gmail to watch, only when it changed (1 query);
+//   5. POST /api/whatsapp/status — connected / linking (QR) / logged out, only when it changes (1 write).
 // It also asks once when it starts and once at 9:00, for anything queued while it was off or at night.
 //
-// Switches (Vercel env):
-//   WHATSAPP_SENDER_TOKEN  the PC program's secret. Unset = WhatsApp off: nothing is queued.
-//   WHATSAPP_TO_PARTIES    'on' = real shopkeepers. Otherwise every message goes to the shop's own
-//                          WhatsApp ("Message yourself"), headed with the number it would have gone to.
+// Switches: env WHATSAPP_SENDER_TOKEN = the PC program's secret (unset = WhatsApp off: nothing is
+// queued). Master → Settings (lib/settings/messages.ts): test (shop's own chat, headed with the
+// number it would have gone to) or real shopkeepers, sending hours, daily limit, "Link again".
 
 import { sql } from 'drizzle-orm'
 import { timingSafeEqual } from 'node:crypto'
 import type { DbOrTx, Tx } from '@/lib/db/types'
 import { SETTING_BILL_EMAIL_SENDER, senderFromSetting, sendMail } from '@/lib/bill-email'
+import { SETTING_MESSAGES, SETTING_WA_LINK, normalizeMessageSettings } from '@/lib/settings/messages'
 
 /** Subject of the wake email the PC program waits for (it deletes it after reading). */
 export const WAKE_SUBJECT = 'Shayona WhatsApp sender: new messages'
@@ -29,10 +31,6 @@ export const MAX_ATTEMPTS = 5
 
 export function whatsappEnabled(): boolean {
   return Boolean(process.env.WHATSAPP_SENDER_TOKEN)
-}
-
-export function whatsappToParties(): boolean {
-  return process.env.WHATSAPP_TO_PARTIES === 'on'
 }
 
 /**
@@ -66,11 +64,11 @@ export function testHeader(mobile: string): string {
 }
 
 /** Queue the WhatsApp copy of a receipt / correction (same text as the email). 1 statement; none when off. */
-export async function queueWhatsApp(tx: Tx, paymentId: number, kind: 'receipt' | 'correction', phones: string[], body: string):
+export async function queueWhatsApp(tx: Tx, paymentId: number, kind: 'receipt' | 'correction', phones: string[], body: string, toParties: boolean):
   Promise<{ messageId: number; status: 'queued' | 'no_address'; toAddress: string; testInbox: boolean } | null> {
   if (!whatsappEnabled()) return null
   const to = indianMobile(...phones)
-  const test = !whatsappToParties()
+  const test = !toParties
   // While testing, the shop's own chat gets it even when the party has no mobile (so it can be checked).
   const status = to || test ? 'queued' : 'no_address'
   const row = (await tx.execute<{ id: string }>(sql`
@@ -88,15 +86,54 @@ export interface OutboxMessage {
   text: string
 }
 
-/** What the PC program sends next, oldest first. 1 query (receipt_messages_unsent_idx). */
-export async function whatsappOutbox(db: DbOrTx, limit = 20): Promise<OutboxMessage[]> {
-  const rows = (await db.execute<{ id: string; toAddress: string; testInbox: boolean; body: string }>(sql`
-    SELECT id, "toAddress", "testInbox", body FROM receipt_messages
-    WHERE channel = 'whatsapp' AND status = 'queued' AND "createdAt" > now() - make_interval(days => ${MAX_AGE_DAYS})
-    ORDER BY id LIMIT ${Math.min(Math.max(1, limit), 50)}`)).rows
-  return rows.map((r) => r.testInbox
-    ? { id: Number(r.id), to: 'self', text: `${testHeader(r.toAddress)}\n\n${r.body}` }
-    : { id: Number(r.id), to: r.toAddress, text: r.body })
+/** What the PC needs besides the messages; it changes when an admin saves Master → Settings. */
+export interface SenderConfig {
+  sendFrom: number
+  sendTo: number
+  dailyLimit: number
+  /** The last "Link again" (ISO; '' = never): the PC links anew when this is newer than what it handled. */
+  linkRequestedAt: string
+  /** When the Gmail sender was last changed (ISO; '' = never set): the PC fetches it again when this moves. */
+  gmailAt: string
+}
+
+/** What the PC program sends next, oldest first, with its settings. 1 query (receipt_messages_unsent_idx). */
+export async function whatsappOutbox(db: DbOrTx, limit = 20): Promise<{ messages: OutboxMessage[]; config: SenderConfig }> {
+  const r = (await db.execute<{ messages: Array<{ id: string; toAddress: string; testInbox: boolean; body: string }> | null; settings: unknown; link: unknown; gmailAt: string | null }>(sql`
+    SELECT (SELECT json_agg(m ORDER BY m.id) FROM (
+              SELECT id, "toAddress", "testInbox", body FROM receipt_messages
+              WHERE channel = 'whatsapp' AND status = 'queued' AND "createdAt" > now() - make_interval(days => ${MAX_AGE_DAYS})
+              ORDER BY id LIMIT ${Math.min(Math.max(1, limit), 50)}) m) AS messages,
+           (SELECT value FROM app_settings WHERE key = ${SETTING_MESSAGES}) AS settings,
+           (SELECT value FROM app_settings WHERE key = ${SETTING_WA_LINK}) AS link,
+           (SELECT "updatedAt" FROM app_settings WHERE key = ${SETTING_BILL_EMAIL_SENDER}) AS "gmailAt"`)).rows[0]
+  const s = normalizeMessageSettings(r.settings)
+  return {
+    messages: (r.messages ?? []).map((m) => m.testInbox
+      ? { id: Number(m.id), to: 'self', text: `${testHeader(m.toAddress)}\n\n${m.body}` }
+      : { id: Number(m.id), to: m.toAddress, text: m.body }),
+    config: {
+      sendFrom: s.sendFrom, sendTo: s.sendTo, dailyLimit: s.dailyLimit,
+      linkRequestedAt: String((r.link as { requestedAt?: string } | null)?.requestedAt ?? ''),
+      gmailAt: r.gmailAt ? new Date(r.gmailAt).toISOString() : '',
+    },
+  }
+}
+
+/**
+ * The Gmail the PC watches for wake emails = the app's bill-email sender, so changing it in
+ * Master → Settings moves the PC too. Only to the PC (secret token, HTTPS). 1 query.
+ */
+export async function senderGmail(db: DbOrTx): Promise<{ user: string; password: string; gmailAt: string } | null> {
+  const r = (await db.execute<{ value: unknown; updatedAt: string }>(sql`
+    SELECT value, "updatedAt" FROM app_settings WHERE key = ${SETTING_BILL_EMAIL_SENDER}`)).rows[0]
+  if (!r) return null
+  try {
+    const s = senderFromSetting(r.value as { email: string; password: string } | null)
+    return { user: s.email, password: s.password, gmailAt: new Date(r.updatedAt).toISOString() }
+  } catch {
+    return null
+  }
 }
 
 export type SendReport = { id: number; result: 'sent' | 'retry' | 'failed'; error?: string; sentTo?: string }
@@ -127,16 +164,18 @@ export async function requeueWhatsApp(db: DbOrTx, messageId: number): Promise<bo
 }
 
 /**
- * Tell the PC program there is something to send: an email from the shop's Gmail to itself. Never
- * throws (a lost wake is picked up at the next start / 9:00 check). 1 query + Gmail.
+ * Tell the PC program there is something to send (or a setting changed): an email from the shop's
+ * Gmail to itself — and to `alsoTo` (the old Gmail, when it was just changed, which the PC is still
+ * watching). Never throws (a lost wake is picked up at the next start / 9:00 check). 1 query + Gmail.
  */
-export async function wakeWhatsAppSender(db: DbOrTx): Promise<void> {
+export async function wakeWhatsAppSender(db: DbOrTx, alsoTo: string[] = []): Promise<void> {
   if (!whatsappEnabled()) return
   try {
     const r = (await db.execute<{ value: unknown }>(sql`SELECT value FROM app_settings WHERE key = ${SETTING_BILL_EMAIL_SENDER}`)).rows[0]
     const sender = senderFromSetting(r?.value as { email: string; password: string } | null)
-    const text = 'This email tells the WhatsApp sender on the office PC that a receipt is waiting. It deletes it by itself.'
-    await sendMail(sender, { to: [sender.email], subject: WAKE_SUBJECT, text, html: `<p>${text}</p>`, fromName: 'Shayona' })
+    const text = 'This email tells the WhatsApp sender on the office PC that a receipt is waiting or a setting changed. It deletes it by itself.'
+    const to = [...new Set([sender.email, ...alsoTo.filter(Boolean)].map((e) => e.toLowerCase()))]
+    await sendMail(sender, { to, subject: WAKE_SUBJECT, text, html: `<p>${text}</p>`, fromName: 'Shayona' })
   } catch (e) {
     console.error('[whatsapp] wake email not sent:', e instanceof Error ? e.message : e)
   }

@@ -5,24 +5,45 @@ correction when the office marks it **Not handed over**. It sends from the shop'
 as a *linked device*, the way the old ERP sends bills.
 
 The app only puts the messages in a queue. This program picks them up and sends them. It must be
-running on this PC for receipts to go out. While it's off, receipts wait in the queue and go out
-when it starts again (or when the internet comes back). Messages older than 30 days are not sent.
+running on this PC for receipts to go out. While it's off, asleep or without internet, receipts
+wait in the queue and go out once it's back. Messages older than 30 days are not sent.
+
+Everything you might change is in the app, under **Master → Settings**:
+
+- **Test or parties:** whether receipts go to the shop's own WhatsApp or to the party's mobile.
+- **Sending hours and daily limit.**
+- **The Gmail** this program watches. It is the same Gmail that emails bills.
+- **Link WhatsApp / Link again:** the QR to scan appears right there in Settings.
 
 ## How it behaves
 
 - **When it checks:** a short "wake" email arrives in the shop's Gmail within seconds of each
-  Collect. The program checks when that email arrives, when it starts, and at 9:00. It never
-  checks the app on a timer, so the database can sleep (Neon Free plan).
-- **Pace:** one message every 20–40 seconds, only between 9:00 and 21:00 India time, at most 300
-  a day. Receipts saved at night go out at 9:00.
+  Collect, and also after each change in Settings. The program checks when that email arrives,
+  when it starts, and when sending hours begin. It never checks the app on a timer, so the
+  database can sleep (Neon Free plan). Only while Gmail can't be reached does it check once an
+  hour, during sending hours.
+- **Pace:** one message every 20–40 seconds, only inside the sending hours (default 9:00–21:00 India
+  time), up to the daily limit (default 300). Receipts saved outside those hours go out when
+  sending hours begin.
 - **No repeats:** `sent.json` records every message already sent.
-- **Status in the app:** Payments → Collections shows *WhatsApp: Sent / Waiting for the office PC /
-  Not sent*. When a message is *Not sent*, the office can press **Resend WhatsApp**.
+- **Status in the app:**
+  - Payments → Collections shows *WhatsApp: Sent / Waiting for the office PC / Not sent*. When
+    a message is *Not sent*, the office can press **Resend WhatsApp**.
+  - Master → Settings shows the linked number, how many receipts are waiting, and the last one
+    sent.
 
-## Test mode
+## Linking WhatsApp (and linking again)
 
-Until the app has `WHATSAPP_TO_PARTIES=on`, every message goes to the shop's own WhatsApp
-("Message yourself") with `[TEST — would go to +91 …]` at the top. No shopkeeper gets anything.
+1. In the app, open **Master → Settings → Link WhatsApp**. If WhatsApp is already linked, the
+   button is **Link again**.
+2. Within a few seconds this PC logs out of WhatsApp and a QR appears in Settings. The same QR
+   is in `qr.png` in this folder.
+3. On the shop phone, open WhatsApp → **Linked devices** → **Link a device**, and scan it.
+   Settings then shows **Linked**.
+
+The QR is shown for 3 minutes. If nobody scans it, press the button again. Use this after
+WhatsApp logs the PC out (it was removed from Linked devices, or the phone was offline for about
+14 days), or to switch to another number.
 
 ## First setup
 
@@ -33,25 +54,24 @@ Until the app has `WHATSAPP_TO_PARTIES=on`, every message goes to the shop's own
    ```
    APP_URL=https://shayona-footwear.vercel.app
    SENDER_TOKEN=<the same value as WHATSAPP_SENDER_TOKEN in the app>
-   GMAIL_USER=<the bill-email Gmail address from Master → Bill template>
-   GMAIL_APP_PASSWORD=<that Gmail's 16-letter app password>
-   # optional: SEND_FROM=9  SEND_TO=21  DAILY_LIMIT=300
+   # Only until the app has the Gmail (Master → Settings):
+   # GMAIL_USER=...   GMAIL_APP_PASSWORD=...
    ```
 
-4. Run `npm start`. A QR code appears; it is also saved as `qr.png` in this folder.
-5. On the shop phone, open WhatsApp → **Linked devices** → **Link a device**, and scan the QR.
-   The window shows `WhatsApp connected as +91…`.
-6. Start it with Windows: run `powershell -ExecutionPolicy Bypass -File install-startup.ps1`.
+4. Run `npm start`. A QR code appears here, in `qr.png` and in Master → Settings. Scan it as in
+   step 3 above. The window then shows `WhatsApp connected as +91…`.
+5. Start it with Windows: run `powershell -ExecutionPolicy Bypass -File install-startup.ps1`.
    This adds a task that starts the sender hidden whenever you sign in to this PC.
 
 ## Everyday
 
 - **Log:** `sender.log` in this folder shows what went out and any problems.
-- **Logged out:** if WhatsApp logs this PC out (it was removed from Linked devices, or the phone
-  stayed offline for about 14 days), delete the `auth` folder and run `npm start` again to scan a
-  new QR.
 - **Stop it:** Task Manager → end the `node.exe` process running `sender.mjs`, or run
   `schtasks /End /TN "Shayona WhatsApp sender"`.
+- **Its own files (never commit them):**
+  - `state.json`: settings from the app, including the Gmail password.
+  - `auth/`: the WhatsApp login.
+  - `sent.json`: what has already been sent.
 
 ## Risk
 

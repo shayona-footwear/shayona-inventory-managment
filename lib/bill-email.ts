@@ -36,7 +36,7 @@ export async function getSenderInfo(db: DbOrTx): Promise<SenderInfo> {
 
 /** Sender with the opened password, for sending. Throws a plain message when not set up. */
 export function senderFromSetting(value: StoredSender | null | undefined): { email: string; password: string } {
-  if (!value?.email || !value.password) throw new BillEmailError('Bill email is not set up yet. An admin adds the sender Gmail in Master → Bill template.')
+  if (!value?.email || !value.password) throw new BillEmailError('Bill email is not set up yet. An admin adds the sender Gmail in Master → Settings.')
   const password = openSecret(value.password)
   if (!password) throw new BillEmailError('The saved Gmail app password cannot be read (the app secret changed). Enter it again in Master → Bill template.')
   return { email: value.email, password }

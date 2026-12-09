@@ -1,6 +1,7 @@
 'use client'
 
-// Master → Bill template → Bill email (admin): the Gmail that sends bills to retailers.
+// Master → Settings → Bill email (admin): the Gmail that sends bills to retailers (and wakes the
+// office PC's WhatsApp sender).
 // The app password is written once and never shown again (stored encrypted).
 
 import { useEffect, useState, useTransition } from 'react'
