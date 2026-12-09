@@ -30,6 +30,7 @@ export interface CartonExpectation {
 const S = 'relaxo.box.a1.short'
 const E = 'relaxo.box.a1.ean'
 const N = 'relaxo.box.a1.ean-nocode'
+const R6 = 'relaxo.box.a1.ean-ref6'
 const CC = 'relaxo.carton.compact'
 const CH = 'relaxo.carton.hyphen'
 
@@ -80,6 +81,12 @@ export const BOX_SAMPLES: BoxExpectation[] = [
   { raw: 'A1PUC003G-TNTN0008-0725R10MA0-434.50-1010-LUF59-0791662646', format: S, art: 'PUC003G', colour: 'TNTN', size: '8', mrp: 434.5, mfg: '07/2025', serial: '0791662646', group: 'PUC003G' },
   { raw: 'A1RH0005G-OLBK0007-0125R01MA0-169.50-8905495614034-1001-201328063-5XR97-0660847619', format: E, art: 'RH0005G', colour: 'OLBK', size: '7', mrp: 169.5, mfg: '01/2025', serial: '0660847619', group: 'RH0005G' },
   { raw: 'A1SF0204G-GYBK0006-0426R11MA1-339.50-1011-GLR1L-0945039036', format: S, art: 'SF0204G', colour: 'GYBK', size: '6', mrp: 339.5, mfg: '04/2026', serial: '0945039036' },
+  // Older SX boxes (2022–2023), seen in the production stocktake 7–9 Dec 2026: EAN, 4-digit code,
+  // 6-digit and 8-digit numbers, 12-digit serial. They had no duplicate key until 9 Dec 2026.
+  { raw: 'A1SX0679G-TBRD0009-0123R05A0M-1099.00-8907639878685-1005-209559-24012301-000161027373', format: R6, art: 'SX0679G', colour: 'TBRD', size: '9', mrp: 1099, mfg: '01/2023', serial: '000161027373', group: 'SX0679G' },
+  { raw: 'A1SX0679G-TBRD0009-0123R05A0M-1099.00-8907639878685-1005-209559-24012301-000161027374', format: R6, art: 'SX0679G', colour: 'TBRD', size: '9', mrp: 1099, mfg: '01/2023', serial: '000161027374', group: 'SX0679G' },
+  { raw: 'A1SX0679G-TBRD0010-0123R05A0M-1099.00-8907639878685-1005-209560-24012301-000161141674', format: R6, art: 'SX0679G', colour: 'TBRD', size: '10', mrp: 1099, mfg: '01/2023', serial: '000161141674', group: 'SX0679G' },
+  { raw: 'A1SX0722G-BKGO0006-1022R08A0M-1399.00-8907639905206-1008-209451-25122212-000147917853', format: R6, art: 'SX0722G', colour: 'BKGO', size: '6', mrp: 1399, mfg: '10/2022', serial: '000147917853' },
 ]
 
 /** URL-wrapped scans and the plain label each one is believed to be. */
