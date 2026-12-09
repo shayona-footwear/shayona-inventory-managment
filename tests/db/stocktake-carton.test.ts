@@ -101,16 +101,14 @@ describe('stocktake cartons (integration)', { skip: !harnessEnabled() && 'set TE
     assert.equal(recent[0].sizes.length, 5)
   })
 
-  test('a box scanned from a counted carton moves carton → scanned (no double count); undo is then refused', async () => {
+  // Owner, 9 Dec 2026: the app cannot tell whether a box came out of a counted carton or off the
+  // shelf, so a box scan never takes a pair off carton stock.
+  test('a box scan adds a pair and leaves counted carton stock alone', async () => {
     const before7 = await bal('PUG105G', '7', 'carton')
     const s = await recordBoxScan(h.db, wh, { clientEventId: randomUUID(), rawInput: BOX_7 })
     assert.equal(s.status, 'saved')
-    assert.equal(await bal('PUG105G', '7', 'carton'), before7 - 1)
+    assert.equal(await bal('PUG105G', '7', 'carton'), before7)
     assert.equal(await bal('PUG105G', '7', 'scanned'), 1)
-    const [first] = await recentStocktakeCartons(h.db, 'u-wh')
-    // Carton stock of size 7 is now 5 < 6: the carton cannot be taken back out.
-    const u = await undoStocktakeCarton(h.db, wh, { receiptId: first.id, reason: 'wrong carton', canVoidAny: false })
-    assert.ok(!u.ok && /already scanned or billed/.test(u.message))
   })
 
   test('undo: own carton reverses its stock; someone else needs scan.void.any', async () => {

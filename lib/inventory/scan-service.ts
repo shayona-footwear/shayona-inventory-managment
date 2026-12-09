@@ -231,19 +231,11 @@ function fromCartonKey(eventId: number) { return `scan_event:${eventId}:from_car
 async function postScanMovement(db: DbOrTx, event: ScanEvent, userId: string | null) {
   if (!event.skuId) return
   const legacy = event.source === 'legacy_import'
-  if (event.entryType === 'scan' && !legacy) {
-    // Same per-SKU lock as corrections, billing and carton receiving.
-    await db.execute(sql`SELECT pg_advisory_xact_lock(7301, ${event.skuId})`)
-    const carton = await db.execute<{ q: number }>(sql`
-      SELECT quantity AS q FROM stock_balances WHERE "skuId" = ${event.skuId} AND "locationId" = ${event.locationId} AND provenance = 'carton'`)
-    if (Number(carton.rows[0]?.q ?? 0) >= event.quantity) {
-      await postMovement(db, {
-        skuId: event.skuId, locationId: event.locationId, provenance: 'carton', quantity: -event.quantity,
-        movementType: 'provenance_transfer', sourceType: 'scan_event', sourceId: event.id,
-        idempotencyKey: fromCartonKey(event.id), userId, reason: 'box scanned from a received carton',
-      })
-    }
-  }
+  // A box scan always adds its pair. Until 9 Dec 2026 a scan also took one pair off carton stock
+  // whenever any carton stock of that SKU existed ("Box from carton") — a guess the app cannot make:
+  // the box may be loose shelf stock. Owner: never reduce stock on a guess; repeats from opened
+  // cartons get sorted out once Relaxo gives per-pair codes. Old from-carton lines are still
+  // reversed when their scan is undone (voidScanEvent).
   await postMovement(db, {
     skuId: event.skuId,
     locationId: event.locationId,

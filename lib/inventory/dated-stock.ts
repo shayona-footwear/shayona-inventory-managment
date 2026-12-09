@@ -8,8 +8,8 @@
 //
 // Each lot is capped by what is still in stock of its own kind (box stock for boxes, carton stock
 // for cartons), dropping the NEWEST first — sold or corrected pairs are not known one by one, and
-// keeping the older ones keeps old stock visible. A box scanned out of a carton moves from carton
-// to box stock, so it counts once, by its own month.
+// keeping the older ones keeps old stock visible. Since 9 Dec 2026 a box scan never takes a pair off
+// carton stock (the app cannot tell an opened carton's box from a loose one), so each counts by its own label.
 //
 // Used by Inventory → Overview (Old stock) and Inventory → Stock (Made from / up to), so both
 // count the same pairs. Computed in SQL from the ledger each time; nothing stored.
