@@ -87,9 +87,9 @@ test('sample groups: carton and boxes share product details but no common identi
   }
 })
 
-test('EAN-13 values on 2024/2025 labels have valid check digits', () => {
+test('EAN-13 values on 2022–2025 labels have valid check digits', () => {
   const eanSamples = BOX_SAMPLES.filter((s) => s.format !== 'relaxo.box.a1.short')
-  assert.equal(eanSamples.length, 5)
+  assert.equal(eanSamples.length, 9)
   for (const s of eanSamples) {
     const r = parseQr(s.raw)
     assert.ok(r.fields.ean, s.raw)
@@ -143,6 +143,18 @@ test('legacy development test labels parse as partial with no unique id', () => 
     assert.equal(r.hasUniqueId, false)
     assert.equal(r.dedupeKey, null)
   }
+})
+
+test('an unknown A1 layout that ends in a long serial still gets a duplicate key', () => {
+  const raw = 'A1SX0679G-TBRD0009-0123R05A0M-1099.00-8907639878685-1005-ABC-209559-24012301-000161027373'
+  const r = parseQr(raw)
+  assert.equal(r.formatId, 'relaxo.box.a1.unknown-variant')
+  assert.equal(r.status, 'partial')
+  assert.equal(r.dedupeKey, `box:${raw}`)
+  // Same label scanned again → same key, so the database refuses the second count.
+  assert.equal(parseQr(raw).dedupeKey, r.dedupeKey)
+  // Ending in something that is not a serial: no key (cannot tell boxes apart).
+  assert.equal(parseQr('A1SX0679G-TBRD0009-0123R05A0M-1099.00-1005-ABC-XYZ').dedupeKey, null)
 })
 
 test('malformed and incomplete input is classified, never thrown away', () => {

@@ -14,7 +14,7 @@
  * This module is dependency-free so it runs in the browser, on the server and in tests.
  */
 
-export const PARSER_VERSION = '2026.11.18'
+export const PARSER_VERSION = '2026.12.09'
 
 export type QrKind = 'box' | 'carton' | 'unknown'
 export type ParseStatus = 'parsed' | 'partial' | 'invalid' | 'unrecognised'
@@ -180,6 +180,7 @@ function statusFrom(issues: QrIssue[], fallback: ParseStatus = 'parsed'): ParseS
 //   short      7 fields: art, colour+size, mfg, mrp, plant, code5, serial        (2025–2026)
 //   ean        9 fields: art, colour+size, mfg, mrp, ean, plant, ref9, code5, serial (Jul 2024, Jan 2025)
 //   ean-nocode 8 fields: art, colour+size, mfg, mrp, ean, plant, ref9, serial    (Jan 2024)
+//   ean-ref6   9 fields: art, colour+size, mfg, mrp, ean, plant, ref6, ref8, serial(12 digits) (2022–2023 SX boxes)
 
 interface BoxCore {
   fields: QrFields
@@ -243,7 +244,7 @@ function checkPlantPair(fields: QrFields, plant4: string, issues: QrIssue[]) {
   }
 }
 
-function boxFormat(id: string, version: number, description: string, layout: Array<'ean' | 'plant' | 'ref9' | 'code5' | 'serial'>): FormatDef {
+function boxFormat(id: string, version: number, description: string, layout: Array<'ean' | 'plant' | 'ref6' | 'ref8' | 'ref9' | 'code5' | 'serial'>): FormatDef {
   return {
     id, version, kind: 'box', description,
     parse(payload) {
@@ -252,7 +253,7 @@ function boxFormat(id: string, version: number, description: string, layout: Arr
       if (parts.length !== 4 + layout.length) return null
       // Shape check before committing to this format, so a different variant can claim it.
       const tail = parts.slice(4)
-      const shape: Record<string, RegExp> = { ean: /^\d{13}$/, plant: /^\d{4}$/, ref9: /^\d{9}$/, code5: /^[A-Z0-9]{5}$/, serial: /^\d{9,11}$/ }
+      const shape: Record<string, RegExp> = { ean: /^\d{13}$/, plant: /^\d{4}$/, ref6: /^\d{6}$/, ref8: /^\d{8}$/, ref9: /^\d{9}$/, code5: /^[A-Z0-9]{5}$/, serial: /^\d{9,12}$/ }
       if (!layout.every((kind, i) => shape[kind].test(tail[i]))) return null
 
       const { fields, issues } = parseBoxCore(parts)
@@ -265,6 +266,8 @@ function boxFormat(id: string, version: number, description: string, layout: Arr
           fields.plantCode = f(v, v, 'hypothesis', `4-digit code; its last two digits always repeat the R-code (${fields.plantCode?.value ?? '?'}). Also appears on compact carton labels.`)
           // Keep the R-code too; it is not lost, it moves to unknown-with-meaning.
           checkPlantPair({ plantCode: f(parts[2]?.slice(4, 7) ?? '', '', 'hypothesis') }, v, issues)
+        } else if (kind === 'ref6' || kind === 'ref8') {
+          fields[kind === 'ref6' ? 'batchRef' : 'labelCode'] = f(v, v, 'hypothesis', `${v.length}-digit number on older EAN labels. Meaning unknown.`)
         } else if (kind === 'ref9') {
           fields.batchRef = f(v, v, 'hypothesis', '9-digit number present only on EAN-bearing labels. Meaning unknown.')
         } else if (kind === 'code5') {
@@ -386,6 +389,9 @@ export const QR_FORMATS: readonly FormatDef[] = [
   boxFormat('relaxo.box.a1.short', 1, 'Individual box, 7 fields: A1+article, colour+size, MMYY+R-code+line, MRP, 4-digit code, 5-char code, serial.', ['plant', 'code5', 'serial']),
   boxFormat('relaxo.box.a1.ean', 1, 'Individual box, 9 fields: adds EAN-13 after MRP and a 9-digit reference after the 4-digit code.', ['ean', 'plant', 'ref9', 'code5', 'serial']),
   boxFormat('relaxo.box.a1.ean-nocode', 1, 'Individual box, 8 fields: as the EAN layout but without the 5-character code.', ['ean', 'plant', 'ref9', 'serial']),
+  // Older SX boxes. Before this layout was known they fell to the unknown variant with no duplicate
+  // key, and the same 8 boxes were counted as 42 pairs in the stocktake on 9 Dec 2026.
+  boxFormat('relaxo.box.a1.ean-ref6', 1, 'Individual box, 9 fields: EAN-13, 4-digit code, 6-digit and 8-digit numbers, 12-digit serial.', ['ean', 'plant', 'ref6', 'ref8', 'serial']),
   cartonCompact,
   cartonHyphen,
   legacyBox,
@@ -400,7 +406,10 @@ function partialA1(payload: string): ReturnType<FormatDef['parse']> {
   if (!fields.articleCode) return null
   issues.push(issue('unknown_variant', 'warning', `Box label with ${parts.length} fields does not match a known layout. Known fields were read; the rest is kept for review.`))
   const unknown = parts.slice(4).map((value, i) => ({ position: `field ${i + 4}`, value }))
-  return { kind: 'box', formatId: 'relaxo.box.a1.unknown-variant', formatVersion: 0, status: issues.some((i) => i.severity === 'error') ? 'invalid' : 'partial', fields, unknown, issues, hasUniqueId: false }
+  // Every known A1 layout ends in a long per-box serial. An unknown layout that ends the same way is
+  // still one physical box, so the same label must not be counted twice.
+  const serialEnd = parts.length >= 7 && /^\d{9,12}$/.test(parts[parts.length - 1])
+  return { kind: 'box', formatId: 'relaxo.box.a1.unknown-variant', formatVersion: 0, status: issues.some((i) => i.severity === 'error') ? 'invalid' : 'partial', fields, unknown, issues, hasUniqueId: serialEnd }
 }
 
 export function parseQr(raw: string): QrParseResult {
