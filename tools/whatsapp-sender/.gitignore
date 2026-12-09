@@ -1,0 +1,9 @@
+# Never commit: the WhatsApp login, the secrets, what was sent, logs.
+node_modules/
+auth/
+.env
+sent.json
+sender.lock
+sender.log
+sender.old.log
+qr.png

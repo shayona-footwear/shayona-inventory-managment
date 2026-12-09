@@ -807,6 +807,12 @@ export const cartonReceipts = pgTable('carton_receipts', {
   assortmentId:  integer('assortmentId').references(() => cartonAssortments.id),
   postedAt:      timestamp('postedAt', { withTimezone: true }),
   postedPairs:   integer('postedPairs'),
+  /**
+   * Stocktake carton whose article + colour (or a size) was not in the master when counted: the
+   * pairs per size chosen then. Waiting while postedAt is null; posted when the article is added
+   * (lib/inventory/waiting-cartons.ts). Migration 0035.
+   */
+  waitingSizes:  jsonb('waitingSizes').$type<AssortmentSize[]>(),
   status:        text('status').$type<'active' | 'voided'>().notNull().default('active'),
   userId:        text('userId').references(() => user.id, { onDelete: 'set null' }),
   userName:      text('userName').notNull().default(''),
@@ -816,6 +822,7 @@ export const cartonReceipts = pgTable('carton_receipts', {
   voidReason:    text('voidReason'),
 }, (t) => [
   uniqueIndex('carton_receipts_active_label').on(t.dedupeKey).where(sql`status = 'active'`),
+  index('carton_receipts_waiting').on(t.articleCode, t.colourCode).where(sql`"waitingSizes" IS NOT NULL AND "postedAt" IS NULL AND status = 'active'`),
 ])
 
 // --- Payments: party ledger (migration 0017; docs/architecture/payments.md) ---

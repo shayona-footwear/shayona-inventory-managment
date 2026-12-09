@@ -1613,5 +1613,16 @@
   "Made month from the box label, or the carton label date for sealed cartons. Hand-counted pairs have no month and are left out. Chips: made then / in stock.": "बनने का महीना डिब्बे के लेबल से, बंद कार्टन के लिए कार्टन के लेबल की तारीख से। हाथ से गिनी जोड़ियों पर महीना नहीं होता, वे नहीं गिनी जातीं। चिप: तब बनीं / स्टॉक में।",
   "Pairs made {0}+ months ago (box label month; sealed cartons by their carton date). For any months, use Stock → Made from / up to.": "{0}+ महीने पहले बनी जोड़ियाँ (डिब्बे के लेबल का महीना; बंद कार्टन उनकी कार्टन तारीख से)। किसी भी महीने के लिए Stock → Made from / up to देखें।",
   "No pairs older than {0} months (by the made month on the box or carton label).": "{0} महीने से पुरानी कोई जोड़ी नहीं (डिब्बे या कार्टन के लेबल के महीने से)।",
-  "of {0}": "{0} में से"
+  "of {0}": "{0} में से",
+  "{0} is not in the article master yet. Count the sealed carton now: its pairs go into stock as soon as an admin adds this article (Master → Articles → Missing articles). Don't open it.": "{0} अभी आर्टिकल मास्टर में नहीं है। सील कार्टन अभी गिन लें: एडमिन के आर्टिकल जोड़ते ही इसकी जोड़ियाँ स्टॉक में आ जाएँगी (मास्टर → आर्टिकल → मिसिंग आर्टिकल)। कार्टन न खोलें।",
+  "Size {0} of {1} is not in the article master yet. Count the sealed carton now: its pairs go into stock as soon as an admin adds the size.": "{1} का साइज़ {0} अभी आर्टिकल मास्टर में नहीं है। सील कार्टन अभी गिन लें: एडमिन के साइज़ जोड़ते ही इसकी जोड़ियाँ स्टॉक में आ जाएँगी।",
+  "Sealed — count +{0} pairs (waits for master)": "सील — +{0} जोड़ी गिनें (मास्टर का इंतज़ार)",
+  "{0}: counted ({1} pairs). Its pairs go into stock when an admin adds it to the article master.": "{0}: गिन लिया ({1} जोड़ी)। एडमिन के आर्टिकल मास्टर में जोड़ते ही जोड़ियाँ स्टॉक में आ जाएँगी।",
+  "Not in the article master yet — counted; its pairs go into stock when an admin adds it.": "अभी आर्टिकल मास्टर में नहीं — गिन लिया; एडमिन के जोड़ते ही जोड़ियाँ स्टॉक में आ जाएँगी।",
+  "{0} · Not in the article master yet — counted; its pairs go into stock when an admin adds it.": "{0} · अभी आर्टिकल मास्टर में नहीं — गिन लिया; एडमिन के जोड़ते ही जोड़ियाँ स्टॉक में आ जाएँगी।",
+  "Already counted in stocktake by {0} at {1} — its pairs go into stock when the article is added to the master.": "{0} ने {1} पर स्टॉक गिनती में पहले ही गिन लिया — आर्टिकल मास्टर में जुड़ते ही जोड़ियाँ स्टॉक में आ जाएँगी।",
+  "Boxes and sealed cartons counted during the stocktake whose article, colour or size is not in the master. They are saved but not counted in stock until linked. Linking (or adding the article or size) posts all of them at once; nobody needs to rescan.": "स्टॉक गिनती में गिने गए वे बॉक्स और सील कार्टन जिनका आर्टिकल, कलर या साइज़ मास्टर में नहीं है। ये सेव हैं पर लिंक होने तक स्टॉक में नहीं गिने जाते। लिंक करने (या आर्टिकल/साइज़ जोड़ने) पर सब एक साथ जुड़ जाते हैं; दोबारा स्कैन नहीं करना पड़ता।",
+  "Only on sealed cartons: add it with Add article. The cartons go into stock then.": "सिर्फ़ सील कार्टन पर: इसे 'आर्टिकल जोड़ें' से जोड़ें। तब कार्टन स्टॉक में आ जाएँगे।",
+  "{0} pairs ({1} sealed carton)": "{0} जोड़ी ({1} सील कार्टन)",
+  "{0} pairs ({1} sealed cartons)": "{0} जोड़ी ({1} सील कार्टन)"
 }

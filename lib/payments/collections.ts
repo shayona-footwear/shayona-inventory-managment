@@ -5,9 +5,10 @@
 //                      ledger entry) plus the shopkeeper's receipt message, queued. One transaction,
 //                      6 statements. The browser's clientId makes a retry or double tap record once.
 //                      The salesman cannot edit or delete it.
-//   sendMessage        sends one queued / failed message (email now, WhatsApp later). Runs after the
-//                      save has answered (next/server after), so the salesman never waits for Gmail.
-//                      2 statements around the send.
+//   sendMessage        sends one queued / failed email. Runs after the save has answered
+//                      (next/server after), so the salesman never waits for Gmail. 2 statements
+//                      around the send. The WhatsApp copy (when switched on, +1 statement) is sent
+//                      by the office PC: lib/payments/whatsapp.ts.
 //   (counting)         the bank statement shows the money: a UPI / cheque line links its collection, a
 //                      cash deposit line counts the salesman's day (lib/payments/statements.ts,
 //                      lib/payments/day-sheets.ts) — on the statement date, oldest bills first.
@@ -24,6 +25,7 @@ import { normalizeBillTemplate, SETTING_BILL_TEMPLATE } from '@/lib/bill-templat
 import { SETTING_BILL_EMAIL_SENDER, senderFromSetting, sendMail } from '@/lib/bill-email'
 import { isEmail } from '@/lib/email-address'
 import { cleanPaymentInput } from './payments'
+import { queueWhatsApp } from './whatsapp'
 import { correctionText, receiptText, testInboxText, textToHtml, type CollectMode, type ReceiptFacts } from './receipt-message'
 
 export const COLLECT_MODES: readonly CollectMode[] = ['cash', 'upi', 'cheque']
@@ -53,16 +55,18 @@ export interface RecordedCollection {
   /** The party's email on file ('' = none). */
   toAddress: string
   testInbox: boolean
+  /** The WhatsApp copy (null = WhatsApp off, or a repeat). */
+  whatsapp: { messageId: number; status: 'queued' | 'no_address'; toAddress: string; testInbox: boolean } | null
   /** True when this clientId was already recorded (a retry): nothing new was written. */
   repeated: boolean
 }
 
-type PartyRow = { id: string; partyName: string; email: string; tpl: unknown }
+type PartyRow = { id: string; partyName: string; email: string; phone: string; shopPhone: string; tpl: unknown }
 
 /** The party (locked) with its email and the shop's name / phone from the bill template. 1 statement. */
 async function lockPartyForMessage(tx: Tx, retailerId: string): Promise<PartyRow> {
   const r = (await tx.execute<PartyRow>(sql`
-    SELECT r.id, r."partyName", r.email, (SELECT value FROM app_settings WHERE key = ${SETTING_BILL_TEMPLATE}) AS tpl
+    SELECT r.id, r."partyName", r.email, r.phone, r."shopPhone", (SELECT value FROM app_settings WHERE key = ${SETTING_BILL_TEMPLATE}) AS tpl
     FROM retailers r WHERE r.id = ${retailerId} FOR UPDATE OF r`)).rows[0]
   if (!r) throw new Error('This party is not in the retailer master.')
   return r
@@ -73,9 +77,10 @@ function shopOf(tpl: unknown): { shopName: string; shopPhone: string } {
   return { shopName: t.shopName, shopPhone: t.phone }
 }
 
-/** Queue one message for a payment. 1 statement. */
-async function queueMessage(tx: Tx, paymentId: number, kind: 'receipt' | 'correction', partyEmail: string, m: { subject: string; text: string }) {
-  const to = isEmail(partyEmail) ? partyEmail.trim().toLowerCase() : ''
+/** Queue the email for a payment (1 statement) and its WhatsApp copy when that is on (+1). */
+async function queueMessage(tx: Tx, paymentId: number, kind: 'receipt' | 'correction', party: PartyRow, m: { subject: string; text: string }) {
+  const whatsapp = await queueWhatsApp(tx, paymentId, kind, [party.phone, party.shopPhone], m.text)
+  const to = isEmail(party.email) ? party.email.trim().toLowerCase() : ''
   const test = !messagesToParties()
   // While testing, the shop inbox gets it even when the party has no email (so it can be checked).
   const status: MessageStatus = to || test ? 'queued' : 'no_address'
@@ -83,7 +88,7 @@ async function queueMessage(tx: Tx, paymentId: number, kind: 'receipt' | 'correc
     INSERT INTO receipt_messages ("paymentId", kind, channel, "toAddress", "testInbox", subject, body, status)
     VALUES (${paymentId}, ${kind}, 'email', ${to}, ${test}, ${m.subject}, ${m.text}, ${status})
     RETURNING id`)).rows[0]
-  return { messageId: Number(row.id), status, toAddress: to, testInbox: test }
+  return { messageId: Number(row.id), status, toAddress: to, testInbox: test, whatsapp }
 }
 
 /** How long a collection may wait on a phone without signal. */
@@ -101,7 +106,7 @@ export function collectedDay(collectedAt: unknown, now = Date.now()): string {
   return istDay(t)
 }
 
-/** The salesman records money handed to him at the shop. 6 statements, one transaction. */
+/** The salesman records money handed to him at the shop. 6 statements (7 with WhatsApp), one transaction. */
 export async function recordCollection(tx: Tx, actor: Actor, raw: unknown, now = Date.now()): Promise<RecordedCollection> {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const mode = r.mode as CollectMode
@@ -112,13 +117,13 @@ export async function recordCollection(tx: Tx, actor: Actor, raw: unknown, now =
   const prev = (await tx.execute<{ id: string; receiptNo: string; retailerId: string; amountPaise: string; receivedOn: string; mode: CollectMode; m: string | null; ms: MessageStatus | null; mt: string | null; mi: boolean | null }>(sql`
     SELECT p.id, p."receiptNo", p."retailerId", p."amountPaise", p."receivedOn"::text AS "receivedOn", p.mode,
            m.id AS m, m.status AS ms, m."toAddress" AS mt, m."testInbox" AS mi
-    FROM payments p LEFT JOIN receipt_messages m ON m."paymentId" = p.id AND m.kind = 'receipt'
+    FROM payments p LEFT JOIN receipt_messages m ON m."paymentId" = p.id AND m.kind = 'receipt' AND m.channel = 'email'
     WHERE p."clientId" = ${p.clientId}`)).rows[0]
   if (prev) {
     if (prev.retailerId !== p.retailerId || Number(prev.amountPaise) !== p.amountPaise) throw new Error('This form was already used for another collection. Reload the page.')
     return {
       paymentId: Number(prev.id), receiptNo: prev.receiptNo, partyName: party.partyName, amountPaise: p.amountPaise, mode: prev.mode,
-      receivedOn: prev.receivedOn, messageId: prev.m ? Number(prev.m) : null, messageStatus: prev.ms, toAddress: prev.mt ?? '', testInbox: Boolean(prev.mi), repeated: true,
+      receivedOn: prev.receivedOn, messageId: prev.m ? Number(prev.m) : null, messageStatus: prev.ms, toAddress: prev.mt ?? '', testInbox: Boolean(prev.mi), whatsapp: null, repeated: true,
     }
   }
 
@@ -140,14 +145,14 @@ export async function recordCollection(tx: Tx, actor: Actor, raw: unknown, now =
     ...shopOf(party.tpl), partyName: party.partyName, receiptNo, amountPaise: p.amountPaise, mode, receivedOn: p.receivedOn,
     salesmanName: actor.name, chequeNo: p.chequeNo, chequeBank: p.chequeBank, chequeDate: p.chequeDate, reference: p.reference,
   }
-  const msg = await queueMessage(tx, paymentId, 'receipt', party.email, receiptText(facts))
+  const msg = await queueMessage(tx, paymentId, 'receipt', party, receiptText(facts))
   await audit(tx, {
     actor, action: 'payment.collected', entityType: 'payment', entityId: paymentId,
-    after: { receiptNo, retailerId: p.retailerId, partyName: party.partyName, mode, amountPaise: p.amountPaise, message: msg.status },
+    after: { receiptNo, retailerId: p.retailerId, partyName: party.partyName, mode, amountPaise: p.amountPaise, message: msg.status, whatsapp: msg.whatsapp?.status ?? null },
   })
   return {
     paymentId, receiptNo, partyName: party.partyName, amountPaise: p.amountPaise, mode, receivedOn: p.receivedOn,
-    messageId: msg.messageId, messageStatus: msg.status, toAddress: msg.toAddress, testInbox: msg.testInbox, repeated: false,
+    messageId: msg.messageId, messageStatus: msg.status, toAddress: msg.toAddress, testInbox: msg.testInbox, whatsapp: msg.whatsapp, repeated: false,
   }
 }
 
@@ -156,11 +161,12 @@ export async function recordCollection(tx: Tx, actor: Actor, raw: unknown, now =
  * row). 1 query to load it with the sender, the send, 1 update.
  */
 export async function sendMessage(db: DbOrTx, messageId: number): Promise<{ status: MessageStatus; error: string; sentTo: string }> {
-  const m = (await db.execute<{ status: MessageStatus; toAddress: string; testInbox: boolean; subject: string; body: string; sender: unknown }>(sql`
-    SELECT status, "toAddress", "testInbox", subject, body, (SELECT value FROM app_settings WHERE key = ${SETTING_BILL_EMAIL_SENDER}) AS sender
+  const m = (await db.execute<{ channel: 'email' | 'whatsapp'; status: MessageStatus; toAddress: string; testInbox: boolean; subject: string; body: string; sender: unknown }>(sql`
+    SELECT channel, status, "toAddress", "testInbox", subject, body, (SELECT value FROM app_settings WHERE key = ${SETTING_BILL_EMAIL_SENDER}) AS sender
     FROM receipt_messages WHERE id = ${messageId}`)).rows[0]
   if (!m) return { status: 'failed', error: 'Message not found.', sentTo: '' }
   if (m.status === 'sent' || m.status === 'no_address') return { status: m.status, error: '', sentTo: '' }
+  if (m.channel === 'whatsapp') return { status: 'failed', error: 'A WhatsApp message is sent by the office PC.', sentTo: '' }
   let sentTo = '', error = ''
   try {
     const sender = senderFromSetting(m.sender as { email: string; password: string } | null)
@@ -175,7 +181,7 @@ export async function sendMessage(db: DbOrTx, messageId: number): Promise<{ stat
   await db.execute(sql`
     UPDATE receipt_messages SET status = ${status}, attempts = attempts + 1, "lastError" = ${error},
       "sentTo" = ${error ? '' : sentTo}, "sentAt" = ${error ? null : sql`now()`}
-    WHERE id = ${messageId} AND status IN ('queued', 'failed')`)
+    WHERE id = ${messageId} AND channel = 'email' AND status IN ('queued', 'failed')`)
   return { status, error, sentTo: error ? '' : sentTo }
 }
 
@@ -195,8 +201,8 @@ async function lockCollection(tx: Tx, paymentId: number): Promise<CollectionLock
   return p
 }
 
-/** The office did NOT get the money: never counted; the shopkeeper is sent a correction. 5 statements. */
-export async function notHandedOver(tx: Tx, actor: Actor, paymentId: number, reason: unknown): Promise<{ receiptNo: string; messageId: number; messageStatus: MessageStatus }> {
+/** The office did NOT get the money: never counted; the shopkeeper is sent a correction. 5 statements (6 with WhatsApp). */
+export async function notHandedOver(tx: Tx, actor: Actor, paymentId: number, reason: unknown): Promise<{ receiptNo: string; messageId: number; messageStatus: MessageStatus; whatsappQueued: boolean }> {
   const why = String(reason ?? '').trim().slice(0, 300)
   if (!why) throw new Error('Type the reason.')
   const p = await lockCollection(tx, paymentId)
@@ -208,9 +214,9 @@ export async function notHandedOver(tx: Tx, actor: Actor, paymentId: number, rea
     ...shopOf(party.tpl), partyName: party.partyName, receiptNo: p.receiptNo, amountPaise: Number(p.amountPaise), mode: p.mode as CollectMode,
     receivedOn: p.receivedOn, salesmanName: p.createdByName, reason: why,
   }
-  const msg = await queueMessage(tx, paymentId, 'correction', party.email, correctionText(facts))
+  const msg = await queueMessage(tx, paymentId, 'correction', party, correctionText(facts))
   await audit(tx, { actor, action: 'payment.collection_not_received', entityType: 'payment', entityId: paymentId, after: { receiptNo: p.receiptNo, message: msg.status }, reason: why })
-  return { receiptNo: p.receiptNo, messageId: msg.messageId, messageStatus: msg.status }
+  return { receiptNo: p.receiptNo, messageId: msg.messageId, messageStatus: msg.status, whatsappQueued: msg.whatsapp?.status === 'queued' }
 }
 
 // ── Reads ─────────────────────────────────────────────────────────────────────
@@ -236,9 +242,13 @@ export interface CollectionRow {
   countedOn: string | null
   /** The bank whose statement line counted it. */
   bankName: string | null
-  /** Latest message (correction if any, else receipt). */
-  message: { id: number; kind: 'receipt' | 'correction'; status: MessageStatus; toAddress: string; testInbox: boolean; error: string; attempts: number } | null
+  /** Latest email (correction if any, else receipt). */
+  message: CollectionMessage | null
+  /** Latest WhatsApp message, the same way (null = none: WhatsApp was off). */
+  whatsapp: CollectionMessage | null
 }
+
+export type CollectionMessage = { id: number; kind: 'receipt' | 'correction'; status: MessageStatus; toAddress: string; testInbox: boolean; error: string; attempts: number }
 
 /**
  * A day's salesman collections (the day the money was taken; one that reached the server later from
@@ -253,7 +263,10 @@ export async function listCollections(db: DbOrTx, o: { day: string; salesmanId?:
            p."reversalReason", p."countedOn"::text AS "countedOn", b.name AS "bankName",
            (SELECT json_build_object('id', m.id, 'kind', m.kind, 'status', m.status, 'toAddress', m."toAddress", 'testInbox', m."testInbox",
                    'error', m."lastError", 'attempts', m.attempts)
-            FROM receipt_messages m WHERE m."paymentId" = p.id ORDER BY (m.kind = 'correction') DESC, m.id DESC LIMIT 1) AS message
+            FROM receipt_messages m WHERE m."paymentId" = p.id AND m.channel = 'email' ORDER BY (m.kind = 'correction') DESC, m.id DESC LIMIT 1) AS message,
+           (SELECT json_build_object('id', m.id, 'kind', m.kind, 'status', m.status, 'toAddress', m."toAddress", 'testInbox', m."testInbox",
+                   'error', m."lastError", 'attempts', m.attempts)
+            FROM receipt_messages m WHERE m."paymentId" = p.id AND m.channel = 'whatsapp' ORDER BY (m.kind = 'correction') DESC, m.id DESC LIMIT 1) AS whatsapp
     FROM payments p
     JOIN retailers r ON r.id = p."retailerId"
     LEFT JOIN bank_statement_lines l ON l.id = p."statementLineId"
@@ -263,7 +276,7 @@ export async function listCollections(db: DbOrTx, o: { day: string; salesmanId?:
     ORDER BY p."receivedOn" DESC, p.id DESC
     LIMIT 300`)).rows
   return rows.map((x) => {
-    const m = x.message as CollectionRow['message'] & { id: number | string } | null
+    const msgOf = (v: unknown) => { const m = v as (CollectionMessage & { id: number | string }) | null; return m ? { ...m, id: Number(m.id), attempts: Number(m.attempts) } : null }
     return {
       paymentId: Number(x.id), receiptNo: String(x.receiptNo), retailerId: String(x.retailerId), partyName: String(x.partyName),
       mode: x.mode as CollectMode, amountPaise: Number(x.amountPaise), receivedOn: String(x.receivedOn),
@@ -273,7 +286,7 @@ export async function listCollections(db: DbOrTx, o: { day: string; salesmanId?:
       chequeNo: String(x.chequeNo ?? ''), chequeBank: String(x.chequeBank ?? ''), chequeDate: (x.chequeDate as string | null) ?? null,
       reference: String(x.reference ?? ''), note: String(x.note ?? ''), reason: (x.reversalReason as string | null) ?? null,
       countedOn: (x.countedOn as string | null) ?? null, bankName: (x.bankName as string | null) ?? null,
-      message: m ? { ...m, id: Number(m.id), attempts: Number(m.attempts) } : null,
+      message: msgOf(x.message), whatsapp: msgOf(x.whatsapp),
     }
   })
 }

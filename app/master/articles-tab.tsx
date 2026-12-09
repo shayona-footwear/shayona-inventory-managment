@@ -522,13 +522,13 @@ export function ArticlesTab({ initialArticles, initialMissingArticles, initialRe
             </button>
           )}
         </div>
-        <p className="mb-3 text-xs text-muted-foreground">Boxes scanned during the stocktake whose article, colour or size is not in the master. They are saved but not counted in stock until linked. Linking posts all of them at once; nobody needs to rescan.</p>
+        <p className="mb-3 text-xs text-muted-foreground">Boxes and sealed cartons counted during the stocktake whose article, colour or size is not in the master. They are saved but not counted in stock until linked. Linking (or adding the article or size) posts all of them at once; nobody needs to rescan.</p>
         {missingMsg && <p className="mb-2 rounded-lg bg-muted px-3 py-2 text-xs">{missingMsg}</p>}
         {visibleMissing.length === 0 ? <p className="text-sm text-muted-foreground">No scanned boxes are waiting for the article master.</p> : <div className="space-y-2">
           {visibleMissing.map((item) => <div key={`${item.artCode}|${item.colorCode}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-muted/40 p-3 text-sm">
             <span className="font-mono font-semibold">{item.artCode} / {item.colorCode || '—'}</span>
             <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">{item.kind === 'missing_article' ? 'Unknown article or colour' : 'Size not configured'}</span>
-            <span>{item.boxCount} {item.boxCount === 1 ? 'box' : 'boxes'}</span>
+            <span>{item.cartonCount > 0 ? `${item.boxCount} pairs (${item.cartonCount} sealed ${item.cartonCount === 1 ? 'carton' : 'cartons'})` : `${item.boxCount} ${item.boxCount === 1 ? 'box' : 'boxes'}`}</span>
             <span>Sizes: {item.sizes.join(', ') || '—'}</span>
             <span>MRPs: {item.mrps.join(', ') || '—'}</span>
             <span className="text-xs text-muted-foreground">Seen {new Date(item.firstSeen).toLocaleDateString()}–{new Date(item.lastSeen).toLocaleDateString()} by {item.scannedBy.join(', ') || '—'}</span>
@@ -537,6 +537,9 @@ export function ArticlesTab({ initialArticles, initialMissingArticles, initialRe
               {item.kind === 'missing_size' && item.sizes.map(size => (
                 <button key={size} disabled={missingBusy} onClick={() => addMissingSize(item, size)} className="rounded-md border px-3 py-1.5 text-xs font-medium disabled:opacity-50">Add size {size}</button>
               ))}
+              {item.kind === 'missing_article' && !item.rawQr && item.cartonCount > 0 && (
+                <span className="self-center text-xs text-muted-foreground">Only on sealed cartons: add it with Add article. The cartons go into stock then.</span>
+              )}
               {item.kind === 'missing_article' && (
                 <button disabled={!item.rawQr || missingBusy} onClick={() => setMissingDialog(item)} className="rounded-md border px-3 py-1.5 text-xs font-medium disabled:opacity-50">Create / Link</button>
               )}

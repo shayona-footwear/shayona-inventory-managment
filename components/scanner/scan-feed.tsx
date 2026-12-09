@@ -30,7 +30,9 @@ export function entryFromItem(i: FeedItem): FeedEntry {
     state: i.resolution === 'resolved' ? 'saved' : 'missing',
     detail: i.resolution === 'resolved'
       ? [name, i.detail, i.type === 'manual' ? 'typed by hand' : null].filter(Boolean).join(' · ')
-      : 'Not in the article master yet — saved; an admin will link it.',
+      : i.type === 'carton'
+        ? [i.detail, 'Not in the article master yet — counted; its pairs go into stock when an admin adds it.'].filter(Boolean).join(' · ')
+        : 'Not in the article master yet — saved; an admin will link it.',
   }
 }
 

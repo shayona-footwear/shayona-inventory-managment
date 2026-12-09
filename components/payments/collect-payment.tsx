@@ -33,6 +33,14 @@ export function messageLine(r: Pick<RecordedCollection, 'messageStatus' | 'toAdd
   return `Receipt email is going to ${r.toAddress}.`
 }
 
+/** The WhatsApp copy ('' = WhatsApp is off). */
+export function whatsappLine(w: RecordedCollection['whatsapp']): string {
+  if (!w) return ''
+  if (w.status === 'no_address') return 'No mobile number for this party: no WhatsApp receipt. Ask the office to add it.'
+  if (w.testInbox) return `WhatsApp receipt is going to the shop's own WhatsApp for now${w.toAddress ? `, not to ${w.toAddress}` : ' — this party has no mobile number'}.`
+  return `WhatsApp receipt is going to ${w.toAddress}.`
+}
+
 export function CollectPayment({ userId, parties, initialPartyId, onClose, onSaved }: {
   /** The phone's outbox belongs to this user (lib/outbox.ts). */
   userId: string
@@ -135,6 +143,7 @@ export function CollectPayment({ userId, parties, initialPartyId, onClose, onSav
               <p className="mt-0.5 text-xs text-muted-foreground">{`${saved.mode.toUpperCase()} · ${dayText(saved.receivedOn)}`}</p>
             </div>
             <p className="text-sm">{messageLine(saved)}</p>
+            {whatsappLine(saved.whatsapp) && <p className="text-sm">{whatsappLine(saved.whatsapp)}</p>}
             <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={another} className="h-12 rounded-xl bg-primary text-sm font-bold text-primary-foreground">Collect another</button>
               <button type="button" onClick={onClose} className="h-12 rounded-xl border border-border text-sm font-semibold hover:bg-muted">Done</button>
