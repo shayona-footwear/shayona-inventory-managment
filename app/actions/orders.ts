@@ -1,9 +1,9 @@
 'use server'
 
 import { db } from '@/lib/db'
-import { orders, orderItems } from '@/lib/db/schema'
+import { orders, orderItems, billLines } from '@/lib/db/schema'
 import type { OrderStatus } from '@/lib/db/schema'
-import { eq, desc, inArray, sql, and, ilike, gte, lte, getTableColumns } from 'drizzle-orm'
+import { eq, asc, desc, inArray, sql, and, ilike, gte, lte, getTableColumns } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import { requireAnyRole } from '@/lib/authz'
 import type { Role } from '@/lib/permissions'
@@ -312,6 +312,24 @@ export async function getOrderWithItems(orderId: number) {
   if (!order) throw new Error('Order not found')
   const items = await db.select().from(orderItems).where(eq(orderItems.orderId, orderId))
   return { order, items }
+}
+
+/**
+ * Dispatcher's detail panel: the order's lines (salesman orders) and the bill's lines. A direct bill
+ * made at the counter has no order lines, only bill lines (lib/billing/bill-stock.ts), so the panel
+ * shows those instead of "No items found". 2 queries in parallel, only the columns the panel uses.
+ */
+export async function getDispatchDetail(orderId: number) {
+  await requireRole('dispatcher', 'admin', 'biller', 'accountant')
+  const [items, lines] = await Promise.all([
+    db.select({
+      id: orderItems.id, artNumber: orderItems.artNumber, colorNumber: orderItems.colorNumber, sizeNumber: orderItems.sizeNumber,
+      artCode: orderItems.artCode, quantityOrdered: orderItems.quantityOrdered, quantityPacked: orderItems.quantityPacked, status: orderItems.status,
+    }).from(orderItems).where(eq(orderItems.orderId, orderId)),
+    db.select({ id: billLines.id, artNumber: billLines.artNumber, mrp: billLines.mrp, qty: billLines.qty })
+      .from(billLines).where(eq(billLines.orderId, orderId)).orderBy(asc(billLines.id)),
+  ])
+  return { items, billLines: lines.map(l => ({ ...l, mrp: Number(l.mrp) })) }
 }
 
 /**
