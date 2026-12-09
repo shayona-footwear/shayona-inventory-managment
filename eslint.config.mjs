@@ -4,7 +4,7 @@ import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
   {
-    ignores: ['.next/**', 'node_modules/**'],
+    ignores: ['.next/**', 'node_modules/**', 'tools/whatsapp-sender/node_modules/**', 'tools/whatsapp-sender/auth/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

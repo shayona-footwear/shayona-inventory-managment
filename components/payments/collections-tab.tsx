@@ -9,7 +9,7 @@
 // Reads: GET /api/payments?view=daysheets (1 query) and ?view=day for an opened day (2 queries).
 
 import { Fragment, useCallback, useEffect, useRef, useState, useTransition } from 'react'
-import { notHandedOverAction, removeDayEntryAction, resendMessageAction } from '@/app/actions/collections'
+import { notHandedOverAction, removeDayEntryAction, resendMessageAction, resendWhatsAppAction } from '@/app/actions/collections'
 import { formatRs } from '@/lib/billing/bill-amounts'
 import { onOutboxChange, readOutbox, removeItem, type OutboxItem } from '@/lib/outbox'
 import { flushOutbox } from '@/lib/outbox-send'
@@ -24,6 +24,12 @@ const MSG: Record<MessageStatus, { label: string; cls: string }> = {
   sent: { label: 'Sent', cls: 'text-emerald-700 dark:text-emerald-400' },
   failed: { label: 'Not sent', cls: 'text-red-600 dark:text-red-400' },
   no_address: { label: 'No email', cls: 'text-amber-700 dark:text-amber-400' },
+}
+const WA: Record<MessageStatus, { label: string; cls: string }> = {
+  queued: { label: 'Waiting for the office PC', cls: 'text-muted-foreground' },
+  sent: MSG.sent,
+  failed: MSG.failed,
+  no_address: { label: 'No mobile number', cls: 'text-amber-700 dark:text-amber-400' },
 }
 const timeText = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })
 const istDayOf = (ms: number) => new Date(ms + 5.5 * 3600_000).toISOString().slice(0, 10)
@@ -323,9 +329,9 @@ function DayDetail({ day, salesmanId, office, onChanged }: { day: string; salesm
   if (!data) return <p className="text-sm text-muted-foreground">Loading…</p>
   return (
     <div className="space-y-3">
-      {data.collections.some((r) => r.message?.testInbox) && (
+      {data.collections.some((r) => r.message?.testInbox || r.whatsapp?.testInbox) && (
         <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-          Receipts go to the shop&apos;s own email inbox for now, not to shopkeepers.
+          Receipts go to the shop&apos;s own email inbox{data.collections.some((r) => r.whatsapp?.testInbox) ? ' and WhatsApp' : ''} for now, not to shopkeepers.
         </p>
       )}
       {data.collections.length === 0 && data.entries.length === 0 && (
@@ -376,19 +382,29 @@ function CollectionItem({ r, office, onDone }: { r: CollectionRow; office: boole
   const [busy, start] = useTransition()
   const st = statusOf(r)
   const msg = r.message ? MSG[r.message.status] : null
+  const wa = r.whatsapp ? WA[r.whatsapp.status] : null
 
   const run = (fn: () => Promise<void>) => { setError(''); start(async () => { try { await fn() } catch (e) { setError(e instanceof Error ? e.message : 'Not saved.') } }) }
   const refuse = () => run(async () => {
     if (!reason.trim()) throw new Error('Type the reason.')
     const res = await notHandedOverAction(r.paymentId, reason)
     setRefusing(false)
-    onDone({ status: 'returned', reason, message: r.message ? { ...r.message, kind: 'correction', status: res.messageStatus, attempts: 0, error: '' } : null })
+    onDone({
+      status: 'returned', reason,
+      message: r.message ? { ...r.message, kind: 'correction', status: res.messageStatus, attempts: 0, error: '' } : null,
+      whatsapp: r.whatsapp && res.whatsappQueued ? { ...r.whatsapp, kind: 'correction', status: 'queued', attempts: 0, error: '' } : r.whatsapp,
+    })
   })
   const resend = () => run(async () => {
     if (!r.message) return
     const res = await resendMessageAction(r.message.id)
     onDone({ message: { ...r.message, status: res.status, error: res.error, attempts: r.message.attempts + 1 } })
     if (res.status === 'failed') throw new Error(res.error)
+  })
+  const resendWhatsApp = () => run(async () => {
+    if (!r.whatsapp) return
+    const res = await resendWhatsAppAction(r.whatsapp.id)
+    onDone({ whatsapp: { ...r.whatsapp, status: res.status, error: '', attempts: 0 } })
   })
   const arrived = istDayOf(Date.parse(r.createdAt))
 
@@ -419,6 +435,14 @@ function CollectionItem({ r, office, onDone }: { r: CollectionRow; office: boole
           {r.message.status === 'failed' && r.message.error && <span className="block text-red-600 dark:text-red-400">{r.message.error}</span>}
         </p>
       )}
+      {r.whatsapp && wa && (
+        <p className="mt-0.5 text-xs">
+          <span className="text-muted-foreground">{r.whatsapp.kind === 'correction' ? 'WhatsApp correction: ' : 'WhatsApp: '}</span>
+          <span className={wa.cls}>{wa.label}</span>
+          {r.whatsapp.testInbox && <span className="text-muted-foreground"> (shop&apos;s own WhatsApp)</span>}
+          {r.whatsapp.status !== 'sent' && r.whatsapp.error && <span className="block text-red-600 dark:text-red-400">{r.whatsapp.error}</span>}
+        </p>
+      )}
       {office && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           {r.status === 'pending' && !refusing && (
@@ -432,6 +456,9 @@ function CollectionItem({ r, office, onDone }: { r: CollectionRow; office: boole
               <button type="button" onClick={refuse} disabled={busy} className="h-10 rounded-xl bg-red-600 px-3 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Confirm'}</button>
               <button type="button" onClick={() => setRefusing(false)} className="h-10 rounded-xl border border-border px-3 text-sm">Cancel</button>
             </>
+          )}
+          {r.whatsapp?.status === 'failed' && (
+            <button type="button" onClick={resendWhatsApp} disabled={busy} className="h-9 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50">Resend WhatsApp</button>
           )}
           {r.message && (r.message.status === 'failed' || r.message.status === 'queued') && (
             <button type="button" onClick={resend} disabled={busy} className="h-9 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50">Resend</button>
