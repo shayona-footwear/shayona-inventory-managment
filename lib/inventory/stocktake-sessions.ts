@@ -36,6 +36,8 @@ export interface SessionTotals {
   myPairs: number
   myBoxes: number
   myCartons: number
+  /** The person's own pairs since midnight IST (boxes, by hand and sealed cartons). */
+  myTodayPairs: number
 }
 
 export interface SessionInfo {
@@ -46,7 +48,7 @@ export interface SessionInfo {
   totals: SessionTotals
 }
 
-const EMPTY: SessionTotals = { pairs: 0, boxes: 0, manualPairs: 0, cartons: 0, cartonPairs: 0, missing: 0, people: 0, myPairs: 0, myBoxes: 0, myCartons: 0 }
+const EMPTY: SessionTotals = { pairs: 0, boxes: 0, manualPairs: 0, cartons: 0, cartonPairs: 0, missing: 0, people: 0, myPairs: 0, myBoxes: 0, myCartons: 0, myTodayPairs: 0 }
 
 /**
  * The stocktake stamped on a scan (inside the caller's transaction). `flag` is the rack of an old
@@ -105,13 +107,14 @@ const toRack = (x: Rack): Rack => ({ id: Number(x.id), name: String(x.name), act
 
 /**
  * Totals for some sessions, set-based (one statement). With `userId`: also that person's own pairs,
- * boxes and cartons (extra FILTERs over the same rows, no extra query).
+ * boxes and cartons, and their pairs since midnight IST (extra FILTERs over the same rows, no extra query).
  */
 export async function sessionTotals(db: DbOrTx, ids: number[], userId?: string | null): Promise<Map<number, SessionTotals>> {
   const out = new Map<number, SessionTotals>()
   if (!ids.length) return out
   const me = userId ?? ''
-  const r = await db.execute<{ id: number; boxes: number; manual: number; missing: number; cartons: number; cartonPairs: number; people: number; myBoxes: number; myManual: number; myCartons: number; myCartonPairs: number }>(sql`
+  const today = sql`(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`
+  const r = await db.execute<{ id: number; boxes: number; manual: number; missing: number; cartons: number; cartonPairs: number; people: number; myBoxes: number; myManual: number; myCartons: number; myCartonPairs: number; myTodayItems: number; myTodayCartonPairs: number }>(sql`
     WITH ids AS (SELECT json_array_elements_text(${J(ids)}::json)::int AS id),
     e AS (
       SELECT e."sessionId" AS id,
@@ -120,19 +123,22 @@ export async function sessionTotals(db: DbOrTx, ids: number[], userId?: string |
              count(*) FILTER (WHERE e.resolution <> 'resolved')::int AS missing,
              count(*) FILTER (WHERE e."entryType" = 'scan' AND e."userId" = ${me})::int AS "myBoxes",
              coalesce(sum(e.quantity) FILTER (WHERE e."entryType" = 'manual' AND e."userId" = ${me}), 0)::int AS "myManual",
+             coalesce(sum(e.quantity) FILTER (WHERE e."userId" = ${me} AND e."createdAt" >= ${today}), 0)::int AS "myTodayItems",
              array_agg(DISTINCT e."userId") AS users
         FROM scan_events e WHERE e."sessionId" IN (SELECT id FROM ids) AND e.status = 'active'
        GROUP BY e."sessionId"),
     c AS (
       SELECT c."sessionId" AS id, count(*)::int AS cartons, coalesce(sum(c."postedPairs"), 0)::int AS pairs, array_agg(DISTINCT c."userId") AS users,
              count(*) FILTER (WHERE c."userId" = ${me})::int AS "myCartons",
-             coalesce(sum(c."postedPairs") FILTER (WHERE c."userId" = ${me}), 0)::int AS "myCartonPairs"
+             coalesce(sum(c."postedPairs") FILTER (WHERE c."userId" = ${me}), 0)::int AS "myCartonPairs",
+             coalesce(sum(c."postedPairs") FILTER (WHERE c."userId" = ${me} AND c."createdAt" >= ${today}), 0)::int AS "myTodayCartonPairs"
         FROM carton_receipts c WHERE c."sessionId" IN (SELECT id FROM ids) AND c.status = 'active' AND c.match = 'stocktake'
        GROUP BY c."sessionId")
     SELECT ids.id, coalesce(e.boxes, 0) AS boxes, coalesce(e.manual, 0) AS manual, coalesce(e.missing, 0) AS missing,
            coalesce(c.cartons, 0) AS cartons, coalesce(c.pairs, 0) AS "cartonPairs",
            coalesce(e."myBoxes", 0) AS "myBoxes", coalesce(e."myManual", 0) AS "myManual",
            coalesce(c."myCartons", 0) AS "myCartons", coalesce(c."myCartonPairs", 0) AS "myCartonPairs",
+           coalesce(e."myTodayItems", 0) AS "myTodayItems", coalesce(c."myTodayCartonPairs", 0) AS "myTodayCartonPairs",
            (SELECT count(DISTINCT u) FROM unnest(coalesce(e.users, '{}') || coalesce(c.users, '{}')) u WHERE u IS NOT NULL)::int AS people
       FROM ids LEFT JOIN e ON e.id = ids.id LEFT JOIN c ON c.id = ids.id`)
   for (const x of r.rows) {
@@ -141,6 +147,7 @@ export async function sessionTotals(db: DbOrTx, ids: number[], userId?: string |
     out.set(Number(x.id), {
       pairs: boxes + manualPairs + cartonPairs, boxes, manualPairs, cartons: Number(x.cartons), cartonPairs, missing: Number(x.missing), people: Number(x.people),
       myPairs: myBoxes + Number(x.myManual) + Number(x.myCartonPairs), myBoxes, myCartons: Number(x.myCartons),
+      myTodayPairs: Number(x.myTodayItems) + Number(x.myTodayCartonPairs),
     })
   }
   return out
