@@ -36,6 +36,26 @@ import { Sheet, dayTimeIST, fieldCls, primaryBtn, secondaryBtn, timeIST } from '
 const STOCKTAKE_KEY = 'shayona.scanner.stocktake'
 const AREA_KEY = 'shayona.scanner.area'
 const PAGE_SAVED_KEY = 'shayona.scanner.pageSavedAt'
+/** "This carton" counter: pairs this person scanned since they last tapped Next carton. Phone only. */
+const CARTON_COUNT_KEY = 'shayona.scanner.cartonCount'
+type CartonCount = { n: number; since: number; done: Array<{ n: number; at: number }> }
+const NO_CARTON_COUNT: CartonCount = { n: 0, since: 0, done: [] }
+function readCartonCount(): CartonCount {
+  try {
+    const v = JSON.parse(localStorage.getItem(CARTON_COUNT_KEY) ?? 'null')
+    if (v && Number.isInteger(v.n) && Number.isFinite(v.since) && Array.isArray(v.done)) return v
+  } catch { /* storage unavailable */ }
+  return { ...NO_CARTON_COUNT, since: Date.now() }
+}
+/** The count most cartons had (shown plain); others are marked so a short carton stands out. */
+function usualCount(done: CartonCount['done']): number | null {
+  if (done.length < 3) return null
+  const seen = new Map<number, number>()
+  for (const d of done) seen.set(d.n, (seen.get(d.n) ?? 0) + 1)
+  return [...seen].sort((a, b) => b[1] - a[1])[0][0]
+}
+/** yyyy-mm-dd in India time. */
+const istDay = (t: number) => new Date(t + 5.5 * 3600_000).toISOString().slice(0, 10)
 /** A scan with no answer by then is kept on the phone (sent again later). */
 const SCAN_TIMEOUT_MS = 8000
 /** Totals refresh while this phone is scanning: every 30 s, only if it scanned in the last 5 min (Neon can sleep otherwise). */
@@ -47,7 +67,7 @@ type Flash = { tone: 'ok' | 'warn' | 'err'; text: string }
 type SheetName = null | 'manual' | 'counts' | 'racks' | 'offline' | 'more' | 'area'
 type CartonAsk = { id: string; raw: string; ask: StocktakeCartonAsk }
 
-const EMPTY_TOTALS: SessionTotals = { pairs: 0, boxes: 0, manualPairs: 0, cartons: 0, cartonPairs: 0, missing: 0, people: 0, myPairs: 0, myBoxes: 0, myCartons: 0 }
+const EMPTY_TOTALS: SessionTotals = { pairs: 0, boxes: 0, manualPairs: 0, cartons: 0, cartonPairs: 0, missing: 0, people: 0, myPairs: 0, myBoxes: 0, myCartons: 0, myTodayPairs: 0 }
 
 function readNumber(key: string): number | null {
   try { const n = Number(localStorage.getItem(key)); return Number.isInteger(n) && n > 0 ? n : null } catch { return null }
@@ -122,16 +142,30 @@ export function ScannerPage() {
     flashTimer.current = setTimeout(() => setFlash(null), tone === 'ok' ? 3000 : 6000)
   }, [])
 
-  // Every change made here is this person's own: their totals move with the godown's.
+  // "This carton" counter (phone only): loaded after the first render, saved on every change.
+  const [cartonCount, setCartonCount] = useState<CartonCount>(NO_CARTON_COUNT)
+  const cartonLoadedRef = useRef(false)
+  useEffect(() => { if (cartonLoadedRef.current) write(CARTON_COUNT_KEY, JSON.stringify(cartonCount)) }, [cartonCount])
+  const bumpCarton = useCallback((k: number) => setCartonCount((c) => ({ ...c, n: Math.max(0, c.n + k) })), [])
+  function nextCarton() {
+    const now = Date.now()
+    setCartonCount((c) => ({ n: 0, since: now, done: c.n ? [{ n: c.n, at: now }, ...c.done].slice(0, 10) : c.done }))
+    scanRef.current?.focus({ preventScroll: true })
+  }
+
+  // Every change made here is this person's own: their totals move with the godown's. Pairs of
+  // boxes and by-hand entries also go on "This carton" (undo takes them off itself).
   const addTotals = useCallback((d: Partial<SessionTotals>) => {
+    const add = (d.boxes ?? 0) + (d.manualPairs ?? 0)
+    if (add > 0) bumpCarton(add)
     setSession((s) => {
       if (!s) return s
       const t = { ...s.totals }
-      d = { ...d, myPairs: d.pairs ?? 0, myBoxes: d.boxes ?? 0, myCartons: d.cartons ?? 0 }
+      d = { ...d, myPairs: d.pairs ?? 0, myBoxes: d.boxes ?? 0, myCartons: d.cartons ?? 0, myTodayPairs: d.myTodayPairs ?? d.pairs ?? 0 }
       for (const [k, v] of Object.entries(d) as Array<[keyof SessionTotals, number]>) t[k] = Math.max(0, t[k] + v)
       return { ...s, totals: t }
     })
-  }, [])
+  }, [bumpCarton])
 
   const patchEntry = useCallback((key: string, patch: Partial<FeedEntry>) => {
     setFeed((f) => f.map((e) => (e.key === key ? { ...e, ...patch } : e)))
@@ -216,6 +250,7 @@ export function ScannerPage() {
     stocktakeRef.current = readNumber(STOCKTAKE_KEY)
     const a = readText(AREA_KEY)
     areaRef.current = a; setAreaState(a)
+    setCartonCount(readCartonCount()); cartonLoadedRef.current = true
     void refreshOffline()
     if (!navigator.onLine) { setLoading(false); return }
     void loadBoot().then(() => handleSync())
@@ -494,9 +529,13 @@ export function ScannerPage() {
       if (!r.ok) { setUndoError(r.message); return }
       setFeed((f) => f.filter((e) => e.key !== u.eventId))
       for (const [k, v] of seenRef.current) if (v === u.eventId) seenRef.current.delete(k)
-      addTotals(u.type === 'carton' ? { cartons: -1, cartonPairs: -u.pairs, pairs: -u.pairs }
-        : u.type === 'manual' ? { manualPairs: -u.pairs, pairs: -u.pairs, missing: u.resolution === 'resolved' ? 0 : -1 }
-        : { boxes: -1, pairs: -1, missing: u.resolution === 'resolved' ? 0 : -1 })
+      const at = Date.parse(u.at)
+      const today = istDay(at) === istDay(Date.now()) ? -u.pairs : 0
+      addTotals(u.type === 'carton' ? { cartons: -1, cartonPairs: -u.pairs, pairs: -u.pairs, myTodayPairs: today }
+        : u.type === 'manual' ? { manualPairs: -u.pairs, pairs: -u.pairs, missing: u.resolution === 'resolved' ? 0 : -1, myTodayPairs: today }
+        : { boxes: -1, pairs: -1, missing: u.resolution === 'resolved' ? 0 : -1, myTodayPairs: today })
+      // Off "This carton" only if it was scanned after the last Next carton.
+      if (u.type !== 'carton' && at >= cartonCount.since) bumpCarton(-u.pairs)
       say('ok', `Undone: ${feedTitle(u)}.`)
       setUndo(null); setUndoReason('')
     } catch { setUndoError('Not undone — check the internet and try again.') } finally { setUndoBusy(false) }
@@ -549,13 +588,22 @@ export function ScannerPage() {
             {totals.missing > 0 && <span className="text-amber-700 dark:text-amber-400">{` · ${totals.missing} not in master`}</span>}
             {pending > 0 && <span className="text-amber-700 dark:text-amber-400">{` · ${pending} waiting on this phone`}</span>}
           </p>
-          {/* This person's own count in the stocktake. */}
-          <div className="mt-2 flex items-baseline justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2" aria-label="Your scans">
+          {/* This person's own count in the stocktake: today (since midnight) and in all. */}
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2" aria-label="Your scans">
             <span className="min-w-0 text-xs text-muted-foreground">
               <span className="font-semibold text-emerald-800 dark:text-emerald-300">Your scans</span>
               {` · ${totals.myBoxes} boxes${totals.myCartons ? ` · ${totals.myCartons} cartons` : ''}`}
             </span>
-            <span className="shrink-0 text-xl font-bold leading-none tabular-nums">{totals.myPairs}<span className="ml-1 text-[11px] font-normal text-muted-foreground">pairs</span></span>
+            <span className="flex shrink-0 items-end gap-3 tabular-nums">
+              <span className="text-right">
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">Today</span>
+                <span className="text-xl font-bold leading-none">{totals.myTodayPairs}</span>
+              </span>
+              <span className="text-right">
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">All days</span>
+                <span className="text-xl font-bold leading-none">{totals.myPairs}<span className="ml-1 text-[11px] font-normal text-muted-foreground">pairs</span></span>
+              </span>
+            </span>
           </div>
           <div className="mt-2 flex flex-wrap gap-2">
             <button type="button" onClick={() => setSheet('area')} className="inline-flex h-9 max-w-[60%] items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-semibold hover:bg-muted">
@@ -570,6 +618,32 @@ export function ScannerPage() {
               <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
             </button>
           </div>
+        </section>
+
+        {/* "This carton": pairs scanned since the last Next carton, to check a carton is complete. */}
+        <section className="flex items-center gap-3 rounded-2xl border-2 border-violet-500/40 bg-violet-500/5 p-3" aria-label="This carton">
+          <div className="min-w-0 flex-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-violet-700 dark:text-violet-300">This carton</p>
+            <p className="text-4xl font-bold leading-none tabular-nums">{cartonCount.n}<span className="ml-1 text-sm font-normal text-muted-foreground">pairs</span></p>
+            {cartonCount.done.length > 0 && (() => {
+              const usual = usualCount(cartonCount.done)
+              return (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px]">
+                  <span className="text-muted-foreground">Last cartons:</span>
+                  {cartonCount.done.map((d, i) => (
+                    <span key={d.at} title={timeIST(new Date(d.at).toISOString())}
+                      className={`rounded-md border px-1.5 py-0.5 font-semibold tabular-nums ${usual != null && d.n !== usual ? 'border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-300' : 'border-border'} ${i === 0 ? 'ring-1 ring-violet-500/50' : ''}`}>
+                      {d.n}
+                    </span>
+                  ))}
+                </div>
+              )
+            })()}
+          </div>
+          <button type="button" onClick={nextCarton} disabled={!cartonCount.n}
+            className="h-14 shrink-0 rounded-xl bg-violet-600 px-4 text-base font-bold text-white hover:bg-violet-700 active:scale-95 disabled:opacity-40">
+            Next carton
+          </button>
         </section>
 
         {/* Scanner machine (USB / Bluetooth): it types the code and presses Enter. */}
