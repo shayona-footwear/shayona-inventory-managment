@@ -441,11 +441,12 @@ export function ScannerPage() {
         const item: FeedItem = {
           key: `carton:${out.receiptId}`, id: out.receiptId, eventId: c.id, type: 'carton', articleCode: c.ask.articleCode, colourCode: c.ask.colourCode,
           size: c.ask.sizes.length > 1 ? `${c.ask.sizes[0]}–${c.ask.sizes[c.ask.sizes.length - 1]}` : c.ask.sizes[0], articleName: c.ask.articleName, colourName: null,
-          pairs: out.pairs, mrp: c.ask.mrp != null ? c.ask.mrp.toFixed(2) : null, resolution: 'resolved', userName: user?.name ?? '', at: new Date().toISOString(),
+          pairs: out.pairs, mrp: c.ask.mrp != null ? c.ask.mrp.toFixed(2) : null, resolution: out.waiting ? 'missing_article' : 'resolved', userName: user?.name ?? '', at: new Date().toISOString(),
           detail: formatSizes(out.sizes),
         }
         pushEntry(entryFromItem(item))
-        if (!out.replay) addTotals({ cartons: 1, cartonPairs: out.pairs, pairs: out.pairs })
+        if (!out.replay) addTotals({ cartons: 1, cartonPairs: out.pairs, pairs: out.pairs, missing: out.waiting ? out.pairs : 0 })
+        if (out.waiting) say('warn', `${out.label}: counted (${out.pairs} pairs). Its pairs go into stock when an admin adds it to the article master.`)
         playScanOk()
       }
       cartonKeysRef.current.delete(c.raw)
@@ -531,7 +532,7 @@ export function ScannerPage() {
       for (const [k, v] of seenRef.current) if (v === u.eventId) seenRef.current.delete(k)
       const at = Date.parse(u.at)
       const today = istDay(at) === istDay(Date.now()) ? -u.pairs : 0
-      addTotals(u.type === 'carton' ? { cartons: -1, cartonPairs: -u.pairs, pairs: -u.pairs, myTodayPairs: today }
+      addTotals(u.type === 'carton' ? { cartons: -1, cartonPairs: -u.pairs, pairs: -u.pairs, missing: u.resolution === 'resolved' ? 0 : -u.pairs, myTodayPairs: today }
         : u.type === 'manual' ? { manualPairs: -u.pairs, pairs: -u.pairs, missing: u.resolution === 'resolved' ? 0 : -1, myTodayPairs: today }
         : { boxes: -1, pairs: -1, missing: u.resolution === 'resolved' ? 0 : -1, myTodayPairs: today })
       // Off "This carton" only if it was scanned after the last Next carton.

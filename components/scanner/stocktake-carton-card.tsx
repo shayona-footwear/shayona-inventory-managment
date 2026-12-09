@@ -6,6 +6,8 @@
 // Article + colour not in the master (admins only): the card asks for its colour — one of the
 // article's colours without a colour code, or a new one — and, for a new code, its name and segment
 // (suggested from the code's last letter). Counting adds it to the master first (owner, 7 Dec 2026).
+// Everyone else (and a size not in the master): the carton is counted as waiting — its pairs go into
+// stock when an admin adds the article or size (owner, 9 Dec 2026; ask.waitFor says so).
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { SEGMENTS, describeOnlyFor, formatSizes } from '@/lib/catalog/assortments'
@@ -64,6 +66,10 @@ export function StocktakeCartonCard({ ask, waiting, busy, error, onCount, onCanc
         <p className="mt-1 text-[11px] text-muted-foreground">Sealed: its pairs are counted from the pairs per size below. Open: the carton is not counted — scan each pair inside it.</p>
         {ask.warnings.map((w) => <p key={w} className="mt-1 text-xs text-amber-700 dark:text-amber-400">{w}</p>)}
       </div>
+
+      {ask.waitFor && (
+        <p className="rounded-lg border border-amber-500/60 bg-background p-3 text-xs font-medium text-amber-800 dark:text-amber-300">{ask.waitFor}</p>
+      )}
 
       {na && (
         <div className="space-y-2 rounded-lg border border-amber-500/60 bg-background p-3">
@@ -164,7 +170,7 @@ export function StocktakeCartonCard({ ask, waiting, busy, error, onCount, onCanc
       {error && <p role="alert" className="rounded-lg bg-red-50 p-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{error}</p>}
       <div ref={actionsRef} className="flex scroll-mb-[calc(5rem+env(safe-area-inset-bottom))] flex-col gap-2 sm:flex-row">
         <button data-primary onClick={count} disabled={!ready} className="flex-1 rounded-lg bg-foreground px-3 py-3 text-sm font-semibold text-background hover:opacity-90 disabled:opacity-50">
-          {busy ? 'Saving…' : countPairs > 0 ? `Sealed — count +${countPairs} pairs` : 'Sealed — count it'}
+          {busy ? 'Saving…' : countPairs > 0 ? `Sealed — count +${countPairs} pairs${ask.waitFor ? ' (waits for master)' : ''}` : 'Sealed — count it'}
         </button>
         <button type="button" onClick={onCancel} disabled={busy} className="flex-1 rounded-lg border border-border px-3 py-3 text-sm font-semibold hover:bg-muted disabled:opacity-50">
           Open — I&apos;ll scan its pairs

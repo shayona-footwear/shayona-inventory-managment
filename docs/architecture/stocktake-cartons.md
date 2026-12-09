@@ -30,8 +30,27 @@ earlier invoices when known).
 - Only **sealed** cartons may be counted. A box scanned *before* its carton label cannot be detected
   (box serials are not linked to the carton): the card says so.
 - Expected on an open bill → the card warns: receive it in Purchases → Receive instead.
-- Article or a size not in the master → not counted (scan the boxes: they are kept as missing articles).
+- Article or a size not in the master → admins add it on the card; everyone else counts it as
+  **waiting** (below).
 - Offline → not counted (the screen says to scan it again when online).
+
+## Waiting for the article master (owner, 9 Dec 2026; migration 0035)
+
+A sealed carton whose article + colour, or one of whose sizes, is not in the master is not refused
+any more: the card says so, the worker confirms the pairs per size as usual, and the carton is saved
+with `carton_receipts."waitingSizes"` and no `postedAt`: it is counted in the stocktake totals and shown
+as "not in master", but nothing is in stock yet. The label is held, so it can't be counted twice.
+
+When the article or size is added (any path: New Article dialog, Master → Articles add / edit / add
+size, the article list upload, the catalogue import, an admin's carton card), `resolvePendingScans`
+calls `postWaitingCartons` (`lib/inventory/waiting-cartons.ts`) in the same transaction: each waiting
+carton of that code + colour whose sizes are all in the master now gets its `stocktake_carton`
+movements (same idempotency keys as a carton counted at once) and `postedAt`. Master → Articles →
+Missing articles lists waiting cartons with their pairs. Undo works before and after posting.
+
+Query cost: counting a waiting carton is the same transaction without the movements; posting adds
+1 read (`FOR UPDATE`, partial index `carton_receipts_waiting`) + 1 insert + 1 update per code + colour
+added, and nothing when no carton waits.
 
 ## Undo
 
@@ -60,6 +79,7 @@ No polling, no caching (operational data). Indexes `carton_receipts_session_idx`
 
 ## Files
 
-`db/migrations/0021_stocktake_sessions.sql` (+ `.down.sql`), `lib/inventory/stocktake-carton.ts`,
+`db/migrations/0021_stocktake_sessions.sql`, `0035_carton_waiting.sql` (+ `.down.sql`), `lib/inventory/stocktake-carton.ts`,
+`lib/inventory/waiting-cartons.ts`,
 `app/actions/scan.ts` (carton actions), `components/scanner/stocktake-carton-card.tsx`,
 `components/scanner-page.tsx`, test `tests/db/stocktake-carton.test.ts`.

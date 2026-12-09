@@ -87,7 +87,8 @@ export async function loadCatalogState(db: DbOrTx): Promise<CatalogState> {
   const stock = await q(meta.stock, sql`SELECT s."articleId" AS id, sum(abs(b.quantity)) AS n FROM stock_balances b JOIN article_sizes s ON s.id = b."skuId" GROUP BY 1`)
   const skuStock = await q(meta.stock, sql`SELECT "skuId" AS id, sum(abs(quantity)) AS n FROM stock_balances GROUP BY 1`)
   const links = await q(meta.links, sql`SELECT "articleId" AS id, count(*) AS n FROM article_scan_links GROUP BY 1`)
-  const pending = await q(meta.scans, sql`SELECT DISTINCT "articleCode", "colourCode" FROM scan_events WHERE status = 'active' AND resolution <> 'resolved' AND "articleCode" IS NOT NULL`)
+  const pending = await q(meta.scans, sql`SELECT DISTINCT "articleCode", "colourCode" FROM scan_events WHERE status = 'active' AND resolution <> 'resolved' AND "articleCode" IS NOT NULL
+    UNION SELECT "articleCode", "colourCode" FROM carton_receipts WHERE "waitingSizes" IS NOT NULL AND "postedAt" IS NULL AND status = 'active'`)
   const openSource = await q(meta.reviews, sql`SELECT count(*)::int AS n FROM catalog_review_items WHERE status = 'open' AND kind IN (SELECT json_array_elements_text(${JSON.stringify(SOURCE_ISSUE_KINDS)}::json))`)
   return {
     variants: rows<DbVariant>(variants).map(v => ({ ...v, id: Number(v.id), catalogArticleId: v.catalogArticleId == null ? null : Number(v.catalogArticleId) })),

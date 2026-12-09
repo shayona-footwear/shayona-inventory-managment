@@ -15,6 +15,7 @@
 import { sql } from 'drizzle-orm'
 import type { Actor, Db, DbOrTx } from '@/lib/db/types'
 import { audit } from '@/lib/audit'
+import { CARTON_PAIRS, CARTON_WAITING } from './waiting-cartons'
 
 const J = (v: unknown) => JSON.stringify(v)
 
@@ -114,7 +115,7 @@ export async function sessionTotals(db: DbOrTx, ids: number[], userId?: string |
   if (!ids.length) return out
   const me = userId ?? ''
   const today = sql`(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`
-  const r = await db.execute<{ id: number; boxes: number; manual: number; missing: number; cartons: number; cartonPairs: number; people: number; myBoxes: number; myManual: number; myCartons: number; myCartonPairs: number; myTodayItems: number; myTodayCartonPairs: number }>(sql`
+  const r = await db.execute<{ id: number; boxes: number; manual: number; missing: number; cartonMissing: number; cartons: number; cartonPairs: number; people: number; myBoxes: number; myManual: number; myCartons: number; myCartonPairs: number; myTodayItems: number; myTodayCartonPairs: number }>(sql`
     WITH ids AS (SELECT json_array_elements_text(${J(ids)}::json)::int AS id),
     e AS (
       SELECT e."sessionId" AS id,
@@ -128,13 +129,15 @@ export async function sessionTotals(db: DbOrTx, ids: number[], userId?: string |
         FROM scan_events e WHERE e."sessionId" IN (SELECT id FROM ids) AND e.status = 'active'
        GROUP BY e."sessionId"),
     c AS (
-      SELECT c."sessionId" AS id, count(*)::int AS cartons, coalesce(sum(c."postedPairs"), 0)::int AS pairs, array_agg(DISTINCT c."userId") AS users,
+      SELECT c."sessionId" AS id, count(*)::int AS cartons, coalesce(sum(${CARTON_PAIRS}), 0)::int AS pairs, array_agg(DISTINCT c."userId") AS users,
+             -- Cartons waiting for the article master (migration 0035): counted, shown as "not in master".
+             coalesce(sum(${CARTON_PAIRS}) FILTER (WHERE ${CARTON_WAITING}), 0)::int AS missing,
              count(*) FILTER (WHERE c."userId" = ${me})::int AS "myCartons",
-             coalesce(sum(c."postedPairs") FILTER (WHERE c."userId" = ${me}), 0)::int AS "myCartonPairs",
-             coalesce(sum(c."postedPairs") FILTER (WHERE c."userId" = ${me} AND c."createdAt" >= ${today}), 0)::int AS "myTodayCartonPairs"
+             coalesce(sum(${CARTON_PAIRS}) FILTER (WHERE c."userId" = ${me}), 0)::int AS "myCartonPairs",
+             coalesce(sum(${CARTON_PAIRS}) FILTER (WHERE c."userId" = ${me} AND c."createdAt" >= ${today}), 0)::int AS "myTodayCartonPairs"
         FROM carton_receipts c WHERE c."sessionId" IN (SELECT id FROM ids) AND c.status = 'active' AND c.match = 'stocktake'
        GROUP BY c."sessionId")
-    SELECT ids.id, coalesce(e.boxes, 0) AS boxes, coalesce(e.manual, 0) AS manual, coalesce(e.missing, 0) AS missing,
+    SELECT ids.id, coalesce(e.boxes, 0) AS boxes, coalesce(e.manual, 0) AS manual, coalesce(e.missing, 0) AS missing, coalesce(c.missing, 0) AS "cartonMissing",
            coalesce(c.cartons, 0) AS cartons, coalesce(c.pairs, 0) AS "cartonPairs",
            coalesce(e."myBoxes", 0) AS "myBoxes", coalesce(e."myManual", 0) AS "myManual",
            coalesce(c."myCartons", 0) AS "myCartons", coalesce(c."myCartonPairs", 0) AS "myCartonPairs",
@@ -145,7 +148,7 @@ export async function sessionTotals(db: DbOrTx, ids: number[], userId?: string |
     const boxes = Number(x.boxes), manualPairs = Number(x.manual), cartonPairs = Number(x.cartonPairs)
     const myBoxes = Number(x.myBoxes)
     out.set(Number(x.id), {
-      pairs: boxes + manualPairs + cartonPairs, boxes, manualPairs, cartons: Number(x.cartons), cartonPairs, missing: Number(x.missing), people: Number(x.people),
+      pairs: boxes + manualPairs + cartonPairs, boxes, manualPairs, cartons: Number(x.cartons), cartonPairs, missing: Number(x.missing) + Number(x.cartonMissing), people: Number(x.people),
       myPairs: myBoxes + Number(x.myManual) + Number(x.myCartonPairs), myBoxes, myCartons: Number(x.myCartons),
       myTodayPairs: Number(x.myTodayItems) + Number(x.myTodayCartonPairs),
     })
@@ -255,9 +258,10 @@ export async function sessionFeed(db: DbOrTx, userId: string, sessionId: number,
     UNION ALL
     (SELECT 'carton', c.id, c."clientEventId"::text, 'carton', c."articleCode", c."colourCode", CASE WHEN c."sizeFrom" = c."sizeTo" THEN c."sizeFrom" ELSE c."sizeFrom" || '–' || c."sizeTo" END,
             (SELECT a."artName" FROM articles a WHERE upper(btrim(a."artCode")) = c."articleCode" AND a.active ORDER BY a.id LIMIT 1), NULL,
-            coalesce(c."postedPairs", 0), c.mrp::text, 'resolved', c."userName", c."createdAt",
-            (SELECT string_agg(s."sizeLabel" || '×' || m.quantity, ' ' ORDER BY s."sortOrder") FROM stock_movements m JOIN article_sizes s ON s.id = m."skuId"
-              WHERE m."sourceType" = 'carton_receipt' AND m."sourceId" = c.id::text AND m."movementType" = 'stocktake_carton')
+            ${CARTON_PAIRS}, c.mrp::text, CASE WHEN ${CARTON_WAITING} THEN 'missing_article' ELSE 'resolved' END, c."userName", c."createdAt",
+            CASE WHEN ${CARTON_WAITING} THEN (SELECT string_agg((w->>'size') || '×' || (w->>'pairs'), ' ') FROM jsonb_array_elements(c."waitingSizes") w)
+                 ELSE (SELECT string_agg(s."sizeLabel" || '×' || m.quantity, ' ' ORDER BY s."sortOrder") FROM stock_movements m JOIN article_sizes s ON s.id = m."skuId"
+                        WHERE m."sourceType" = 'carton_receipt' AND m."sourceId" = c.id::text AND m."movementType" = 'stocktake_carton') END
        FROM carton_receipts c
       WHERE c."sessionId" = ${sessionId} AND c."userId" = ${userId} AND c.status = 'active' AND c.match = 'stocktake'
       ORDER BY c.id DESC LIMIT ${n})

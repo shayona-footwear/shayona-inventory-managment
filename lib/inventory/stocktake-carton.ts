@@ -17,13 +17,15 @@
  *    cannot be detected — the screen says so).
  *  - Pairs per carton: when earlier invoices show one value for this article + size range, a typed
  *    carton must add up to it. Typed pairs are saved to Master → Assortments exactly as at receiving.
- *  - Every size must be in the article master; otherwise nothing is counted (scan the boxes instead:
- *    they are kept as missing articles).
- *  - Article + colour not in the master (owner, 7 Dec 2026): refused, except for people who may add
- *    articles (articles.create_from_scan, admins). They say which colour it is (a colour of the code
- *    without a colour code yet, or a new one) and, for a new code, its name and segment (suggested from
- *    the code's last letter); counting adds it with the carton's sizes in the same transaction
+ *  - Article + colour not in the master (owner, 7 Dec 2026): people who may add articles
+ *    (articles.create_from_scan, admins) say which colour it is (a colour of the code without a colour
+ *    code yet, or a new one) and, for a new code, its name and segment (suggested from the code's last
+ *    letter); counting adds it with the carton's sizes in the same transaction
  *    (lib/catalog/article-store.ts addArticleFromCarton) and posts box scans that were waiting for it.
+ *  - Everyone else, and a size not in the master (owner, 9 Dec 2026): the carton is counted as
+ *    WAITING — its pairs per size are kept on the carton ("waitingSizes", migration 0035), not in
+ *    stock yet, shown as "not in master". When the article / size is added, its pairs go into stock
+ *    (waiting-cartons.ts, called by resolvePendingScans). The label is held, so it can't be counted twice.
  *  - Undo = void + reversing movements (voidCartonReceipt), refused if its pairs were already
  *    scanned or sold out of carton stock.
  */
@@ -44,6 +46,7 @@ import { voidCartonReceipt } from '@/lib/purchases/store'
 import { addArticleFromCarton, CartonArticleError, segmentFromCode, type CartonArticleInput } from '@/lib/catalog/article-store'
 import { mainLocationId } from './ledger'
 import { sessionStamp } from './stocktake-sessions'
+import { CARTON_PAIRS, CARTON_WAITING } from './waiting-cartons'
 
 const NORM = (col: unknown) => sql`upper(regexp_replace(btrim(${col}), '\\s+', ' ', 'g'))`
 const J = (v: unknown) => JSON.stringify(v)
@@ -62,8 +65,13 @@ export interface StocktakeCartonAsk {
   mrp: number | null
   /** Sizes of the carton's range (11–1 wraps for children). */
   sizes: string[]
-  /** Sizes of the range not in the article master (a carton using them cannot be counted). */
+  /** Sizes of the range not in the article master (a carton using them waits for the master). */
   missingSizes: string[]
+  /**
+   * Set when this carton will be counted as WAITING: the article + colour (or a size) is not in the
+   * master and this person can't add it. Its pairs go into stock when an admin adds it.
+   */
+  waitFor: string | null
   division: string
   articleSegment: string | null
   /** Pairs per carton seen on earlier invoices for this article + range (null = none or several). */
@@ -90,7 +98,8 @@ export type StocktakeCheck =
   | { status: 'rejected'; message: string }
 
 export type StocktakeCount =
-  | { status: 'counted'; receiptId: number; label: string; pairs: number; sizes: AssortmentSize[]; replay: boolean; articleAdded?: boolean }
+  /** waiting = counted, but its pairs go into stock only when the article / size is in the master. */
+  | { status: 'counted'; receiptId: number; label: string; pairs: number; sizes: AssortmentSize[]; replay: boolean; articleAdded?: boolean; waiting?: boolean }
   | { status: 'duplicate'; label: string; message: string }
   | { status: 'rejected'; message: string }
 
@@ -115,16 +124,16 @@ function readLabel(raw: string): { ok: false; message: string } | ({ ok: true } 
   }
 }
 
-function heldMessage(h: { match: string; userName: string; createdAt: string; refNo: string | null }): string {
+function heldMessage(h: { match: string; userName: string; createdAt: string; refNo: string | null; waiting?: boolean }): string {
   const at = new Date(h.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
   return h.match === 'stocktake'
-    ? `Already counted in stocktake by ${h.userName || 'someone'} at ${at}.`
+    ? `Already counted in stocktake by ${h.userName || 'someone'} at ${at}${h.waiting ? ' — its pairs go into stock when the article is added to the master' : ''}.`
     : `Already received${h.refNo ? ` on bill ${h.refNo}` : ''} by ${h.userName || 'someone'} at ${at} — it is in stock.`
 }
 
 type Facts = {
   known: boolean; articleName: string | null; division: string | null; seg: string | null
-  held: { match: string; userName: string; createdAt: string; refNo: string | null } | null
+  held: { match: string; userName: string; createdAt: string; refNo: string | null; waiting: boolean } | null
   masterSizes: string[] | null; packings: number[] | null
   openBill: { refNo: string; cartons: number; received: number } | null
   options: Array<StocktakeOption & { id: number; version: number }> | null
@@ -144,7 +153,7 @@ async function cartonFacts(db: DbOrTx, l: ReadLabel): Promise<Facts & { division
                ORDER BY (${NORM(sql`a."colorCode"`)} = ${l.col}) DESC, a.id LIMIT 1) AS division,
              ${articleSegmentSql(sql`${l.art}::text`, sql`${l.col}::text`)} AS seg)
     SELECT art.known, art."articleName", art.division, art.seg, coalesce(art.division, ${fallback}) AS "divisionUsed",
-      (SELECT json_build_object('match', c.match, 'userName', c."userName", 'createdAt', c."createdAt", 'refNo', b."refNo")
+      (SELECT json_build_object('match', c.match, 'userName', c."userName", 'createdAt', c."createdAt", 'refNo', b."refNo", 'waiting', ${CARTON_WAITING})
          FROM carton_receipts c LEFT JOIN purchase_bills b ON b.id = c."billId"
         WHERE c."dedupeKey" = ${l.key} AND c.status = 'active' LIMIT 1) AS held,
       (SELECT json_agg(s."sizeLabel") FROM articles a JOIN article_sizes s ON s."articleId" = a.id AND s.active
@@ -168,24 +177,26 @@ async function cartonFacts(db: DbOrTx, l: ReadLabel): Promise<Facts & { division
   return r.rows[0]
 }
 
-const notInMaster = (l: ReadLabel) => `${l.art} ${l.col} is not in the article master, so this carton cannot be counted. Ask an admin to add it, or open the carton and scan its boxes.`
+const waitArticle = (l: ReadLabel) => `${l.art} ${l.col} is not in the article master yet. Count the sealed carton now: its pairs go into stock as soon as an admin adds this article (Master → Articles → Missing articles). Don't open it.`
+const waitSizes = (l: ReadLabel, sizes: string[]) => `Size ${sizes.join(', ')} of ${l.art} ${l.col} is not in the article master yet. Count the sealed carton now: its pairs go into stock as soon as an admin adds the size.`
 
 /**
  * Step 1: read the label and what fits. Reads only (one statement).
- * Article + colour not in the master: refused, unless the person may add articles (canAddArticle) —
- * then the card asks for the colour (and, for a new code, the name and segment) and counting adds it.
+ * Article + colour not in the master: when the person may add articles (canAddArticle) the card asks
+ * for the colour (and, for a new code, the name and segment) and counting adds it; otherwise the
+ * carton is counted as waiting (waitFor).
  */
 export async function checkStocktakeCarton(db: DbOrTx, raw: string, opts: { canAddArticle?: boolean } = {}): Promise<StocktakeCheck> {
   const l = readLabel(raw)
   if (!l.ok) return { status: 'rejected', message: l.message }
   const f = await cartonFacts(db, l)
   if (f.held) return { status: 'duplicate', label: l.label, message: heldMessage(f.held) }
-  if (!f.known && !opts.canAddArticle) return { status: 'rejected', message: notInMaster(l) }
+  const addHere = !f.known && Boolean(opts.canAddArticle)
   // Owner, 7 Dec 2026: for an article not in the master the segment comes from the code (G Gents,
   // L Ladies, B/C Kids) when the master has none, and the assortments are ranked for it.
   const codeSegment = !f.known && !f.seg ? segmentFromCode(l.art) : null
   const seg = f.seg ?? codeSegment
-  const newArticle: StocktakeCartonAsk['newArticle'] = f.known ? null : {
+  const newArticle: StocktakeCartonAsk['newArticle'] = !addHere ? null : {
     codeKnown: f.articleName != null, name: f.articleName, segment: seg, segmentFromCode: codeSegment != null,
     pendingColours: (f.pendingColours ?? []).map((p) => ({ id: Number(p.id), color: String(p.color) })),
   }
@@ -198,7 +209,7 @@ export async function checkStocktakeCarton(db: DbOrTx, raw: string, opts: { canA
   const master = new Set((f.masterSizes ?? []).map(String))
   // A new article gets the carton's sizes when it is added.
   const missingSizes = newArticle ? [] : l.sizes.filter((s) => !master.has(s))
-  if (missingSizes.length) warnings.push(`Size ${missingSizes.join(', ')} of ${l.art} ${l.col} is not in the article master.`)
+  const waitFor = newArticle ? null : !f.known ? waitArticle(l) : missingSizes.length ? waitSizes(l, missingSizes) : null
   const packings = [...new Set((f.packings ?? []).map(Number))]
   const invoicePairs = packings.length === 1 ? packings[0] : null
   if (packings.length > 1) warnings.push(`Earlier invoices show ${packings.sort((a, b) => a - b).join(' or ')} pairs for this carton — check which it is.`)
@@ -213,7 +224,7 @@ export async function checkStocktakeCarton(db: DbOrTx, raw: string, opts: { canA
   return {
     status: 'confirm', label: l.label, articleCode: l.art, colourCode: l.col, articleName: f.articleName, mrp: l.mrp,
     sizes: l.sizes, missingSizes, division: f.divisionUsed, articleSegment: seg ?? null, invoicePairs, options, proposal,
-    lastUsedId: proposal && proposal === lastUsed ? proposal.id : null, newArticle, warnings,
+    lastUsedId: proposal && proposal === lastUsed ? proposal.id : null, newArticle, waitFor, warnings,
   }
 }
 
@@ -239,19 +250,22 @@ export async function countStocktakeCarton(db: Db, actor: Actor, input: Stocktak
   if (!l.ok) return { status: 'rejected', message: l.message }
   try {
     return await db.transaction(async (tx) => {
-      const replay = await tx.execute<{ id: number; match: string; postedPairs: number }>(sql`
-        SELECT id, match, "postedPairs" FROM carton_receipts WHERE "clientEventId" = ${input.clientEventId}::uuid`)
+      const replay = await tx.execute<{ id: number; match: string; pairs: number; waiting: boolean; waitingSizes: AssortmentSize[] | null }>(sql`
+        SELECT c.id, c.match, ${CARTON_PAIRS} AS pairs, ${CARTON_WAITING} AS waiting, c."waitingSizes"
+          FROM carton_receipts c WHERE c."clientEventId" = ${input.clientEventId}::uuid`)
       if (replay.rows[0]) {
-        if (replay.rows[0].match !== 'stocktake') throw new CartonCountError('This scan was already used for another carton.')
-        const id = Number(replay.rows[0].id)
-        return { status: 'counted', receiptId: id, label: l.label, pairs: Number(replay.rows[0].postedPairs ?? 0), sizes: await countedSizes(tx, id), replay: true } as const
+        const rp = replay.rows[0]
+        if (rp.match !== 'stocktake') throw new CartonCountError('This scan was already used for another carton.')
+        const id = Number(rp.id)
+        const sizes = rp.waiting ? (rp.waitingSizes ?? []).map((x) => ({ size: String(x.size), pairs: Number(x.pairs) })) : await countedSizes(tx, id)
+        return { status: 'counted', receiptId: id, label: l.label, pairs: Number(rp.pairs ?? 0), sizes, replay: true, waiting: Boolean(rp.waiting) } as const
       }
       let f = await cartonFacts(tx, l)
       if (f.held) return { status: 'duplicate', label: l.label, message: heldMessage(f.held) } as const
       const a = input.answer ?? {}
       let articleAdded = false
-      if (!f.known) {
-        if (!input.canAddArticle || !a.newArticle) throw new CartonCountError(notInMaster(l))
+      // Not in the master: an admin's answer adds it; otherwise the carton waits for it (owner, 9 Dec 2026).
+      if (!f.known && input.canAddArticle && a.newArticle) {
         await addArticleFromCarton(tx, actor, { artCode: l.art, colourCode: l.col, sizes: l.sizes, division: f.divisionUsed, rawQr: String(input.rawInput).trim(), input: a.newArticle })
         articleAdded = true
         f = await cartonFacts(tx, l)
@@ -278,10 +292,14 @@ export async function countStocktakeCarton(db: Db, actor: Actor, input: Stocktak
         if (invoicePairs != null && total !== invoicePairs) throw new CartonCountError(`The pairs add up to ${total}; earlier invoices show ${invoicePairs} pairs in this carton.`)
         if (l.from !== l.to) {
           // Saved to Master → Assortments as at receiving, so the next carton like it is proposed.
-          if (!f.division) throw new CartonCountError(`${l.art} has no division in the article master. Set it in Master → Articles, or choose an assortment above.`)
-          assortmentId = await createTypedAssortment(tx, actor, {
-            division: f.division, articleCode: l.art, pairsPerCarton: total, sizeFrom: l.from, sizeTo: l.to, note: `Entered at stocktake (carton ${l.label})`,
-          }, rangeCode(l.from, l.to), { segment: a.newAssortment.segment, sizes }, 'stocktake')
+          // A waiting carton of a code with no division in the master yet: its pairs are only kept.
+          if (f.division) {
+            assortmentId = await createTypedAssortment(tx, actor, {
+              division: f.division, articleCode: l.art, pairsPerCarton: total, sizeFrom: l.from, sizeTo: l.to, note: `Entered at stocktake (carton ${l.label})`,
+            }, rangeCode(l.from, l.to), { segment: a.newAssortment.segment, sizes }, 'stocktake')
+          } else if (f.known) {
+            throw new CartonCountError(`${l.art} has no division in the article master. Set it in Master → Articles, or choose an assortment above.`)
+          }
         }
       } else {
         throw new CartonCountError('Choose the assortment in this carton, or enter the pairs per size.')
@@ -293,19 +311,25 @@ export async function countStocktakeCarton(db: Db, actor: Actor, input: Stocktak
                          WHERE ${NORM(sql`a."artCode"`)} = ${l.art} AND ${NORM(sql`a."colorCode"`)} = ${l.col} AND a.active LIMIT 1) AS "skuId"
           FROM json_array_elements_text(${J(sizes.map((s) => s.size))}::json) AS k(size)`)
       const skuOf = new Map(sk.rows.filter((r) => r.skuId != null).map((r) => [String(r.size), Number(r.skuId)]))
-      const missing = sizes.filter((s) => !skuOf.has(s.size)).map((s) => s.size)
-      if (missing.length) throw new CartonCountError(`Size ${missing.join(', ')} of ${l.art} ${l.col} is not in the article master, so this carton cannot be counted. Ask an admin to add the size, or scan the boxes.`)
+      // A size (or the whole article) not in the master: the carton is counted as waiting — its pairs
+      // per size are kept and go into stock when the article / size is added (waiting-cartons.ts).
+      const waiting = sizes.some((s) => !skuOf.has(s.size))
 
       const pairs = sizes.reduce((n, s) => n + s.pairs, 0)
       const stamp = await sessionStamp(tx, input.sessionId)
       const ins = await tx.execute<{ id: number }>(sql`
         INSERT INTO carton_receipts ("clientEventId", "rawInput", "dedupeKey", "articleCode", "colourCode", "sizeFrom", "sizeTo", "packLetter", mrp, match,
-                                     "assortmentId", "postedAt", "postedPairs", flag, "sessionId", "userId", "userName")
+                                     "assortmentId", "postedAt", "postedPairs", "waitingSizes", flag, "sessionId", "userId", "userName")
         VALUES (${input.clientEventId}::uuid, ${String(input.rawInput).trim()}, ${l.key}, ${l.art}, ${l.col}, ${l.from}, ${l.to}, ${l.pack}, ${l.mrp}, 'stocktake',
-                ${assortmentId}, now(), ${pairs}, ${stamp?.flag ?? (input.flag?.trim() || null)}, ${stamp?.sessionId ?? null}, ${actor.id}, ${actor.name})
+                ${assortmentId}, ${waiting ? null : sql`now()`}, ${waiting ? null : pairs}, ${waiting ? J(sizes) : null}::jsonb,
+                ${stamp?.flag ?? (input.flag?.trim() || null)}, ${stamp?.sessionId ?? null}, ${actor.id}, ${actor.name})
         ON CONFLICT DO NOTHING RETURNING id`)
       if (!ins.rows[0]) return { status: 'duplicate', label: l.label, message: 'Already counted (scanned twice at the same moment).' } as const
       const receiptId = Number(ins.rows[0].id)
+      if (waiting) {
+        await audit(tx, { actor, action: 'carton.stocktake_waiting', entityType: 'carton_receipt', entityId: receiptId, after: { label: l.label, assortmentId, sizes, pairs, sessionId: stamp?.sessionId ?? null } })
+        return { status: 'counted', receiptId, label: l.label, pairs, sizes, replay: false, waiting: true } as const
+      }
 
       const moves = sizes.map((s) => ({ sku: skuOf.get(s.size)!, qty: s.pairs }))
       const skus = [...new Set(moves.map((m) => m.sku))].sort((x, y) => x - y)
@@ -353,12 +377,15 @@ async function countedSizes(db: DbOrTx, receiptId: number): Promise<AssortmentSi
 export interface StocktakeCartonRow {
   id: number; label: string; articleName: string | null; pairs: number; mrp: string | null; flag: string | null
   userName: string; createdAt: Date; sizes: AssortmentSize[]
+  /** Counted, waiting for the article master (its pairs are not in stock yet). */
+  waiting: boolean
 }
 
 /** The person's last counted cartons (active), newest first. One query. */
 export async function recentStocktakeCartons(db: DbOrTx, userId: string, limit = 30): Promise<StocktakeCartonRow[]> {
   const r = await db.execute<Record<string, unknown>>(sql`
-    SELECT c.id, c."articleCode", c."colourCode", c."sizeFrom", c."sizeTo", c."packLetter", c."postedPairs", c.mrp, c.flag, c."userName", c."createdAt",
+    SELECT c.id, c."articleCode", c."colourCode", c."sizeFrom", c."sizeTo", c."packLetter", ${CARTON_PAIRS} AS pairs, ${CARTON_WAITING} AS waiting, c."waitingSizes",
+           c.mrp, c.flag, c."userName", c."createdAt",
            (SELECT a."artName" FROM articles a WHERE ${NORM(sql`a."artCode"`)} = c."articleCode" AND a.active ORDER BY a.id LIMIT 1) AS "articleName",
            (SELECT json_agg(json_build_object('size', s."sizeLabel", 'pairs', m.quantity) ORDER BY s."sortOrder")
               FROM stock_movements m JOIN article_sizes s ON s.id = m."skuId"
@@ -370,9 +397,10 @@ export async function recentStocktakeCartons(db: DbOrTx, userId: string, limit =
   return r.rows.map((x) => ({
     id: Number(x.id),
     label: `${x.articleCode} ${x.colourCode} ${x.sizeFrom === x.sizeTo ? x.sizeFrom : `${x.sizeFrom}–${x.sizeTo}`}${x.packLetter ? ` ${x.packLetter}` : ''}`,
-    articleName: (x.articleName as string) ?? null, pairs: Number(x.postedPairs ?? 0), mrp: (x.mrp as string) ?? null, flag: (x.flag as string) ?? null,
+    articleName: (x.articleName as string) ?? null, pairs: Number(x.pairs ?? 0), mrp: (x.mrp as string) ?? null, flag: (x.flag as string) ?? null,
     userName: String(x.userName ?? ''), createdAt: new Date(x.createdAt as string),
-    sizes: ((x.sizes as AssortmentSize[] | null) ?? []).map((s) => ({ size: String(s.size), pairs: Number(s.pairs) })),
+    sizes: (((x.waiting ? x.waitingSizes : x.sizes) as AssortmentSize[] | null) ?? []).map((s) => ({ size: String(s.size), pairs: Number(s.pairs) })),
+    waiting: Boolean(x.waiting),
   }))
 }
 

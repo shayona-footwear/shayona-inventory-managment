@@ -24,6 +24,7 @@ import { flattenFields, parseQr, type QrParseResult } from '@/lib/qr/parser'
 import { mainLocationId, postMovement, reverseMovement } from './ledger'
 import { bumpCatalogueVersion } from '@/lib/catalog/version'
 import { sessionStamp } from './stocktake-sessions'
+import { postWaitingCartons } from './waiting-cartons'
 
 const NORM = (col: unknown) => sql`upper(regexp_replace(btrim(${col}), '\\s+', ' ', 'g'))`
 
@@ -264,8 +265,11 @@ async function rememberMrp(db: DbOrTx, articleCode: string, mrp: number, mfgYear
 
 // ── Resolving missing-article scans after the master is fixed ──────────────
 
-/** Re-resolve active unresolved scans for one article code + colour and post their stock. */
-export async function resolvePendingScans(db: DbOrTx, actor: Actor, articleCode: string, colourCode: string): Promise<{ resolved: number; stillMissing: number }> {
+/**
+ * Re-resolve active unresolved scans for one article code + colour and post their stock. Stocktake
+ * cartons that were waiting for this article are posted too (waiting-cartons.ts, same transaction).
+ */
+export async function resolvePendingScans(db: DbOrTx, actor: Actor, articleCode: string, colourCode: string): Promise<{ resolved: number; stillMissing: number; cartonsPosted: number }> {
   const code = normalizeArticleValue(articleCode)
   const colour = normalizeArticleValue(colourCode)
   return db.transaction(async (tx) => {
@@ -286,7 +290,8 @@ export async function resolvePendingScans(db: DbOrTx, actor: Actor, articleCode:
     }
     if (resolved) await audit(tx, { actor, action: 'scan.resolved_after_link', entityType: 'article_code', entityId: `${code}|${colour}`, after: { resolved } })
     const stillMissing = pending.length - resolved
-    return { resolved, stillMissing }
+    const cartons = await postWaitingCartons(tx, actor, code, colour)
+    return { resolved, stillMissing, cartonsPosted: cartons.posted }
   })
 }
 
