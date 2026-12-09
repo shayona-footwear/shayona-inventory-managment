@@ -51,7 +51,7 @@ const TYPE_LABEL: Record<string, { label: string; help: string }> = {
   stocktake_manual: { label: 'Hand count', help: 'Pairs typed in by hand at stocktake (no label scanned).' },
   stocktake_carton: { label: 'Sealed carton · stocktake', help: 'Unopened carton counted at stocktake: pairs per size come from its carton assortment.' },
   receipt: { label: 'Sealed carton · purchase', help: 'Unopened carton received against a supplier bill in Purchases: pairs per size come from its carton assortment. Boxes inside are not scanned one by one.' },
-  provenance_transfer: { label: 'Box from carton', help: 'A box from a sealed carton was scanned: the pair moves from carton stock to box stock (total unchanged).' },
+  provenance_transfer: { label: 'Box from carton', help: 'Before 9 Dec 2026 only: a box scan also took one pair off carton stock. Stopped and undone, as the box may not have come from a carton.' },
   legacy_import: { label: 'Old stock import', help: 'Opening stock loaded from the old software.' },
   dispatch: { label: 'Billed', help: 'Pair sent out on a bill.' },
   reversal: { label: 'Undo', help: 'Cancels an earlier movement (undone scan, bill or correction).' },

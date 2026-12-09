@@ -130,15 +130,19 @@ describe('purchases: expected stock, carton receiving (integration)', { skip: !h
     assert.equal(await bal('9', 'carton'), before9 + 24)
   })
 
-  test('a box scanned from a received carton moves carton → scanned; undo moves it back', async () => {
+  // Owner, 9 Dec 2026: the app cannot tell a box from an opened carton from a loose shelf box, so a box
+  // scan never takes a pair off carton stock (it used to whenever carton stock of that size existed).
+  test('a box scan adds a pair and leaves carton stock alone; undo takes the pair back out', async () => {
     const before7 = await bal('7', 'carton')
     const r = await recordBoxScan(h.db, wh, { clientEventId: randomUUID(), rawInput: BOX_7 })
     assert.equal(r.status, 'saved')
-    assert.deepEqual([await bal('7', 'carton'), await bal('7', 'scanned')], [before7 - 1, 1])
-    // Made: the box counts once, by its own month (Jul 2026); its carton (Sep 2026) is one pair less.
+    assert.deepEqual([await bal('7', 'carton'), await bal('7', 'scanned')], [before7, 1])
+    const moves = (await h.db.execute<{ t: string }>(sql`SELECT "movementType" t FROM stock_movements WHERE "sourceType" = 'scan_event' AND "sourceId" = ${String(r.status === 'saved' ? r.event.id : 0)}`)).rows
+    assert.deepEqual(moves.map((m) => m.t), ['stocktake_scan'])
+    // Made: the box counts by its own month (Jul 2026); its carton (Sep 2026) keeps all its pairs.
     const size7 = async (madeFrom: string, madeTo?: string) => (await listStock(h.db, { madeFrom, madeTo, code: 'PUG105G' })).rows
       .flatMap((v) => v.sizes).filter((s) => s.size === '7').reduce((n, s) => n + (s.made ?? 0), 0)
-    assert.deepEqual([await size7('2026-07', '2026-07'), await size7('2026-09', '2026-09'), await size7('2000-01')], [1, before7 - 1, before7])
+    assert.deepEqual([await size7('2026-07', '2026-07'), await size7('2026-09', '2026-09'), await size7('2000-01')], [1, before7, before7 + 1])
     if (r.status === 'saved') await voidScanEvent(h.db, admin, { eventId: r.event.id, reason: 'test undo', canVoidAny: true })
     assert.deepEqual([await bal('7', 'carton'), await bal('7', 'scanned')], [before7, 0])
     assert.equal(await mismatches(), 0)
