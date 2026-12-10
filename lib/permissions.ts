@@ -36,6 +36,8 @@ export const PERMISSIONS = {
   'scan.record': SCANNING,
   'scan.void.own': SCANNING,
   'scan.void.any': ['admin', 'supervisor'],
+  // Stocktake report (/dashboard): everyone's hours and totals; anyone else sees only their own (owner, 10 Dec 2026).
+  'stocktake.report.all': ['admin', 'supervisor', 'accountant'],
   'inventory.view': STAFF,
   'inventory.view.all': STAFF, // stock levels were visible to every staff member before; kept
 
