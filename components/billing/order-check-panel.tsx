@@ -113,7 +113,7 @@ export function OrderCheckPanel({ check, notes, lastKey }: { check: OrderCheck; 
                             <span key={s.size} title={said} aria-label={said}
                               className={`inline-flex h-7 items-center gap-1 rounded-md border px-1.5 text-xs tabular-nums ${tone}`}>
                               <b className="text-[13px]" data-no-translate>{s.size || '—'}</b>
-                              {s.ordered > 0 && <span>{full ? '✓' : `${s.got}/${s.ordered}`}</span>}
+                              {s.ordered > 0 && <span>{full ? `${s.got} ✓` : `${s.got}/${s.ordered}`}</span>}
                               {s.extra > 0 && <span className={`font-bold ${s.ordered > 0 ? 'text-orange-700 dark:text-orange-300' : ''}`}>{`+${s.extra}`}</span>}
                             </span>
                           )
@@ -144,7 +144,7 @@ export function OrderCheckPanel({ check, notes, lastKey }: { check: OrderCheck; 
         )}
       </div>
       <p className="border-t border-border px-4 py-1.5 text-[11px] text-muted-foreground">
-        <b>7 1/2</b> = 1 of 2 pairs · <b>✓</b> full · <span className={SIZE_TEXT}>blue</span> = size not ordered · <span className={COLOUR_TEXT}>pink</span> = colour not ordered · <span className="text-orange-700 dark:text-orange-300">+1</span> = more than ordered
+        <b>7 1/2</b> = 1 of 2 pairs · <b>7 2 ✓</b> = all 2 pairs · <span className={SIZE_TEXT}>blue</span> = size not ordered · <span className={COLOUR_TEXT}>pink</span> = colour not ordered · <span className="text-orange-700 dark:text-orange-300">+1</span> = more than ordered
       </p>
     </div>
   )
