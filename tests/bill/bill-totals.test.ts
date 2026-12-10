@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_BILL_RATES, billRatesFor, bpToPct, cleanBillRates, computeBillTotals, defaultDiscountBp, ratePaise, ratesBp, toPaise } from '../../lib/billing/bill-totals'
+import { DEFAULT_BILL_RATES, billRatesFor, bpToPct, cleanBillRates, computeBillTotals, defaultDiscountBp, ratePaise, ratesBp, receivedProblem, toPaise, withReceived } from '../../lib/billing/bill-totals'
 import { normalizeBillTemplate } from '../../lib/bill-template'
 import { billTotals } from '../../lib/bill-html'
 import { amountsFromTotals, billTotalRows, formatRs } from '../../lib/billing/bill-amounts'
@@ -118,4 +118,22 @@ test('item-wise discount: keys, cleaning and the print switch', () => {
   assert.deepEqual(cleanLineDiscounts(null, 30), {})
   assert.equal(hasItemDiscounts([{ disc: 30 }, {}], 30), false)
   assert.equal(hasItemDiscounts([{ disc: 30 }, { disc: 25 }], 30), true)
+})
+
+test('walk-in amount received: the bill total becomes it, the gap is the round off', () => {
+  // 3 pairs at MRP 999 → rate 700 each = 2100, 5 % bill disc → 1995, no GST.
+  const t = computeBillTotals([{ mrp: 999, qty: 3 }], 30, 'untaxed', { discountBp: 500 })
+  assert.equal(t.grandTotalPaise, 199500)
+  const r = withReceived(t, 190000)
+  assert.equal(r.grandTotalPaise, 190000)
+  assert.equal(r.roundOffPaise, -9500)
+  assert.equal(r.netPaise, t.netPaise)
+  assert.equal(r.grossPaise + 0 - r.discountPaise + r.roundOffPaise, r.grandTotalPaise)
+  assert.deepEqual(withReceived(t, null), t)
+  assert.equal(receivedProblem(t, 199500), null) // same as the bill
+  assert.match(receivedProblem(t, 200000)!, /more than the bill/)
+  assert.match(receivedProblem(t, 179000)!, /10 %/) // 1995 − 10 % = 1795.50
+  assert.equal(receivedProblem(t, 179600), null)
+  assert.match(receivedProblem(t, 190050)!, /whole rupees/)
+  assert.throws(() => withReceived(t, 0), /whole rupees/)
 })

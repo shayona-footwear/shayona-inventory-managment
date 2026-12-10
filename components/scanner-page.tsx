@@ -29,7 +29,10 @@ import { StocktakeCartonCard } from '@/components/scanner/stocktake-carton-card'
 import { decodeQrImage, useQrScanner } from '@/components/scanner/use-qr-scanner'
 import { RackManager } from '@/components/scanner/rack-manager'
 import { ScanFeed, entryFromItem, feedTitle, type FeedEntry } from '@/components/scanner/scan-feed'
-import { ManualEntryDialog, type ManualValues } from '@/components/scanner/manual-entry-dialog'
+import { ManualEntryDialog, type ManualPrefill, type ManualValues } from '@/components/scanner/manual-entry-dialog'
+import { readLabelPhoto, type LabelRead } from '@/components/scanner/label-ocr'
+import { matchLabelArticles } from '@/app/actions/label-match'
+import { pickColour } from '@/lib/scanner/label-text'
 import { CountsDialog, FinishCount } from '@/components/scanner/counts-dialog'
 import { Sheet, dayTimeIST, fieldCls, primaryBtn, secondaryBtn, timeIST } from '@/components/scanner/sheet'
 
@@ -473,13 +476,60 @@ export function ScannerPage() {
   useEffect(() => { if (!isTouch()) setTimeout(() => scanRef.current?.focus({ preventScroll: true }), 30) }, [])
   function submitScanBox() { const code = scanValue.trim(); setScanValue(''); if (code) void handleCode(code) }
   const photoRef = useRef<HTMLInputElement>(null)
+  const [photoBusy, setPhotoBusy] = useState(false)
+  const [manualPrefill, setManualPrefill] = useState<ManualPrefill | null>(null)
+  /** QR in the photo → counted like a scan. No QR → the label text fills "Type a box by hand" for checking. */
   async function onPhoto(file: File | undefined) {
     if (photoRef.current) photoRef.current.value = ''
-    if (!file) return
+    if (!file || photoBusy) return
+    setPhotoBusy(true)
     try {
-      const code = await decodeQrImage(file)
-      if (code) void handleCode(code); else say('err', 'No QR code found in the photo. Try a sharper, closer photo.')
-    } catch { say('err', 'This file could not be read as a photo.') }
+      let code: string | null
+      try { code = await decodeQrImage(file) } catch { say('err', 'This file could not be read as a photo.'); return }
+      if (code) { void handleCode(code); return }
+      say('warn', 'No QR code in the photo. Reading the label text…')
+      let prefill: ManualPrefill | null
+      try {
+        prefill = await labelPrefill(await readLabelPhoto(file, (t) => say('warn', t)))
+      } catch {
+        say('err', navigator.onLine ? 'The label reader could not start. Type the box by hand.' : 'The label reader needs internet the first time. Type the box by hand.')
+        return
+      }
+      if (!prefill) { say('err', 'The label text could not be read. Try a sharper, closer photo, or type the box by hand.'); playAlreadyScanned(); return }
+      setFlash(null)
+      setManualPrefill(prefill)
+      setSheet('manual')
+    } finally { setPhotoBusy(false) }
+  }
+
+  /** The article only when the master has it (or the full printed box code was read); colour only when printed. */
+  async function labelPrefill({ guess, text }: LabelRead): Promise<ManualPrefill | null> {
+    let art = '', colour = '', other: string[] = [], checked = false
+    if (guess.articleCandidates.length && navigator.onLine) {
+      const r = await matchLabelArticles(guess.articleCandidates)
+      if (r.ok) {
+        checked = true
+        const [first, ...rest] = r.matches
+        if (first) { art = first.artCode; colour = pickColour(guess, text, first.colours) ?? ''; other = rest.slice(0, 4).map((m) => m.artCode) }
+      }
+    }
+    if (!art && guess.fromCode) art = guess.articleCandidates[0] ?? ''
+    if (!colour && guess.fromCode) colour = guess.colourCandidates[0] ?? ''
+    if (!art && !guess.size && guess.mrp == null) return null
+    const missing = [!art && 'article code', !colour && 'colour', !guess.size && 'size', guess.mrp == null && 'MRP'].filter(Boolean)
+    const notes = [
+      missing.length ? `Not read: ${missing.join(', ')}.` : '',
+      !art && guess.articleCandidates.length ? (checked ? 'No article code on the label matches the master.' : 'Article code not checked (no internet).') : '',
+    ].filter(Boolean).join(' ')
+    return {
+      values: {
+        art, colour, size: guess.size ?? '', mrp: guess.mrp != null ? guess.mrp.toFixed(2) : '',
+        mfgMonth: guess.mfgMonth ? String(guess.mfgMonth) : '', mfgYear: guess.mfgYear ? String(guess.mfgYear) : '',
+        notes: 'Read from label photo',
+      },
+      otherArticles: other,
+      message: notes,
+    }
   }
 
   // ── Manual entry (a pair whose label cannot be read) ────────────────────
@@ -686,7 +736,7 @@ export function ScannerPage() {
         )}
 
         <div className="grid grid-cols-3 gap-2">
-          <button type="button" onClick={() => setSheet('manual')} className={`${secondaryBtn} flex-col gap-0.5 px-2 text-xs`}><Keyboard className="h-4 w-4" />By hand</button>
+          <button type="button" onClick={() => { setManualPrefill(null); setSheet('manual') }} className={`${secondaryBtn} flex-col gap-0.5 px-2 text-xs`}><Keyboard className="h-4 w-4" />By hand</button>
           <button type="button" onClick={() => setSheet('counts')} disabled={!online} className={`${secondaryBtn} flex-col gap-0.5 px-2 text-xs`}><ListChecks className="h-4 w-4" />Stocktakes</button>
           <button type="button" onClick={() => setSheet('more')} className={`${secondaryBtn} relative flex-col gap-0.5 px-2 text-xs`}>
             <MoreHorizontal className="h-4 w-4" />More
@@ -713,7 +763,7 @@ export function ScannerPage() {
           </div>
         </Sheet>
       )}
-      {sheet === 'manual' && <ManualEntryDialog rackName={area ?? 'the godown stocktake'} onSave={saveManual} onClose={() => setSheet(null)} />}
+      {sheet === 'manual' && <ManualEntryDialog rackName={area ?? 'the godown stocktake'} prefill={manualPrefill} onSave={saveManual} onClose={() => { setSheet(null); setManualPrefill(null) }} />}
       {sheet === 'counts' && user && (
         <CountsDialog currentId={session?.id ?? null} canFinishAny={user.canVoidAny} onClose={() => setSheet(null)}
           onFinish={(s) => { setSheet(null); setFinishing(s) }} />
@@ -722,7 +772,7 @@ export function ScannerPage() {
       {sheet === 'more' && (
         <Sheet title="More" onClose={() => setSheet(null)}>
           <div className="grid gap-2">
-            <button type="button" onClick={() => { setSheet(null); photoRef.current?.click() }} className={`${secondaryBtn} justify-start`}><ImageUp className="h-4 w-4" />Scan from a photo</button>
+            <button type="button" disabled={photoBusy} onClick={() => { setSheet(null); photoRef.current?.click() }} className={`${secondaryBtn} justify-start`}><ImageUp className="h-4 w-4" />{photoBusy ? 'Reading the photo…' : 'Scan from a photo'}</button>
             <button type="button" onClick={() => setSheet('offline')} className={`${secondaryBtn} justify-start`}>
               <WifiOff className="h-4 w-4" />{`Waiting on this phone (${offlineQueue.length})`}
             </button>

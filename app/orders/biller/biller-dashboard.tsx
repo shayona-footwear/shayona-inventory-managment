@@ -26,7 +26,9 @@ import { DialogKeys } from '@/components/dialog-keys'
 import { EditBillDialog } from '@/components/billing/edit-bill-dialog'
 import { BillDetailCard, PaidBadge } from '@/components/bill-detail-card'
 import { BillTypeChoice } from '@/components/bill-type-choice'
-import { DEFAULT_BILL_RATES, computeBillTotals, ratesBp, type TaxType } from '@/lib/billing/bill-totals'
+import { BillAsBadge } from '@/components/bill-as-choice'
+import { billStartFor, type BillAs } from '@/lib/orders/bill-as'
+import { DEFAULT_BILL_RATES, computeBillTotals, ratesBp, toBp, type TaxType } from '@/lib/billing/bill-totals'
 import { BillRatesFields, resolveRates, type RateEdits } from '@/components/bill-rates-fields'
 import { templateRates } from '@/lib/bill-template'
 import { amountsFromLines, formatRs, type BillAmounts } from '@/lib/billing/bill-amounts'
@@ -68,6 +70,8 @@ interface BillerOrder {
   billedPairs?: number | null
   /** The retailer's bill type (the bill's default; getBillerQueue). */
   taxType?: TaxType | null
+  /** Shayona / Sai / Cash (lib/orders/bill-as.ts): the bill opens as that. */
+  billAs?: BillAs
   /** Saved bill total and what is still unpaid on it (getBillerQueue; payments). */
   billTotalPaise?: number | null
   unpaidPaise?: number | null
@@ -178,7 +182,19 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
   const [billType, setBillType] = useState<TaxType>('intra_state')
   // Bill discount / GST typed on this bill (owner, 24 Nov 2026); empty = the Master defaults.
   const [rateEdits, setRateEdits] = useState<RateEdits>({})
-  useEffect(() => { if (scanOrder) { setBillType(scanOrder.taxType ?? 'intra_state'); setRateEdits({}); setBillPicker(''); setBillBundles(''); setBillCartons('') } }, [scanOrder?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Cash order (owner, 10 Dec 2026; lib/orders/bill-as.ts): billed as walk-in — paid now, not on the party ledger.
+  const [billWalk, setBillWalk] = useState(false)
+  const [walkPaid, setWalkPaid] = useState<'cash' | 'upi'>('cash')
+  const [walkDisc, setWalkDisc] = useState('0')
+  const walkDiscNum = walkDisc.trim() === '' ? 0 : Number(walkDisc)
+  const walkDiscOk = Number.isFinite(walkDiscNum) && walkDiscNum >= 0 && walkDiscNum <= 100
+  useEffect(() => {
+    if (!scanOrder) return
+    // The bill opens as the order is marked: Shayona = the party's GST type, Sai = without GST, Cash = walk-in.
+    const start = billStartFor(scanOrder.billAs, scanOrder.taxType)
+    setBillType(start.taxType); setBillWalk(start.walkIn); setWalkPaid('cash'); setWalkDisc('0')
+    setRateEdits({}); setBillPicker(''); setBillBundles(''); setBillCartons('')
+  }, [scanOrder?.id]) // eslint-disable-line react-hooks/exhaustive-deps
   // No picker on the order: the biller chooses who picked it before saving (owner, 27 Nov 2026).
   const [billPicker, setBillPicker] = useState('')
   // Total bundles (optional), printed big on the bill for the tempo driver (owner, 4 Dec 2026).
@@ -934,9 +950,15 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
       // On failure (e.g. a box is already on another bill) the scanner stays open with its scans.
       let billed: Awaited<ReturnType<typeof billOrder>>
       try {
-        const rated = resolveRates(billType, billTemplate ? templateRates(billTemplate) : DEFAULT_BILL_RATES, rateEdits)
-        if (rated.error) { setActiveId(null); showMsg('err', rated.error); return }
-        billed = await billOrder(orderId, qrsCopy, builtLines, discPct, { taxType: billType, ...(rated.changed ? { rates: rated.rates } : {}), ...(packedForSave ? { packed: packedForSave } : {}), ...(pickerChoice ? { pickerId: pickerChoice } : {}), bundles: cleanBundles(billBundles), cartons: cleanCartons(billCartons) })
+        const common = { ...(packedForSave ? { packed: packedForSave } : {}), ...(pickerChoice ? { pickerId: pickerChoice } : {}), bundles: cleanBundles(billBundles), cartons: cleanCartons(billCartons) }
+        if (billWalk) {
+          if (!walkDiscOk) { setActiveId(null); showMsg('err', 'Bill discount must be 0 to 100 %.'); return }
+          billed = await billOrder(orderId, qrsCopy, builtLines, discPct, { ...common, walkIn: { name: scanOrder.shopkeeperName, paidMode: walkPaid, discountPct: walkDiscNum } })
+        } else {
+          const rated = resolveRates(billType, billTemplate ? templateRates(billTemplate) : DEFAULT_BILL_RATES, rateEdits)
+          if (rated.error) { setActiveId(null); showMsg('err', rated.error); return }
+          billed = await billOrder(orderId, qrsCopy, builtLines, discPct, { ...common, taxType: billType, ...(rated.changed ? { rates: rated.rates } : {}) })
+        }
       } catch (e) {
         setActiveId(null)
         showMsg('err', e instanceof Error ? e.message : 'Could not save the bill. Try again.')
@@ -1254,6 +1276,7 @@ Why is it cancelled?`)
                       <div className="flex items-start justify-between gap-2">
                         <p className="min-w-0 flex-1 truncate font-semibold text-sm text-foreground">{order.shopkeeperName}</p>
                         <span className="flex shrink-0 items-center gap-1.5">
+                          {order.status !== 'billed' && <BillAsBadge value={order.billAs} />}
                           {order.isEmergency && <DirectBillBadge />}
                           <StatusPill status={order.status} />
                         </span>
@@ -1895,7 +1918,7 @@ Why is it cancelled?`)
             </button>
             <div className="flex-1 min-w-0">
               <p className="font-semibold text-sm text-foreground truncate">{scanOrder.shopkeeperName}</p>
-              <p className="font-mono text-[11px] text-muted-foreground">{scanOrder.orderNumber}</p>
+              <p className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">{scanOrder.orderNumber} <BillAsBadge value={scanOrder.billAs} always /></p>
             </div>
             {/* Progress pill */}
             <span className={`shrink-0 inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums ${
@@ -2354,15 +2377,43 @@ Why is it cancelled?`)
               const warn = cartonWarning(scanNotes, cleanCartons(billCartons))
               return warn && <p role="status" className="basis-full text-xs font-semibold text-amber-700 dark:text-amber-300">⚠ {warn}</p>
             })()}
-            <div className="min-w-[220px] flex-1">
-              <BillTypeChoice compact value={billType} onChange={setBillType} partyDefault={scanOrder.taxType ?? null} disabled={isPending} />
-            </div>
-            <BillRatesFields compact taxType={billType} defaults={billTemplate ? templateRates(billTemplate) : DEFAULT_BILL_RATES} edits={rateEdits} onChange={setRateEdits} disabled={isPending} />
+            <button type="button" aria-pressed={billWalk} onClick={() => setBillWalk(w => !w)} disabled={isPending}
+              title="Cash walk-in bill: paid now, not on the party ledger"
+              className={`h-9 shrink-0 rounded-lg border px-3 text-xs font-semibold ${billWalk ? 'border-emerald-600 bg-emerald-600/15 text-emerald-800 dark:text-emerald-200' : 'border-border hover:bg-muted'}`}>
+              {billWalk ? '✓ Cash walk-in' : 'Cash walk-in'}
+            </button>
+            {billWalk ? (
+              <div className="flex min-w-[220px] flex-1 flex-wrap items-center gap-2 rounded-lg border border-emerald-600/40 bg-emerald-600/10 px-2 py-1">
+                <span className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-200">Without GST · paid now · not on the party ledger</span>
+                <div role="radiogroup" aria-label="Paid by" className="flex gap-1">
+                  {(['cash', 'upi'] as const).map(m => (
+                    <button key={m} type="button" role="radio" aria-checked={walkPaid === m} onClick={() => setWalkPaid(m)} disabled={isPending}
+                      className={`h-7 rounded-md border px-2.5 text-xs font-semibold ${walkPaid === m ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background hover:bg-muted'}`}>
+                      {m === 'cash' ? 'Cash' : 'UPI'}
+                    </button>
+                  ))}
+                </div>
+                <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                  Bill disc %
+                  <input type="number" min="0" max="100" step="0.5" value={walkDisc} onChange={e => setWalkDisc(e.target.value)} disabled={isPending}
+                    className={`h-7 w-14 rounded-md border bg-background px-1 text-center text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring ${walkDiscOk ? 'border-input' : 'border-red-500'}`} />
+                </label>
+              </div>
+            ) : (
+              <>
+                <div className="min-w-[220px] flex-1">
+                  <BillTypeChoice compact value={billType} onChange={setBillType} partyDefault={scanOrder.taxType ?? null} disabled={isPending} />
+                </div>
+                <BillRatesFields compact taxType={billType} defaults={billTemplate ? templateRates(billTemplate) : DEFAULT_BILL_RATES} edits={rateEdits} onChange={setRateEdits} disabled={isPending} />
+              </>
+            )}
             {(() => {
               const live = buildScannedLines(scannedQrs, scanItems, scanNotes)
               if (!live.length) return null
-              const t = computeBillTotals(live, typeof lineDiscPct === 'number' ? lineDiscPct : 30, billType,
-                ratesBp(resolveRates(billType, billTemplate ? templateRates(billTemplate) : DEFAULT_BILL_RATES, rateEdits).rates))
+              const t = billWalk
+                ? computeBillTotals(live, typeof lineDiscPct === 'number' ? lineDiscPct : 30, 'untaxed', { discountBp: toBp(walkDiscOk ? walkDiscNum : 0) })
+                : computeBillTotals(live, typeof lineDiscPct === 'number' ? lineDiscPct : 30, billType,
+                  ratesBp(resolveRates(billType, billTemplate ? templateRates(billTemplate) : DEFAULT_BILL_RATES, rateEdits).rates))
               return (
                 <p className="ml-auto text-right text-xs text-muted-foreground">
                   {`Net payable · ${t.totalQty} pairs `}

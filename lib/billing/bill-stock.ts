@@ -23,6 +23,7 @@ import { readBoxLabel, type BoxLabel } from './box-label'
 import { normalizeArticleValue } from '@/lib/article-utils'
 import { mainLocationId } from '@/lib/inventory/ledger'
 import { assertPickerChoice } from '@/lib/orders/pickers'
+import { cleanHelpers, saveHelpers } from '@/lib/orders/picker-splits'
 import { nextOrderNumber } from '@/lib/orders/order-number'
 import { matchBoxesToOrder } from './order-receipt'
 import { orderLinesWithColour, type OrderLineWithColour } from './order-lines' // order lines + colour codes
@@ -103,7 +104,9 @@ export interface OrderForDirectBill {
   draftId: number
   order: { id: number; orderNumber: string; shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null; pickerId: string | null; retailerId: string | null; taxType: TaxType | null
     /** Per-article notes (lib/orders/article-notes.ts): "MRP 499 only" → a box of another MRP is warned about. */
-    articleNotes: ArticleNotes }
+    articleNotes: ArticleNotes
+    /** Shayona / Sai / Cash (lib/orders/bill-as.ts): the bill opens as that. */
+    billAs: 'shayona' | 'sai' | 'cash' }
   items: OrderLineWithColour[]
 }
 
@@ -116,7 +119,7 @@ export async function openOrderDraft(db: DbOrTx, actor: Actor, orderId: number, 
   const [o] = await db.select({
     id: orders.id, orderNumber: orders.orderNumber, status: orders.status, isEmergency: orders.isEmergency, shopkeeperName: orders.shopkeeperName,
     shopkeeperPhone: orders.shopkeeperPhone, shopkeeperAddress: orders.shopkeeperAddress, pickerId: orders.pickerId,
-    articleNotes: orders.articleNotes,
+    articleNotes: orders.articleNotes, billAs: orders.billAs,
     // The order's retailer (else the exact name match, as billing does) and the bill type to start from.
     retailerId: sql<string | null>`(SELECT x.id FROM retailers x
       WHERE x.id = ${orders.retailerId} OR (${orders.retailerId} IS NULL AND lower(btrim(x."partyName")) = lower(btrim(${orders.shopkeeperName})))
@@ -411,7 +414,7 @@ export interface GeneratedBill {
  */
 export async function generateDirectBill(
   db: Db, actor: Actor, draftId: number, header: Partial<DraftHeader>,
-  bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; rates?: BillRates; credit?: { allowed: boolean; requested: boolean }; bundles?: number | null; cartons?: number | null
+  bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; helpers?: unknown; rates?: BillRates; credit?: { allowed: boolean; requested: boolean }; bundles?: number | null; cartons?: number | null
     /** Bill on the party's open order (lib/billing/order-match.ts) instead of a new order. */
     matchOrderId?: number } = {},
 ): Promise<GeneratedBill> {
@@ -421,10 +424,9 @@ export async function generateDirectBill(
   return db.transaction(async (tx) => {
     const [d] = await tx.select({ status: directBillDrafts.status, orderId: directBillDrafts.orderId }).from(directBillDrafts).where(eq(directBillDrafts.id, draftId)).for('update')
     if (!d || d.status !== 'open') throw new Error('This draft was already generated or discarded.')
-    if (d.orderId != null) {
-      if (walk) throw new Error('An order is billed to its retailer, not as a walk-in.')
-      return billOrderFromDraft(tx, actor, draftId, d.orderId, h, bill)
-    }
+    // An order marked Cash (lib/orders/bill-as.ts; owner, 10 Dec 2026) may be billed as a walk-in:
+    // walk-in counter, paid at once, not on the party's ledger.
+    if (d.orderId != null) return billOrderFromDraft(tx, actor, draftId, d.orderId, h, { ...bill, walkIn: walk ?? undefined })
     const r = walk ? null : (await tx.execute<{ id: string; taxType: TaxType }>(sql`
       SELECT id, "taxType" FROM retailers WHERE lower(btrim("partyName")) = lower(btrim(${h.shopkeeperName})) ORDER BY id LIMIT 1`)).rows[0]
     if (!walk && !r) throw new Error(notInMasterMessage(h.shopkeeperName))
@@ -447,12 +449,15 @@ export async function generateDirectBill(
       .where(and(eq(billScans.draftId, draftId), eq(billScans.status, 'active')))
     const lines = buildLines(scans, h)
     if (!lines.length) throw new Error('No items on this bill yet.')
+    // Helpers who picked part of it (owner, 10 Dec 2026): the main picker gets the rest.
+    const helpers = cleanHelpers(bill.helpers, pickerId, lines.reduce((t, l) => t + l.qty, 0))
     const number = await nextOrderNumber(tx) // ORD-1, ORD-2 … (lib/orders/order-number.ts)
     const [order] = await tx.insert(orders).values({
       orderNumber: number, shopkeeperName: h.shopkeeperName, shopkeeperPhone: h.shopkeeperPhone, shopkeeperAddress: h.shopkeeperAddress,
       retailerId: r?.id ?? null, billerId: actor.id, pickerId, status: 'billed', isEmergency: true, billedAt: sql`now()`,
       totalBundles: cleanBundles(bill.bundles), totalCartons: cleanCartons(bill.cartons), // printed big on the bill for the tempo driver
     }).returning({ id: orders.id, billedAt: orders.billedAt })
+    await saveHelpers(tx, order.id, helpers, { replace: false })
     await tx.insert(billLines).values(lines.map((l) => ({ orderId: order.id, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(l.disc) })))
     // Official bill number, frozen amounts, ledger entry; HSN on each line — same transaction.
     const frozen = await freezeSaleBill(tx, actor, {
@@ -466,7 +471,7 @@ export async function generateDirectBill(
     const stock = await postOrderScans(tx, actor, order.id, number)
     await tx.update(directBillDrafts).set({ ...h, lineDiscPct: String(h.lineDiscPct), status: 'billed', orderId: order.id, closedAt: sql`now()`, updatedAt: sql`now()` })
       .where(eq(directBillDrafts.id, draftId))
-    await audit(tx, { actor, action: 'direct_bill.generated', entityType: 'order', entityId: order.id, after: { orderNumber: number, billNo: frozen.billNo, draftId, pickerId, boxes: scans.length, stock } })
+    await audit(tx, { actor, action: 'direct_bill.generated', entityType: 'order', entityId: order.id, after: { orderNumber: number, billNo: frozen.billNo, draftId, pickerId, ...(helpers.length ? { helpers } : {}), boxes: scans.length, stock } })
     return {
       id: order.id, orderNumber: number, billNo: frozen.billNo, lines, stock, billedAt: new Date(order.billedAt ?? Date.now()).toISOString(),
       taxType: frozen.taxType, totals: frozen.totals, retailerId: frozen.retailerId,
@@ -482,14 +487,16 @@ export async function generateDirectBill(
  */
 async function billOrderFromDraft(
   tx: Tx, actor: Actor, draftId: number, orderId: number, h: DraftHeader,
-  bill: { taxType?: TaxType; pickerId?: string; rates?: BillRates; credit?: { allowed: boolean; requested: boolean }; bundles?: number | null; cartons?: number | null },
+  bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; helpers?: unknown; rates?: BillRates; credit?: { allowed: boolean; requested: boolean }; bundles?: number | null; cartons?: number | null },
 ): Promise<GeneratedBill> {
   const o = await billingPartyFor(tx, orderId) // locks the order
   if (!o) throw new Error('Order not found.')
   const sent = o.status === 'packed' && o.isEmergency
   if (o.status !== 'pending' && o.status !== 'assigned' && !sent) throw new Error(`This order is ${o.status} — it cannot be Direct billed now.`)
-  if (!o.retailerId || !o.taxType) throw new Error(notInMasterMessage(o.shopkeeperName))
-  const held = await enforceCredit(tx, { retailerId: o.retailerId }, bill.credit ?? { allowed: false, requested: false })
+  // Walk-in (a Cash order): paid at once, so no party, credit hold or advance is needed.
+  const walk = bill.walkIn ? cleanWalkIn(bill.walkIn) : null
+  if (!walk && (!o.retailerId || !o.taxType)) throw new Error(notInMasterMessage(o.shopkeeperName))
+  const held = walk ? null : await enforceCredit(tx, { retailerId: o.retailerId! }, bill.credit ?? { allowed: false, requested: false })
   if (held) {
     await audit(tx, { actor, action: 'direct_bill.credit_override', entityType: 'order', entityId: orderId,
       after: { retailerId: o.retailerId, overduePaise: held.overduePaise, creditDays: held.creditDays, oldest: held.overdue[0] ?? null } })
@@ -499,18 +506,20 @@ async function billOrderFromDraft(
     .where(and(eq(billScans.draftId, draftId), eq(billScans.status, 'active')))
   const lines = buildLines(scans, h)
   if (!lines.length) throw new Error('No items on this bill yet.')
+  const helpers = cleanHelpers(bill.helpers, pickerId, lines.reduce((t, l) => t + l.qty, 0))
   const [row] = await tx.update(orders).set({
     status: 'billed', isEmergency: true, pickerId, billerId: actor.id, retailerId: o.retailerId,
     packedAt: sql`coalesce(${orders.packedAt}, now())`, billedAt: sql`now()`, updatedAt: sql`now()`,
     totalBundles: cleanBundles(bill.bundles), totalCartons: cleanCartons(bill.cartons),
   }).where(eq(orders.id, orderId)).returning({ billedAt: orders.billedAt })
+  await saveHelpers(tx, orderId, helpers, { replace: true }) // an order billed before keeps no old helpers
   await tx.delete(billLines).where(eq(billLines.orderId, orderId))
   await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(l.disc) })))
   const frozen = await freezeSaleBill(tx, actor, {
     orderId, source: 'direct', lines, lineDiscPct: h.lineDiscPct,
-    party: { retailerId: o.retailerId, taxType: bill.taxType ?? o.taxType }, rates: bill.rates,
+    party: walk ? { walkIn: walk } : { retailerId: o.retailerId!, taxType: bill.taxType ?? o.taxType! }, rates: bill.rates,
   })
-  await applyAdvance(tx, actor, o.retailerId, frozen.saleBillId)
+  if (frozen.retailerId) await applyAdvance(tx, actor, frozen.retailerId, frozen.saleBillId)
   await stampBillLineHsn(tx, orderId)
   await tx.execute(sql`UPDATE bill_scans SET "orderId" = ${orderId}, "orderNumber" = ${o.orderNumber} WHERE "draftId" = ${draftId} AND status = 'active'`)
   const stock = await postOrderScans(tx, actor, orderId, o.orderNumber)
@@ -522,7 +531,7 @@ async function billOrderFromDraft(
   await tx.update(directBillDrafts).set({ ...h, shopkeeperName: o.shopkeeperName, lineDiscPct: String(h.lineDiscPct), status: 'billed', closedAt: sql`now()`, updatedAt: sql`now()` })
     .where(eq(directBillDrafts.id, draftId))
   await audit(tx, { actor, action: 'direct_bill.generated', entityType: 'order', entityId: orderId,
-    after: { orderNumber: o.orderNumber, billNo: frozen.billNo, draftId, pickerId, boxes: scans.length, stock, fromOrder: true, extra: receipt.extra } })
+    after: { orderNumber: o.orderNumber, billNo: frozen.billNo, draftId, pickerId, ...(helpers.length ? { helpers } : {}), boxes: scans.length, stock, fromOrder: true, extra: receipt.extra } })
   return {
     id: orderId, orderNumber: o.orderNumber, billNo: frozen.billNo, lines, stock, billedAt: new Date(row?.billedAt ?? Date.now()).toISOString(),
     taxType: frozen.taxType, totals: frozen.totals, retailerId: frozen.retailerId,

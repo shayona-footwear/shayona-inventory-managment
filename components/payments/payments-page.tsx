@@ -108,7 +108,7 @@ export function PaymentsPage({ userId, initialOutstanding, parties, banks = [], 
         onCollect={canCollect ? () => setCollecting(true) : undefined} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'bank' && <BankStatementTab banks={banks} parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'payments' && <PaymentsTab version={version} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} onStatement={openStatement} />}
-      {tab === 'creditnotes' && <CreditNotesTab parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} />}
+      {tab === 'creditnotes' && <CreditNotesTab parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} onReturns={() => setTab('returns')} />}
       {tab === 'returns' && <ReturnsTab onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'opening' && <OpeningTab parties={parties} canRecord={canRecord} onChanged={() => setVersion((v) => v + 1)} />}
       {tab === 'statement' && <StatementTab parties={parties} party={statementParty} onParty={setStatementParty} version={version} />}

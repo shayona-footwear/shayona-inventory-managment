@@ -50,7 +50,7 @@ describe('direct bill of an order from its draft (integration)', { skip: !harnes
     const BLACK_6 = 'A1PUGN42G-BKBK0006-0726R10MA0-339.50-1010-BK77A-1006101790'
     for (const raw of [BOX, BOX_2, BOX_SIZE_8, BLACK_6]) assert.equal((await addDraftScan(h.db, admin, draftId, raw, randomUUID())).status, 'added')
     await assert.rejects(generateDirectBill(h.db, admin, draftId, { shopkeeperName: 'Test Shop' }), /picked/)
-    await assert.rejects(generateDirectBill(h.db, admin, draftId, { shopkeeperName: 'Test Shop' }, { pickerId: 'u-admin', walkIn: { name: 'X', phone: '', paidMode: 'cash', discountPct: 0 } }), /walk-in/)
+    // An order may be billed as a walk-in since Bill as → Cash (owner, 10 Dec 2026; lib/orders/bill-as.ts), so no rejection here.
     const bill = await generateDirectBill(h.db, admin, draftId, { shopkeeperName: 'Anything typed', lineDiscPct: 30 }, { pickerId: 'u-admin' })
     assert.equal(bill.id, orderId)
     assert.equal(bill.orderNumber, 'ORD-T1')

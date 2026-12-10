@@ -5,6 +5,9 @@
 // totalQty saved on the ACTIVE bill of an order or direct bill that names the picker: cancelled
 // bills earn nothing, an edited bill earns its final pairs, a box returned later on a credit note
 // still counts (it was picked and billed). Bills with no picker named are shown on their own row.
+// Two or more pickers (owner, 10 Dec 2026; lib/orders/picker-splits.ts): each helper gets the pairs
+// typed for him, the main picker the rest; divisions are shared out in the same proportion; sets stay
+// with the main picker (boxes are not scanned per person).
 // Sets: the bill's scanned boxes per article + colour matched to Master → Sets with the pick list's
 // rule (setLabel: exactly a set or a whole multiple of it). Boxes typed by hand have no size, so
 // they never make a set.
@@ -15,12 +18,15 @@ import type { Actor, DbOrTx, Tx } from '@/lib/db/types'
 import { audit } from '@/lib/audit'
 import { setLabel, type PrintSet } from '@/lib/orders/pick-list-print'
 import type { DateRange } from './periods'
+import { mainPickerPairs } from '@/lib/orders/picker-splits'
 import { cleanRates, parseRupees, rateOn, rateText, SETTING_PICKER_RATE, withRate, type RateStep } from './picker-rate'
 
 export const NO_PICKER = 'none'
 
 export interface PickerBill {
   billId: number; billNo: string; billDate: string; orderNumber: string; party: string; picker: string; direct: boolean
+  /** The other pickers on a shared bill, by name (empty when he picked it alone). */
+  with: string[]
   pairs: number; sets: number; ratePaise: number; payPaise: number
 }
 export interface PickerRow {
@@ -42,6 +48,8 @@ export interface PickerReport {
 interface Raw {
   bills: Array<{ id: number; orderNumber: string; billNo: string; billDate: string; qty: number; source: string; party: string; pickerId: string | null }>
   divs: Array<{ bill: number; division: string; qty: number }>
+  /** Helpers on the bills (migration 0037). */
+  splits: Array<{ bill: number; pickerId: string | null; pairs: number }>
   sizes: Array<{ bill: number; code: string; colour: string; size: string; n: number }>
   sets: PrintSet[]
   names: Record<string, string>
@@ -57,7 +65,10 @@ async function load(db: DbOrTx, r: DateRange, pickerId: string): Promise<Raw> {
         coalesce(r."partyName", nullif(s."customerName", ''), 'Walk-in') AS party
       FROM sale_bills s JOIN orders o ON o.id = s."orderId" LEFT JOIN retailers r ON r.id = s."retailerId"
       WHERE s.status = 'active' AND s."billDate" BETWEEN ${r.from}::date AND ${r.to}::date
-        AND (${pickerId} = '' OR (${pickerId} = ${NO_PICKER} AND o."pickerId" IS NULL) OR o."pickerId" = ${who})
+        AND (${pickerId} = '' OR (${pickerId} = ${NO_PICKER} AND o."pickerId" IS NULL) OR o."pickerId" = ${who}
+             OR EXISTS (SELECT 1 FROM order_picker_splits h WHERE h."orderId" = o.id AND h."pickerId" = ${who}))
+    ), sp AS (
+      SELECT b.id AS bill, h."pickerId", h.pairs FROM b JOIN order_picker_splits h ON h."orderId" = b."orderId"
     ), ln AS (
       SELECT b.id AS bill, upper(btrim(l."artNumber")) AS code, sum(l.qty)::int AS qty
       FROM b JOIN bill_lines l ON l."orderId" = b."orderId" WHERE l.qty > 0 GROUP BY 1, 2
@@ -76,13 +87,14 @@ async function load(db: DbOrTx, r: DateRange, pickerId: string): Promise<Raw> {
       'bills', (SELECT coalesce(json_agg(json_build_object('id', id, 'orderNumber', "orderNumber", 'billNo', "billNo", 'billDate', "billDate",
                   'qty', qty, 'source', source, 'party', party, 'pickerId', "pickerId") ORDER BY "billDate", id), '[]') FROM b),
       'divs', (SELECT coalesce(json_agg(json_build_object('bill', ln.bill, 'division', dv.division, 'qty', ln.qty)), '[]') FROM ln JOIN dv ON dv.code = ln.code),
+      'splits', (SELECT coalesce(json_agg(sp), '[]') FROM sp),
       'sizes', (SELECT coalesce(json_agg(sz), '[]') FROM sz),
       'sets', (SELECT coalesce(json_agg(json_build_object('name', name, 'quantities', quantities) ORDER BY name), '[]') FROM order_sets),
       'names', (SELECT coalesce(json_object_agg(u.id, coalesce(nullif(u.name, ''), u.email)), '{}') FROM "user" u
-                WHERE u.id IN (SELECT "pickerId" FROM b WHERE "pickerId" IS NOT NULL)),
+                WHERE u.id IN (SELECT "pickerId" FROM b WHERE "pickerId" IS NOT NULL UNION SELECT "pickerId" FROM sp WHERE "pickerId" IS NOT NULL)),
       'rate', (SELECT value FROM app_settings WHERE key = ${SETTING_PICKER_RATE})
     ) AS j`)).rows[0]?.j
-  return j ?? { bills: [], divs: [], sizes: [], sets: [], names: {}, rate: null }
+  return j ?? { bills: [], divs: [], splits: [], sizes: [], sets: [], names: {}, rate: null }
 }
 
 /** Sets in one bill: each article + colour whose scanned sizes are exactly a set (or k of it) counts k. */
@@ -103,6 +115,32 @@ export function setsInBill(sizes: Array<{ code: string; colour: string; size: st
   return total
 }
 
+export interface BillShare { pickerId: string | null; main: boolean; pairs: number; divisions: Record<string, number>; others: Array<string | null> }
+
+/**
+ * One bill shared out: each helper his typed pairs, the main picker the rest (never below 0).
+ * Divisions follow the same proportion; the main picker takes what rounding leaves, so every
+ * division adds up to the bill's. A bill with no helpers is one share. Pure.
+ */
+export function billShares(mainId: string | null, billPairs: number, helpers: ReadonlyArray<{ pickerId: string | null; pairs: number }>, divs: ReadonlyArray<{ division: string; qty: number }>): BillShare[] {
+  const all = [mainId, ...helpers.map((h) => h.pickerId)]
+  const others = (me: number) => all.filter((_, i) => i !== me)
+  const mainDivs: Record<string, number> = {}
+  for (const d of divs) mainDivs[d.division] = (mainDivs[d.division] ?? 0) + Number(d.qty)
+  const whole = { ...mainDivs }
+  if (!helpers.length) return [{ pickerId: mainId, main: true, pairs: billPairs, divisions: mainDivs, others: [] }]
+  const out: BillShare[] = helpers.map((h, i) => {
+    const pairs = Number(h.pairs), divisions: Record<string, number> = {}
+    for (const [dv, q] of Object.entries(whole)) {
+      const part = billPairs > 0 ? Math.min(mainDivs[dv], Math.round((q * pairs) / billPairs)) : 0
+      if (part > 0) { divisions[dv] = part; mainDivs[dv] -= part }
+    }
+    return { pickerId: h.pickerId, main: false, pairs, divisions, others: others(i + 1) }
+  })
+  for (const dv of Object.keys(mainDivs)) if (mainDivs[dv] <= 0) delete mainDivs[dv]
+  return [{ pickerId: mainId, main: true, pairs: mainPickerPairs(billPairs, helpers), divisions: mainDivs, others: others(0) }, ...out]
+}
+
 /**
  * Pickers' work for a period. pickerId '' = everyone (rows only; allBills adds every bill, for the
  * Excel file); a user id or NO_PICKER = that row plus its bills. 1 query.
@@ -117,23 +155,39 @@ export async function pickerReport(db: DbOrTx, r: DateRange, pickerId = '', opts
   const sizesByBill = new Map<number, Raw['sizes']>()
   for (const s of raw.sizes) { const l = sizesByBill.get(Number(s.bill)) ?? []; l.push(s); sizesByBill.set(Number(s.bill), l) }
 
+  const splitsByBill = new Map<number, Raw['splits']>()
+  for (const x of raw.splits ?? []) { const l = splitsByBill.get(Number(x.bill)) ?? []; l.push(x); splitsByBill.set(Number(x.bill), l) }
+
   const rows = new Map<string, PickerRow>()
   const bills: PickerBill[] = []
   const allDivs = new Set<string>()
+  const countedBills = new Set<number>()
+  const nameOf = (id: string | null) => id ? (raw.names[id] ?? 'Picker (removed)') : 'No picker named'
   for (const b of raw.bills) {
-    const id = Number(b.id), key = b.pickerId ?? NO_PICKER, pairs = Number(b.qty)
+    const id = Number(b.id), billPairs = Number(b.qty)
     const ratePaise = b.pickerId ? rateOn(rates, b.billDate) : 0
-    const sets = setsInBill(sizesByBill.get(id) ?? [], raw.sets)
-    const row = rows.get(key) ?? { pickerId: key, name: b.pickerId ? (raw.names[b.pickerId] ?? 'Picker (removed)') : 'No picker named', bills: 0, pairs: 0, sets: 0, payPaise: 0, divisions: {} }
-    row.bills += 1; row.pairs += pairs; row.sets += sets; row.payPaise += pairs * ratePaise
-    for (const d of divsByBill.get(id) ?? []) { row.divisions[d.division] = (row.divisions[d.division] ?? 0) + d.qty; allDivs.add(d.division) }
-    rows.set(key, row)
-    if (withBills) bills.push({ billId: id, billNo: b.billNo, billDate: b.billDate, orderNumber: b.orderNumber, party: b.party, picker: row.name, direct: b.source === 'direct', pairs, sets, ratePaise, payPaise: pairs * ratePaise })
+    const divs = divsByBill.get(id) ?? []
+    for (const d of divs) allDivs.add(d.division)
+    for (const sh of billShares(b.pickerId, billPairs, splitsByBill.get(id) ?? [], divs)) {
+      const key = sh.pickerId ?? NO_PICKER
+      // One picker asked for: only his share (a shared bill also names the others).
+      if (pid !== '' && key !== pid) continue
+      const sets = sh.main ? setsInBill(sizesByBill.get(id) ?? [], raw.sets) : 0
+      const row = rows.get(key) ?? { pickerId: key, name: nameOf(sh.pickerId), bills: 0, pairs: 0, sets: 0, payPaise: 0, divisions: {} }
+      row.bills += 1; row.pairs += sh.pairs; row.sets += sets; row.payPaise += sh.pairs * ratePaise
+      for (const [dv, q] of Object.entries(sh.divisions)) row.divisions[dv] = (row.divisions[dv] ?? 0) + q
+      rows.set(key, row)
+      countedBills.add(id)
+      if (withBills) bills.push({ billId: id, billNo: b.billNo, billDate: b.billDate, orderNumber: b.orderNumber, party: b.party, picker: row.name, direct: b.source === 'direct',
+        with: sh.others.map(nameOf), pairs: sh.pairs, sets, ratePaise, payPaise: sh.pairs * ratePaise })
+    }
   }
   const list = [...rows.values()].sort((a, b) => (a.pickerId === NO_PICKER ? 1 : b.pickerId === NO_PICKER ? -1 : b.pairs - a.pairs || a.name.localeCompare(b.name)))
   const order = ['Sparx', 'Flite PU', 'Flite EVA', 'Bahamas']
   const divisions = [...allDivs].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99) || a.localeCompare(b)))
-  const totals = list.reduce((t, x) => ({ bills: t.bills + x.bills, pairs: t.pairs + x.pairs, sets: t.sets + x.sets, payPaise: t.payPaise + x.payPaise }), { bills: 0, pairs: 0, sets: 0, payPaise: 0 })
+  const sum = list.reduce((t, x) => ({ bills: t.bills + x.bills, pairs: t.pairs + x.pairs, sets: t.sets + x.sets, payPaise: t.payPaise + x.payPaise }), { bills: 0, pairs: 0, sets: 0, payPaise: 0 })
+  // A shared bill is one bill in the total, though each of its pickers counts it.
+  const totals = { ...sum, bills: countedBills.size }
   return { rows: list, totals, divisions, rates, ...(withBills ? { bills: bills.reverse() } : {}) }
 }
 

@@ -176,7 +176,7 @@ function PickerBills({ pickerId, qs }: { pickerId: string; qs: string }) {
               <td className="py-1 pr-3 whitespace-nowrap">{b.billDate}</td>
               <td className="py-1 pr-3 font-semibold">{b.billNo}{b.direct && <span className="ml-1 rounded bg-muted px-1 text-[10px] font-medium text-muted-foreground">direct</span>}</td>
               <td className="hidden py-1 pr-3 text-muted-foreground sm:table-cell">{b.orderNumber}</td>
-              <td className="py-1 pr-3">{b.party}</td>
+              <td className="py-1 pr-3">{b.party}{b.with?.length ? <span className="block text-xs text-sky-700 dark:text-sky-400">Shared with {b.with.join(', ')}</span> : null}</td>
               <td className="py-1 pr-3 text-right font-semibold">{n(b.pairs)}</td>
               <td className="py-1 text-right">{b.sets ? n(b.sets) : '—'}</td>
             </tr>

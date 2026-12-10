@@ -16,7 +16,7 @@ import type { Actor, Tx } from '@/lib/db/types'
 import { audit } from '@/lib/audit'
 import { assignBillNo, billSeriesFor } from './bill-number'
 import {
-  billRatesFor, bpToPct, cleanBillRates, computeBillTotals, ratesBp, toBp, type BillRates, type BillTotalsPaise, type TaxType, type TotalsLine,
+  billRatesFor, bpToPct, cleanBillRates, computeBillTotals, ratesBp, toBp, withReceived, type BillRates, type BillTotalsPaise, type TaxType, type TotalsLine,
 } from './bill-totals'
 import { getSetting } from '@/lib/settings'
 import { SETTING_BILL_TEMPLATE, normalizeBillTemplate, templateRates } from '@/lib/bill-template'
@@ -29,7 +29,11 @@ export const isTaxType = (v: unknown): v is TaxType => typeof v === 'string' && 
 export const IST_TODAY = sql`(now() AT TIME ZONE 'Asia/Kolkata')::date`
 
 /** Walk-in customer (owner, 23 Nov 2026): name only, not taxed, pays at once, bill discount typed. */
-export interface WalkIn { name: string; phone?: string | null; paidMode: 'cash' | 'upi'; discountPct?: number }
+export interface WalkIn {
+  name: string; phone?: string | null; paidMode: 'cash' | 'upi'; discountPct?: number
+  /** Round amount the customer paid, whole rupees (owner, 10 Dec 2026): becomes the bill total. Empty = the bill as worked out. */
+  receivedRupees?: number | null
+}
 
 export function cleanWalkIn(w: WalkIn): Required<Omit<WalkIn, 'phone'>> & { phone: string } {
   const name = String(w?.name ?? '').trim().slice(0, 200)
@@ -37,7 +41,9 @@ export function cleanWalkIn(w: WalkIn): Required<Omit<WalkIn, 'phone'>> & { phon
   if (w.paidMode !== 'cash' && w.paidMode !== 'upi') throw new Error('Choose how the customer paid: cash or UPI.')
   const d = Number(w.discountPct ?? 0)
   if (!Number.isFinite(d) || d < 0 || d > 100) throw new Error('Bill discount must be between 0 and 100 %.')
-  return { name, phone: String(w.phone ?? '').trim().slice(0, 40), paidMode: w.paidMode, discountPct: Math.round(d * 100) / 100 }
+  const r = w.receivedRupees == null ? null : Number(w.receivedRupees)
+  if (r != null && (!Number.isInteger(r) || r <= 0 || r > 10_000_000)) throw new Error('Amount received must be whole rupees.')
+  return { name, phone: String(w.phone ?? '').trim().slice(0, 40), paidMode: w.paidMode, discountPct: Math.round(d * 100) / 100, receivedRupees: r }
 }
 
 export type BillParty = { retailerId: string; taxType: TaxType } | { walkIn: WalkIn }
@@ -75,7 +81,8 @@ export async function freezeSaleBill(tx: Tx, actor: Actor, p: FreezeInput): Prom
   const taxType: TaxType = walk ? 'untaxed' : (p.party as { taxType: TaxType }).taxType
   const retailerId = walk ? null : (p.party as { retailerId: string }).retailerId
   const rates = walk ? null : p.rates ? cleanBillRates(p.rates) : billRatesFor(taxType, await defaultBillRates(tx))
-  const t = computeBillTotals(p.lines, p.lineDiscPct, taxType, walk ? { discountBp: toBp(walk.discountPct) } : ratesBp(rates!))
+  const worked = computeBillTotals(p.lines, p.lineDiscPct, taxType, walk ? { discountBp: toBp(walk.discountPct) } : ratesBp(rates!))
+  const t = walk?.receivedRupees != null ? withReceived(worked, walk.receivedRupees * 100) : worked
   if (t.grandTotalPaise <= 0) throw new Error('This bill comes to ₹0. Check the MRPs.')
   const billNo = await assignBillNo(tx, p.orderId, billSeriesFor(taxType, !!walk))
   if (p.billDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(p.billDate)) throw new Error('Bad bill date.')
@@ -100,7 +107,7 @@ export async function freezeSaleBill(tx: Tx, actor: Actor, p: FreezeInput): Prom
   const saleBillId = Number(row.id)
   await audit(tx, {
     actor, action: 'sale_bill.created', entityType: 'order', entityId: p.orderId,
-    after: { saleBillId, billNo, taxType, retailerId, customerName: walk?.name, rates: rates ?? { discountPct: walk?.discountPct }, grandTotalPaise: t.grandTotalPaise, roundOffPaise: t.roundOffPaise },
+    after: { saleBillId, billNo, taxType, retailerId, customerName: walk?.name, rates: rates ?? { discountPct: walk?.discountPct }, ...(walk?.receivedRupees != null ? { receivedRupees: walk.receivedRupees } : {}), grandTotalPaise: t.grandTotalPaise, roundOffPaise: t.roundOffPaise },
   })
   return { saleBillId, billNo, billDate: row.billDate, taxType, retailerId, totals: t }
 }

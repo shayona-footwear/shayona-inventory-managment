@@ -24,6 +24,7 @@ import { normalizeArticleValue } from '@/lib/article-utils'
 import { applyAdvance } from '@/lib/payments/payments'
 import { enforceCredit } from '@/lib/payments/credit'
 import { assertPickerChoice } from '@/lib/orders/pickers'
+import { cleanHelpers, saveHelpers, type PickerHelper } from '@/lib/orders/picker-splits'
 import { stampBillLineHsn } from './bill-number'
 import { createDraft, loadDraft, postOrderScans, releaseOrderScans, type DraftDetail, type DraftHeader, type StockOutCounts } from './bill-stock'
 import { readBoxLabel } from './box-label'
@@ -50,7 +51,10 @@ export interface BillEditInfo {
   rates: BillRates
   lineDiscPct: number
   pickerId: string | null
-  walkIn: { name: string; phone: string; paidMode: 'cash' | 'upi'; discountPct: number } | null
+  /** Helpers who picked part of it (migration 0037); the main picker gets the rest. */
+  helpers: PickerHelper[]
+  /** receivedRupees: the round amount paid, when the bill total was set to it (else null). */
+  walkIn: { name: string; phone: string; paidMode: 'cash' | 'upi'; discountPct: number; receivedRupees: number | null } | null
   /** Total bundles printed on the bill (orders."totalBundles"); null = none given. */
   bundles: number | null
   /** Cartons next to the bundles (orders."totalCartons", migration 0030); null = none given. */
@@ -87,6 +91,13 @@ function handLines(remainder: EditLine[], typed: DraftManualLine[]): DraftManual
   return out
 }
 
+/** The amount received a walk-in bill was set to: its total, when that is not the plain rounding of the bill. */
+function receivedOf(grandTotalPaise: string | null, roundOffPaise: string | null): number | null {
+  if (grandTotalPaise == null || roundOffPaise == null) return null
+  const total = Number(grandTotalPaise), net = total - Number(roundOffPaise)
+  return total === Math.floor((net + 50) / 100) * 100 ? null : total / 100
+}
+
 /**
  * Open a billed bill for an admin edit: the bill, its boxes and its pairs added by hand, and the edit's
  * draft (the one left open, or a new one). 2–3 queries.
@@ -97,20 +108,24 @@ export async function openAdminBillEdit(db: DbOrTx, actor: Actor, orderId: numbe
     totalBundles: number | null; totalCartons: number | null
     billNo: string | null; billDate: string | null; taxType: TaxType | null; retailerId: string | null; customerName: string; customerPhone: string; paidMode: 'cash' | 'upi' | null
     lineDiscPct: string | null; discountPct: string | null; cgstPct: string | null; sgstPct: string | null; igstPct: string | null; hasDiscount: boolean
+    roundOffPaise: string | null; grandTotalPaise: string | null
     lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null; disc: string | number | null }[]
     boxes: { raw: string; articleCode: string; mrp: string | number | null; stockSource: string | null }[]
     openDraftId: number | null
     typed: DraftManualLine[] | null
+    helpers: PickerHelper[]
   }>(sql`
     SELECT o."orderNumber", o.status, o."pickerId", o."shopkeeperName", o."shopkeeperPhone", o."shopkeeperAddress", o."totalBundles", o."totalCartons",
       b."billNo", b."billDate"::text AS "billDate", b."taxType", b."retailerId", b."customerName", b."customerPhone", b."paidMode",
-      b."lineDiscPct", b."discountPct", b."cgstPct", b."sgstPct", b."igstPct",
+      b."lineDiscPct", b."discountPct", b."cgstPct", b."sgstPct", b."igstPct", b."roundOffPaise", b."grandTotalPaise",
       EXISTS (SELECT 1 FROM party_ledger_entries e WHERE e."saleBillId" = b.id AND e.kind = 'discount'
               AND NOT EXISTS (SELECT 1 FROM party_ledger_entries x WHERE x."reversalOfId" = e.id)) AS "hasDiscount",
       coalesce((SELECT json_agg(json_build_object('artNumber', l."artNumber", 'mrp', l.mrp, 'qty', l.qty, 'hsn', l.hsn, 'disc', l."lineDiscPct") ORDER BY l.id)
                 FROM bill_lines l WHERE l."orderId" = o.id), '[]') AS lines,
       coalesce((SELECT json_agg(json_build_object('raw', s."rawInput", 'articleCode', s."articleCode", 'mrp', s.mrp, 'stockSource', s."stockSource") ORDER BY s.id)
                 FROM bill_scans s WHERE s."orderId" = o.id AND s.status = 'active'), '[]') AS boxes,
+      coalesce((SELECT json_agg(json_build_object('pickerId', h."pickerId", 'pairs', h.pairs) ORDER BY h.id)
+                FROM order_picker_splits h WHERE h."orderId" = o.id AND h."pickerId" IS NOT NULL), '[]') AS helpers,
       -- An edit left open (made after the bill; an older open draft of the order is not an edit).
       (SELECT d.id FROM direct_bill_drafts d WHERE d."orderId" = o.id AND d.status = 'open' AND d."createdAt" >= o."billedAt"
         ORDER BY d.id DESC LIMIT 1) AS "openDraftId",
@@ -128,14 +143,14 @@ export async function openAdminBillEdit(db: DbOrTx, actor: Actor, orderId: numbe
   const onBill: OnBillBox[] = r.boxes.map((b) => ({
     raw: b.raw, articleCode: b.articleCode, mrp: b.mrp == null ? null : Number(b.mrp), inStock: b.stockSource !== 'unscanned_dispatch',
   }))
-  const walkIn = r.retailerId ? null : { name: r.customerName, phone: r.customerPhone, paidMode: r.paidMode ?? 'cash', discountPct: Number(r.discountPct ?? 0) }
+  const walkIn = r.retailerId ? null : { name: r.customerName, phone: r.customerPhone, paidMode: r.paidMode ?? 'cash', discountPct: Number(r.discountPct ?? 0), receivedRupees: receivedOf(r.grandTotalPaise, r.roundOffPaise) }
   const lineDiscPct = Number(r.lineDiscPct ?? 30)
   // Item-wise discounts on the bill (rows billed at another % than the bill's), back onto the screen.
   const lineDiscounts = cleanLineDiscounts(Object.fromEntries(r.lines.filter((l) => l.disc != null).map((l) => [lineDiscKey(l.artNumber, Number(l.mrp)), Number(l.disc)])), lineDiscPct)
   const bill: BillEditInfo = {
     orderId, orderNumber: r.orderNumber, billNo: r.billNo, billDate: r.billDate, retailerId: r.retailerId,
     shopkeeperName: walkIn ? walkIn.name : r.shopkeeperName, shopkeeperPhone: walkIn ? (walkIn.phone || null) : r.shopkeeperPhone, shopkeeperAddress: walkIn ? null : r.shopkeeperAddress,
-    taxType: r.taxType, lineDiscPct, pickerId: r.pickerId, walkIn, bundles: r.totalBundles == null ? null : Number(r.totalBundles), cartons: r.totalCartons == null ? null : Number(r.totalCartons),
+    taxType: r.taxType, lineDiscPct, pickerId: r.pickerId, helpers: r.helpers.map((x) => ({ pickerId: x.pickerId, pairs: Number(x.pairs) })), walkIn, bundles: r.totalBundles == null ? null : Number(r.totalBundles), cartons: r.totalCartons == null ? null : Number(r.totalCartons),
     rates: { discountPct: Number(r.discountPct ?? 0), cgstPct: Number(r.cgstPct ?? 0), sgstPct: Number(r.sgstPct ?? 0), igstPct: Number(r.igstPct ?? 0) },
   }
 
@@ -161,6 +176,8 @@ export interface AdminEditInput {
   taxType?: TaxType
   rates?: BillRates
   pickerId?: string
+  /** Helpers and their pairs; absent leaves them as they are, [] takes them all off. */
+  helpers?: PickerHelper[]
   overrideCredit?: boolean
   /** Total bundles on the bill; null clears it, absent leaves it as it is. */
   bundles?: number | null
@@ -288,6 +305,7 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
     // Each row at its own discount (item-wise, owner 2 Dec 2026), else the bill's.
     const lines = rebuilt.map((l) => ({ ...l, disc: h.lineDiscounts[lineDiscKey(l.artNumber, l.mrp)] ?? h.lineDiscPct }))
     if (!lines.length) throw new Error('Every item would be off this bill. Cancel the bill instead.')
+    const helpers = input.helpers === undefined ? null : cleanHelpers(input.helpers, pickerId, lines.reduce((t, l) => t + l.qty, 0))
     const handBefore = handRemainder(cur.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty) })), cur.boxes.map((b) => ({ ...b, mrp: b.mrp == null ? null : Number(b.mrp) })))
       .reduce((t, l) => t + l.qty, 0)
     const handAfter = h.manualLines.reduce((t, m) => t + Math.max(0, Math.floor(Number(m.qty) || 0)), 0)
@@ -323,6 +341,7 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
       ...(input.cartons === undefined ? {} : { totalCartons: cleanCartons(input.cartons) }),
     }
     await tx.update(orders).set({ retailerId: newRetailerId, pickerId, ...shop, ...bundles, updatedAt: sql`now()` }).where(eq(orders.id, orderId))
+    if (helpers) await saveHelpers(tx, orderId, helpers, { replace: true })
     const savedRates: BillRates = { discountPct: Number(cur.discountPct), cgstPct: Number(cur.cgstPct), sgstPct: Number(cur.sgstPct), igstPct: Number(cur.igstPct) }
     const bill = await freezeSaleBill(tx, actor, { orderId, source: cur.source, lines, lineDiscPct: h.lineDiscPct, party, billDate: cur.billDate, rates: input.rates ?? savedRates })
 
@@ -351,7 +370,7 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
       actor, action: 'bill.edited', entityType: 'order', entityId: orderId,
       before: { billNo: cur.billNo, grandTotalPaise: Number(cur.grandTotalPaise), retailerId: cur.retailerId, taxType: cur.taxType, handPairs: handBefore },
       after: { billNo: bill.billNo, grandTotalPaise: bill.totals.grandTotalPaise, retailerId: bill.retailerId, taxType: bill.taxType, handPairs: handAfter,
-        added: added.length, removed: removeKeys.length, stock, reattachedPaise, draftId, admin: true },
+        added: added.length, removed: removeKeys.length, stock, reattachedPaise, draftId, admin: true, pickerId, ...(helpers ? { helpers } : {}) },
       reason: note,
     })
     return {

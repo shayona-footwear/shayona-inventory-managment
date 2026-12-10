@@ -31,7 +31,8 @@ import { readBoxLabel } from '@/lib/billing/box-label'
 import { DialogKeys } from '@/components/dialog-keys'
 import { askConfirm } from '@/components/confirm-dialog'
 import { BillTypeChoice } from '@/components/bill-type-choice'
-import { DEFAULT_BILL_RATES, computeBillTotals, lineDiscKey, ratePaise, ratesBp, toBp, type BillRates, type TaxType } from '@/lib/billing/bill-totals'
+import { billStartFor } from '@/lib/orders/bill-as'
+import { DEFAULT_BILL_RATES, computeBillTotals, lineDiscKey, receivedProblem, withReceived, ratePaise, ratesBp, toBp, type BillRates, type TaxType } from '@/lib/billing/bill-totals'
 import { MAX_BUNDLES, MAX_CARTONS, cleanBundles, cleanCartons } from '@/lib/billing/bundles'
 import { BillRatesFields, resolveRates, type RateEdits } from '@/components/bill-rates-fields'
 import { CreditNote, useCreditStatus } from '@/components/payments/credit-note'
@@ -343,6 +344,10 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const [selectedVendor, setSelectedVendor] = useState<BillingVendor | null>(null)
   // Direct Billing: who picked the goods (kept on this screen only; chosen again for a resumed draft).
   const [pickedBy, setPickedBy] = useState('')
+  // Helpers when two or more people picked one bill (owner, 10 Dec 2026): each with the pairs written on
+  // his boxes; the main picker (Picked by) gets the rest (lib/orders/picker-splits.ts).
+  const [helpers, setHelpers] = useState<{ pickerId: string; pairs: string }[]>([])
+  const helperPairs = helpers.reduce((t, h) => t + (Number(h.pairs) > 0 ? Math.floor(Number(h.pairs)) : 0), 0)
   // Total bundles (optional, owner 4 Dec 2026): saved on the bill, printed big for the tempo driver.
   // Kept on this screen only, like Picked by (not on the draft).
   const [bundles, setBundles] = useState('')
@@ -376,6 +381,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const [walkPhone, setWalkPhone] = useState('')
   const [walkPaid, setWalkPaid] = useState<'cash' | 'upi' | ''>('')
   const [walkDisc, setWalkDisc] = useState('0')
+  // Round amount the walk-in customer paid (owner, 10 Dec 2026): becomes the bill total; empty = as worked out.
+  const [walkRecv, setWalkRecv] = useState('')
   function chooseVendor(v: BillingVendor | null) {
     setSelectedVendor(v)
     setSkQuery(v?.name ?? '')
@@ -384,7 +391,12 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   function toggleWalkIn(on: boolean) {
     setWalkIn(on)
     if (on) chooseVendor(null)
-    else { setWalkName(''); setWalkPhone(''); setWalkPaid(''); setWalkDisc('0') }
+    else { setWalkName(''); setWalkPhone(''); setWalkPaid(''); setWalkDisc('0'); setWalkRecv('') }
+    // ⚡ An order billed as walk-in (a Cash order, owner 10 Dec 2026): its name and phone, paid cash;
+    // back off walk-in → the order's party again.
+    const o = orderRef.current?.order
+    if (o && on) { setWalkName(o.shopkeeperName); setWalkPhone(o.shopkeeperPhone ?? ''); setWalkPaid('cash') }
+    if (o && !on) chooseVendor(vendorOfOrder(o))
   }
 
   const skResults = useMemo<BillingVendor[]>(() => {
@@ -442,26 +454,32 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     }
   }
   const [orderError, setOrderError] = useState('')
-  const orderVendor = useMemo<BillingVendor | null>(() => order ? {
-    id: order.order.retailerId ?? `order-${order.order.id}`, name: order.order.shopkeeperName, code: null,
-    phone: order.order.shopkeeperPhone, address: order.order.shopkeeperAddress, taxType: order.order.taxType ?? 'intra_state',
-  } : null, [order])
+  function vendorOfOrder(o: OrderForDirectBill['order']): BillingVendor {
+    return {
+      id: o.retailerId ?? `order-${o.id}`, name: o.shopkeeperName, code: null,
+      phone: o.shopkeeperPhone, address: o.shopkeeperAddress, taxType: o.taxType ?? 'intra_state',
+    }
+  }
+  const orderVendor = useMemo<BillingVendor | null>(() => order ? vendorOfOrder(order.order) : null, [order])
   useEffect(() => {
     if (orderId == null) return
     let live = true
     openDirectBillForOrder(orderId).then((r) => {
       if (!live) return
       setOrder(r)
+      orderRef.current = r
       draftIdRef.current = r.draftId
       draftPromiseRef.current = Promise.resolve(r.draftId)
       setDraftId(r.draftId)
       applyDraft(r.draft, false)
-      chooseVendor({
-        id: r.order.retailerId ?? `order-${r.order.id}`, name: r.order.shopkeeperName, code: null,
-        phone: r.order.shopkeeperPhone, address: r.order.shopkeeperAddress, taxType: r.order.taxType ?? 'intra_state',
-      })
+      // The bill opens as the order is marked (owner, 10 Dec 2026; lib/orders/bill-as.ts): Shayona = the
+      // party's GST type, Sai = without GST, Cash = walk-in. The biller can still change it.
+      const start = billStartFor(r.order.billAs, r.order.taxType)
+      if (start.walkIn) toggleWalkIn(true)
+      else { chooseVendor(vendorOfOrder(r.order)); setTaxType(start.taxType) }
       // The biller names who picked it from the box (owner, 7 Dec 2026): no picker carried from the order.
       setPickedBy('')
+      setHelpers([])
       if (r.draft.scans.length) showSuccess(`Carried on: ${r.draft.scans.length} box(es) already scanned for this order`)
     }).catch((e) => { if (live) setOrderError(errMsg(e)) })
     return () => { live = false }
@@ -492,6 +510,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       if (b.walkIn) {
         toggleWalkIn(true)
         setWalkName(b.walkIn.name); setWalkPhone(b.walkIn.phone); setWalkPaid(b.walkIn.paidMode); setWalkDisc(String(b.walkIn.discountPct))
+        setWalkRecv(b.walkIn.receivedRupees == null ? '' : String(b.walkIn.receivedRupees))
       } else {
         // An edit left open may already have another party chosen (saved on its draft).
         const moved = r.resumed && r.draft.shopkeeperName && r.draft.shopkeeperName !== b.shopkeeperName ? safeVendors.find((v) => v.name === r.draft.shopkeeperName) : undefined
@@ -502,6 +521,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       // The bill's own discount and GST rates (kept, whatever the Master defaults are now).
       setRateEdits({ discountPct: String(b.rates.discountPct), cgstPct: String(b.rates.cgstPct), sgstPct: String(b.rates.sgstPct), igstPct: String(b.rates.igstPct) })
       setPickedBy(b.pickerId ?? '')
+      setHelpers(b.helpers.map((x) => ({ pickerId: x.pickerId, pairs: String(x.pairs) })))
       setBundles(b.bundles ? String(b.bundles) : '')
       setCartons(b.cartons ? String(b.cartons) : '')
       showSuccess(r.resumed && r.draft.scans.length
@@ -603,6 +623,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     // An order keeps its retailer; the picker is always chosen on the bill (7 Dec 2026).
     if (forOrder) { chooseVendor(orderVendor); setPickedBy('') }
     else { chooseVendor(null); setPickedBy('') }
+    setHelpers([])
     setBundles('')
     setCartons('')
     setMatchOrderId(null)
@@ -1026,6 +1047,16 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     // Build MrpLine[] from billLines (each BillLine already has artNumber + mrp + qty)
     const lines = billLines.map(l => ({ artNumber: l.artNumber, mrp: l.mrp, qty: l.qty, disc: rowDisc(l) }))
 
+    // Helpers (two or more pickers): checked here too, so the biller hears it before saving.
+    const helpersOut = helpers.map(h => ({ pickerId: h.pickerId, pairs: Math.floor(Number(h.pairs)) }))
+    if (directBill && helpersOut.length) {
+      if (!pickedBy) { showError('Choose the main picker first (Picked by).'); return }
+      if (helpersOut.some(h => !h.pickerId)) { showError('Choose who helped, or take the helper off.'); return }
+      if (helpersOut.some(h => !(h.pairs > 0))) { showError('Type the pairs each helper picked.'); return }
+      const billPairs = billLines.reduce((t, l) => t + l.qty, 0)
+      if (helperPairs >= billPairs) { showError(`Helpers have ${helperPairs} pairs but the bill has ${billPairs}. The main picker must keep some.`); return }
+    }
+
     // Admin Edit bill: everything on the screen goes onto the bill (same date) in one save.
     if (isEdit) {
       if (pendingScans > 0) { showWarning('Still saving scans — try again in a moment.'); return }
@@ -1035,8 +1066,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         const remove = removedOnBillRef.current
         const retailerId = selectedVendor && !/^(bill|draft|order)-/.test(selectedVendor.id) ? selectedVendor.id : undefined
         const res = await saveAdminBillEditor(id, draftHeader(), walkIn
-          ? { pickerId: pickedBy, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum }, remove, bundles: bundlesNum, cartons: cartonsNum }
-          : { pickerId: pickedBy, retailerId, taxType, rates: rated.rates, overrideCredit: allowHeld, remove, bundles: bundlesNum, cartons: cartonsNum })
+          ? { pickerId: pickedBy, helpers: helpersOut, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum, receivedRupees: walkRecvUse }, remove, bundles: bundlesNum, cartons: cartonsNum }
+          : { pickerId: pickedBy, helpers: helpersOut, retailerId, taxType, rates: rated.rates, overrideCredit: allowHeld, remove, bundles: bundlesNum, cartons: cartonsNum })
         onBillEdited?.(res)
       } catch (e) {
         showError(`Not saved: ${errMsg(e)} Your changes are still on this screen.`)
@@ -1069,8 +1100,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         const id = await ensureDraft()
         const header = draftHeader()
         const res = await generateDirectBillFromDraft(id, header, walkIn
-          ? { pickerId: pickedBy, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum }, bundles: bundlesNum, cartons: cartonsNum }
-          : { pickerId: pickedBy, taxType, ...(rated.changed ? { rates: rated.rates } : {}), overrideCredit: allowHeld, bundles: bundlesNum, cartons: cartonsNum, matchOrderId: matchOn })
+          ? { pickerId: pickedBy, helpers: helpersOut, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum, receivedRupees: walkRecvUse }, bundles: bundlesNum, cartons: cartonsNum }
+          : { pickerId: pickedBy, helpers: helpersOut, taxType, ...(rated.changed ? { rates: rated.rates } : {}), overrideCredit: allowHeld, bundles: bundlesNum, cartons: cartonsNum, matchOrderId: matchOn })
         onBillGenerated(walkIn
           ? { ...res, shopkeeperName: walkName.trim(), shopkeeperPhone: walkPhone.trim() || null, shopkeeperAddress: null }
           : { ...res, shopkeeperName: header.shopkeeperName, shopkeeperPhone: header.shopkeeperPhone, shopkeeperAddress: header.shopkeeperAddress })
@@ -1252,10 +1283,14 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const walkDiscOk = walkDisc.trim() !== '' && Number.isFinite(walkDiscNum) && walkDiscNum >= 0 && walkDiscNum <= 100
   const billTax: TaxType = walkIn ? 'untaxed' : taxType
   const rated = resolveRates(taxType, rateDefaults, rateEdits)
-  const amounts = amountsFromTotals(
-    computeBillTotals(discountedLines, LINE_DISC_PCT, billTax, walkIn ? { discountBp: toBp(walkDiscOk ? walkDiscNum : 0) } : ratesBp(rated.rates)),
-    billTax, walkIn,
-  )
+  const workedTotals = computeBillTotals(discountedLines, LINE_DISC_PCT, billTax, walkIn ? { discountBp: toBp(walkDiscOk ? walkDiscNum : 0) } : ratesBp(rated.rates))
+  // Amount received (walk-in): whole rupees; the bill total becomes it when it fits (same check as the server).
+  const walkRecvNum = walkIn && walkRecv.trim() !== '' ? Number(walkRecv) : null
+  const walkRecvWhy = walkRecvNum == null ? null
+    : !Number.isInteger(walkRecvNum) || walkRecvNum <= 0 ? 'Amount received must be whole rupees.'
+    : workedTotals.netPaise > 0 ? receivedProblem(workedTotals, walkRecvNum * 100) : null
+  const walkRecvUse = walkRecvNum != null && !walkRecvWhy && workedTotals.netPaise > 0 ? walkRecvNum : null
+  const amounts = amountsFromTotals(walkRecvUse != null ? withReceived(workedTotals, walkRecvUse * 100) : workedTotals, billTax, walkIn)
   const totalRows = billTotalRows(amounts)
 
   const otherDrafts = drafts.filter(d => d.id !== draftId)
@@ -1288,7 +1323,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const creditApplies = !isEdit || (selectedVendor?.id ?? null) !== (editInfo?.retailerId ?? null)
   const partyHint = isEdit && !editInfo ? (editError || 'Loading the bill…')
     : walkIn
-    ? (!walkName.trim() ? 'Type the customer\'s name.' : !walkPaid ? 'Choose how the customer paid: cash or UPI.' : !walkDiscOk ? 'Bill discount must be 0 to 100 %.' : '')
+    ? (!walkName.trim() ? 'Type the customer\'s name.' : !walkPaid ? 'Choose how the customer paid: cash or UPI.' : !walkDiscOk ? 'Bill discount must be 0 to 100 %.' : walkRecvWhy ?? '')
     : forOrder && !order ? (orderError || 'Loading the order…')
     : forOrder && !order?.order.retailerId ? `"${order?.order.shopkeeperName}" is not in the retailer master. Add the party in Master → Retailers, then bill.`
     : (!selectedVendor ? 'Choose the retailer to generate the bill.'
@@ -1422,22 +1457,30 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
               </div>
             )}
 
-            {directBill && !forOrder && (
+            {/* ⚡ Order too (owner, 10 Dec 2026): a Cash order opens as walk-in; the biller can switch either way. */}
+            {directBill && (!forOrder || !!order) && (
               <button type="button" aria-pressed={walkIn} onClick={() => toggleWalkIn(!walkIn)}
-                title="Walk-in customer: name only, without GST, pays now"
+                title={forOrder ? 'Cash walk-in bill: paid now, not on the party ledger' : 'Walk-in customer: name only, without GST, pays now'}
                 className={`h-12 shrink-0 rounded-xl border px-3 text-sm font-semibold ${walkIn ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-200' : 'border-border hover:bg-muted'}`}>
                 {walkIn ? '✓ Walk-in' : 'Walk-in'}
               </button>
             )}
 
             {directBill && (
-              <div className="min-w-0 flex-[0_1_200px]">
+              <div className="flex min-w-0 flex-[0_1_250px] gap-1.5">
                 <label htmlFor="picked-by" className="sr-only">Picked by</label>
-                <select id="picked-by" value={pickedBy} onChange={e => { setPickedBy(e.target.value); focusScan() }} required
-                  className={`h-12 w-full rounded-xl border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring ${pickedBy ? 'border-border' : 'border-amber-400 text-muted-foreground'}`}>
+                <select id="picked-by" value={pickedBy} onChange={e => { const v = e.target.value; setPickedBy(v); setHelpers(hs => hs.filter(h => h.pickerId !== v)); focusScan() }} required
+                  className={`h-12 min-w-0 flex-1 rounded-xl border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring ${pickedBy ? 'border-border' : 'border-amber-400 text-muted-foreground'}`}>
                   <option value="">Picked by — choose</option>
                   {pickers.map(p => <option key={p.id} value={p.id}>{p.name ?? p.id}</option>)}
                 </select>
+                {pickedBy && helpers.length < 5 && (
+                  <button type="button" onClick={() => setHelpers(hs => [...hs, { pickerId: '', pairs: '' }])}
+                    title="Another picker helped: add him with the pairs he picked"
+                    className="h-12 shrink-0 rounded-xl border border-dashed border-border px-2.5 text-xs font-semibold hover:bg-muted">
+                    + Helper
+                  </button>
+                )}
               </div>
             )}
 
@@ -1485,6 +1528,42 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
               )}
             </div>
           </div>
+
+          {directBill && helpers.length > 0 && (() => {
+            const billPairs = billLines.reduce((t, l) => t + l.qty, 0)
+            const mainLeft = billPairs - helperPairs
+            const mainName = pickers.find(p => p.id === pickedBy)?.name ?? 'Main picker'
+            return (
+              <div className="mt-2 rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 dark:border-sky-800 dark:bg-sky-950/40">
+                <p className="text-xs font-semibold text-sky-900 dark:text-sky-200">More than one picker: type the pairs each helper wrote on his boxes</p>
+                <div className="mt-1.5 flex flex-col gap-1.5">
+                  {helpers.map((h, i) => (
+                    <div key={i} className="flex flex-wrap items-center gap-1.5">
+                      <label htmlFor={`helper-${i}`} className="sr-only">Helper {i + 1}</label>
+                      <select id={`helper-${i}`} value={h.pickerId}
+                        onChange={e => { const v = e.target.value; setHelpers(hs => hs.map((x, j) => j === i ? { ...x, pickerId: v } : x)) }}
+                        className={`h-10 min-w-0 flex-[1_1_160px] rounded-lg border bg-background px-2 text-sm ${h.pickerId ? 'border-border' : 'border-amber-400 text-muted-foreground'}`}>
+                        <option value="">Helper — choose</option>
+                        {pickers.filter(p => p.id !== pickedBy && (p.id === h.pickerId || !helpers.some(x => x.pickerId === p.id))).map(p => <option key={p.id} value={p.id}>{p.name ?? p.id}</option>)}
+                      </select>
+                      <label htmlFor={`helper-pairs-${i}`} className="sr-only">Pairs picked by helper {i + 1}</label>
+                      <input id={`helper-pairs-${i}`} type="number" inputMode="numeric" min={1} step={1} placeholder="Pairs" value={h.pairs}
+                        onChange={e => { const v = e.target.value; setHelpers(hs => hs.map((x, j) => j === i ? { ...x, pairs: v } : x)) }}
+                        className={`h-10 w-24 rounded-lg border bg-background px-2 text-right text-sm tabular-nums ${Number(h.pairs) > 0 ? 'border-border' : 'border-amber-400'}`} />
+                      <span className="text-xs text-muted-foreground">pairs</span>
+                      <button type="button" onClick={() => setHelpers(hs => hs.filter((_, j) => j !== i))} aria-label={`Take helper ${i + 1} off`}
+                        className="h-10 w-10 rounded-lg border border-border text-sm hover:bg-muted">×</button>
+                    </div>
+                  ))}
+                </div>
+                <p className={`mt-1.5 text-xs font-semibold ${mainLeft > 0 ? 'text-sky-900 dark:text-sky-200' : 'text-red-700 dark:text-red-400'}`}>
+                  {mainLeft > 0
+                    ? `${mainName} gets the rest: ${mainLeft} of ${billPairs} pairs`
+                    : `Helpers have ${helperPairs} pairs but the bill has ${billPairs}. ${mainName} must keep some.`}
+                </p>
+              </div>
+            )
+          })()}
 
           {lastResult && (
             <div className={`mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2 ${TONE[lastResult.tone]}`} role="status" aria-live="polite">
@@ -1642,7 +1721,9 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
             </div>
             {directBill && (walkIn ? (
               <div className="mb-3 space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-2.5 dark:border-amber-800 dark:bg-amber-950/30">
-                <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">Walk-in · without GST · paid now</p>
+                <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                  {forOrder ? `Cash walk-in for ${order?.order.orderNumber ?? 'the order'} · without GST · paid now · not on the party ledger` : 'Walk-in · without GST · paid now'}
+                </p>
                 <div className="flex items-center gap-2">
                   <div role="radiogroup" aria-label="Paid by" className="flex flex-1 gap-1">
                     {(['cash', 'upi'] as const).map(m => (
@@ -1658,6 +1739,15 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                       className={`h-8 w-14 rounded-lg border bg-background px-1 text-center text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring ${walkDiscOk ? 'border-input' : 'border-red-500'}`} />
                   </label>
                 </div>
+                <label className="flex items-center justify-between gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200"
+                  title="The round amount the customer paid. The bill total becomes this amount; the difference shows as Round off.">
+                  Amount received ₹
+                  <input type="number" inputMode="numeric" min="1" step="1" placeholder={String(Math.floor((workedTotals.netPaise + 50) / 100))}
+                    value={walkRecv} onChange={e => setWalkRecv(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                    aria-label="Amount received"
+                    className={`h-9 w-28 rounded-lg border bg-background px-2 text-right text-base font-bold tabular-nums text-foreground focus:outline-none focus:ring-2 focus:ring-ring ${walkRecvWhy ? 'border-red-500' : 'border-input'}`} />
+                </label>
+                {walkRecvWhy && <p className="text-xs text-red-600 dark:text-red-400">{walkRecvWhy}</p>}
               </div>
             ) : (
               <div className="mb-3">

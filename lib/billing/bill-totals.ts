@@ -181,3 +181,29 @@ export function computeBillTotals(
     netPaise, roundOffPaise: grandTotalPaise - netPaise, grandTotalPaise,
   }
 }
+
+/** Walk-in "Amount received" may round the bill down by at most this share (bigger cuts: Bill disc %). */
+export const MAX_RECEIVED_CUT_BP = 1000
+
+/**
+ * Why an amount received cannot be the bill total, or null when it can. Whole rupees, more than 0,
+ * not above the bill, at most 10 % below it.
+ */
+export function receivedProblem(t: BillTotalsPaise, receivedPaise: number): string | null {
+  if (!Number.isInteger(receivedPaise) || receivedPaise <= 0 || receivedPaise % 100 !== 0) return 'Amount received must be whole rupees.'
+  const bill = Math.floor((t.netPaise + 50) / 100) * 100
+  if (receivedPaise > bill) return `Amount received is more than the bill (₹${bill / 100}). Give the change back; the bill stays ₹${bill / 100}.`
+  if ((bill - receivedPaise) * 10000 > bill * MAX_RECEIVED_CUT_BP) return `Amount received is more than 10 % below the bill (₹${bill / 100}). Check the amount, or give a Bill disc %.`
+  return null
+}
+
+/**
+ * Walk-in customer paid a round amount (owner, 10 Dec 2026): the bill total becomes the amount
+ * received and the gap is the round off. Throws when receivedProblem says no.
+ */
+export function withReceived(t: BillTotalsPaise, receivedPaise: number | null | undefined): BillTotalsPaise {
+  if (receivedPaise == null) return t
+  const why = receivedProblem(t, receivedPaise)
+  if (why) throw new Error(why)
+  return { ...t, roundOffPaise: receivedPaise - t.netPaise, grandTotalPaise: receivedPaise }
+}
