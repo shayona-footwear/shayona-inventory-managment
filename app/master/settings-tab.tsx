@@ -1,8 +1,8 @@
 'use client'
 
-// Master → Settings (admin; owner 10 Dec 2026): the office PC's WhatsApp (status, Link again with
+// Master → Settings (admin; owner 10 Dec 2026): WhatsApp on the sender laptop (status, Link again with
 // its QR shown here), where receipts go (test or parties), WhatsApp sending hours and daily limit,
-// and the Gmail that sends bills and wakes the office PC. lib/settings/messages.ts.
+// and the Gmail that sends bills and wakes the WhatsApp laptop. lib/settings/messages.ts.
 // Reads: 1 query on open; while a link is under way, 1 query every 5 s for at most 3 minutes.
 
 import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
@@ -40,7 +40,7 @@ export function SettingsTab() {
       <div className="space-y-4">
         <BillEmailSettings />
         <p className="px-1 text-xs text-muted-foreground">
-          The office PC watches this Gmail for new receipts. After a change it moves to the new Gmail by itself within a minute.
+          The WhatsApp laptop watches this Gmail for new receipts. After a change it moves to the new Gmail by itself within a minute.
         </p>
       </div>
     </div>
@@ -56,7 +56,8 @@ function WhatsAppCard({ page, reload }: { page: MessagesPage; reload: () => Prom
   const st = page.status
 
   // A link asked for but not yet answered by the laptop, or a QR on show: keep asking (5 s, ≤ 3 min).
-  const awaitingPc = Boolean(page.linkRequestedAt && (!st || st.linkRequestedAt !== page.linkRequestedAt))
+  // Answered = the PC reported this request, or anything at all after it (e.g. it was off, then linked by its own QR).
+  const awaitingPc = Boolean(page.linkRequestedAt && (!st || (st.linkRequestedAt !== page.linkRequestedAt && (!st.at || st.at < page.linkRequestedAt))))
   const linking = st?.state === 'linking'
   const live = awaitingPc || linking
   useEffect(() => {
@@ -79,7 +80,7 @@ function WhatsAppCard({ page, reload }: { page: MessagesPage; reload: () => Prom
   const linkAgain = async () => {
     const connected = st?.state === 'connected'
     if (connected && !(await askConfirm({
-      message: `WhatsApp is linked to ${phoneText(st.phone)}. The office PC will log it out and show a new QR here to scan. Receipts wait until it is linked again.`,
+      message: `WhatsApp is linked to ${phoneText(st.phone)}. The WhatsApp laptop will log it out and show a new QR here to scan. Receipts wait until it is linked again.`,
       confirmLabel: 'Log out and link again', destructive: true,
     }))) return
     start(async () => {
@@ -104,11 +105,11 @@ function WhatsAppCard({ page, reload }: { page: MessagesPage; reload: () => Prom
   return (
     <section className="space-y-3 rounded-xl border border-border bg-card p-4" aria-labelledby="wa-h">
       <div className="flex items-center gap-2">
-        <h3 id="wa-h" className="flex-1 text-sm font-semibold">WhatsApp (office PC)</h3>
+        <h3 id="wa-h" className="flex-1 text-sm font-semibold">WhatsApp (sender laptop)</h3>
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${badge.cls}`}>{badge.label}</span>
       </div>
       {!page.whatsappOn ? (
-        <p className="text-xs text-muted-foreground">WhatsApp receipts are not switched on for this site yet (the office PC&apos;s secret is not set).</p>
+        <p className="text-xs text-muted-foreground">WhatsApp receipts are not switched on for this site yet (the WhatsApp laptop&apos;s secret is not set).</p>
       ) : (
         <>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
@@ -120,12 +121,12 @@ function WhatsAppCard({ page, reload }: { page: MessagesPage; reload: () => Prom
               {linking && 'Waiting for the QR to be scanned'}
               {st?.state === 'logged_out' && 'Logged out — press Link again'}
               {st?.state === 'link_expired' && 'The QR was not scanned in time — press Link again'}
-              {!st && 'The office PC has not reported yet'}
+              {!st && 'The WhatsApp laptop has not reported yet'}
             </dd>
             <dt className="text-muted-foreground">Waiting</dt>
             <dd className={stale ? 'font-semibold text-amber-700 dark:text-amber-400' : ''}>
               {page.waiting === 0 ? 'Nothing waiting' : `${page.waiting} receipt${page.waiting === 1 ? '' : 's'} since ${when(page.oldestWaiting)}`}
-              {stale && ' — is the office PC on and online?'}
+              {stale && ' — is the WhatsApp laptop on and online?'}
             </dd>
             <dt className="text-muted-foreground">Last sent</dt>
             <dd>{page.lastSent ? when(page.lastSent) : '—'}</dd>
@@ -137,12 +138,12 @@ function WhatsAppCard({ page, reload }: { page: MessagesPage; reload: () => Prom
               <p className="text-xs text-blue-900 dark:text-blue-200">On the shop phone: WhatsApp → <b>Linked devices</b> → <b>Link a device</b>, then scan. The QR changes every ~20 seconds; this picture follows it.</p>
             </div>
           )}
-          {awaitingPc && !noAnswer && <p role="status" className="text-xs text-muted-foreground">Asked the office PC… the QR appears here in a few seconds.</p>}
-          {noAnswer && <p role="alert" className="rounded-lg bg-amber-500/15 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">The office PC has not answered. Check that it is switched on and online — it answers as soon as it is.</p>}
+          {awaitingPc && !noAnswer && <p role="status" className="text-xs text-muted-foreground">Asked the WhatsApp laptop… the QR appears here in a few seconds.</p>}
+          {noAnswer && <p role="alert" className="rounded-lg bg-amber-500/15 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">The WhatsApp laptop has not answered. Check that it is switched on and online — it answers as soon as it is.</p>}
 
           <button type="button" onClick={linkAgain} disabled={busy || linking}
             className="w-full rounded-lg border border-border px-4 py-2.5 text-sm font-semibold hover:bg-muted disabled:opacity-50">
-            {busy ? 'Asking the office PC…' : st?.state === 'connected' ? 'Link again (another phone or after a problem)' : 'Link WhatsApp'}
+            {busy ? 'Asking the WhatsApp laptop…' : st?.state === 'connected' ? 'Link again (another phone or after a problem)' : 'Link WhatsApp'}
           </button>
         </>
       )}
@@ -171,7 +172,7 @@ function MessagesForm({ page, onSaved }: { page: MessagesPage; onSaved: (s: Mess
         const r = await saveMessagesSettingsAction(s)
         if (!r.ok) { setMsg({ ok: false, text: r.error }); return }
         setS(r.settings); onSaved(r.settings)
-        setMsg({ ok: true, text: 'Saved. The office PC uses the new hours and limit from its next message.' })
+        setMsg({ ok: true, text: 'Saved. The WhatsApp laptop uses the new hours and limit from its next message.' })
       } catch { setMsg({ ok: false, text: OFFLINE }) }
     })
   }

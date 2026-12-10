@@ -26,7 +26,7 @@ const MSG: Record<MessageStatus, { label: string; cls: string }> = {
   no_address: { label: 'No email', cls: 'text-amber-700 dark:text-amber-400' },
 }
 const WA: Record<MessageStatus, { label: string; cls: string }> = {
-  queued: { label: 'Waiting for the office PC', cls: 'text-muted-foreground' },
+  queued: { label: 'Waiting for the WhatsApp laptop', cls: 'text-muted-foreground' },
   sent: MSG.sent,
   failed: MSG.failed,
   no_address: { label: 'No mobile number', cls: 'text-amber-700 dark:text-amber-400' },

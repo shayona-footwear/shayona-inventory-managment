@@ -68,6 +68,8 @@ const state = {
   gmail: process.env.GMAIL_USER ? { user: process.env.GMAIL_USER, password: (process.env.GMAIL_APP_PASSWORD ?? '').replace(/\s+/g, ''), gmailAt: '' } : null,
   /** The last Link again this PC acted on. */
   linkHandledAt: '',
+  /** When a QR was last scanned here (ISO): a Link again asked before that is already done. */
+  linkedAt: '',
 }
 try { Object.assign(state, JSON.parse(fs.readFileSync(stateFile, 'utf8'))) } catch { /* first run */ }
 // For a test run, SEND_FROM / SEND_TO in the environment win over what the app said.
@@ -181,6 +183,7 @@ async function connectWhatsApp() {
     }
     if (connection === 'open') {
       connected = true
+      if (linkUntil) { state.linkedAt = new Date().toISOString(); saveState() } // just scanned
       linkUntil = 0
       ownJid = jidNormalizedUser(s.user?.id)
       try { fs.unlinkSync(file('qr.png')) } catch { /* none */ }
@@ -263,7 +266,16 @@ async function applyConfig(c) {
     scheduleMorning()
   }
   if (c.gmailAt && c.gmailAt !== state.gmail?.gmailAt) await loadGmail('the Gmail changed in the app')
-  if (c.linkRequestedAt && c.linkRequestedAt !== state.linkHandledAt) await startLink(c.linkRequestedAt)
+  if (c.linkRequestedAt && c.linkRequestedAt !== state.linkHandledAt) {
+    if (state.linkedAt && c.linkRequestedAt <= state.linkedAt) {
+      // Asked before the last scan (e.g. pressed while this PC was off, then linked here): already done.
+      state.linkHandledAt = c.linkRequestedAt
+      saveState()
+      if (connected) await postStatus({ state: 'connected', phone: ownJid.split('@')[0] })
+    } else {
+      await startLink(c.linkRequestedAt)
+    }
+  }
 }
 
 /** The app's bill-email Gmail (Master → Settings); watch it from now on. */
