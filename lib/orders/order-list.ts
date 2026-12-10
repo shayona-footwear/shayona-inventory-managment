@@ -9,6 +9,7 @@
 import { and, desc, eq, sql, type SQL } from 'drizzle-orm'
 import { orders, user } from '@/lib/db/schema'
 import type { DbOrTx } from '@/lib/db/types'
+import type { BillAs } from './bill-as'
 
 export const RECENT_LIMIT = 2000
 export const OLDER_PAGE = 100
@@ -26,9 +27,10 @@ const COLUMNS = {
   orderedAt: orders.orderedAt,
   updatedAt: orders.updatedAt,
   salesmanName: user.name,
+  billAs: orders.billAs,
 }
 
-export type OrderListRow = { id: number; orderNumber: string; shopkeeperName: string; shopkeeperAddress: string | null; status: string; notes: string | null; orderedAt: Date; updatedAt: Date; salesmanName: string | null }
+export type OrderListRow = { id: number; orderNumber: string; shopkeeperName: string; shopkeeperAddress: string | null; status: string; notes: string | null; orderedAt: Date; updatedAt: Date; salesmanName: string | null; billAs: BillAs }
 
 const scoped = (scope: OrderScope): SQL | undefined => ('salesmanId' in scope ? eq(orders.salesmanId, scope.salesmanId) : undefined)
 

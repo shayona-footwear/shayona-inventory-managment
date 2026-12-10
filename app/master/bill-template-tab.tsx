@@ -8,7 +8,6 @@ import { useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { getBillTemplate, saveBillTemplate } from '@/app/actions/bill-template'
 import { buildInvoiceHtml, type PageSize } from '@/lib/bill-html'
 import { DEFAULT_BILL_TEMPLATE, checkBillTemplate, type BillTemplate } from '@/lib/bill-template'
-import { BillEmailSettings } from '@/components/master/bill-email-settings'
 import { askConfirm } from '@/components/confirm-dialog'
 
 const SAMPLE = {
@@ -152,7 +151,7 @@ export function BillTemplateTab() {
         <BillNumberSettings series="sale_bill_untaxed" />
         <BillNumberSettings series="sale_bill_walkin" />
         <BillNumberSettings series="credit_note" />
-        <BillEmailSettings />
+        <p className="rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground">The Gmail that emails bills is now in <a href="/master#settings" className="font-semibold underline">Master → Settings</a>.</p>
       </div>
 
       <div className="space-y-2 lg:sticky lg:top-4">

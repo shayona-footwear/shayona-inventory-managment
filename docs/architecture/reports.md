@@ -30,6 +30,12 @@ his **own** figures on his phone.
 - **Pairs** = `totalQty` on the ACTIVE bill of an order or direct bill; the picker is
   `orders.pickerId` (every bill must name one since 23–27 Nov). Cancelled bills earn nothing; an
   edited bill earns its final pairs; a box returned later on a credit note still counts.
+- **Two or more pickers** (owner, 10 Dec 2026; migration 0037 `order_picker_splits`): on the bill
+  screen "+ Helper" adds a helper with the pairs he wrote on his boxes. Each helper gets his pairs,
+  the main picker (`orders.pickerId`) the rest of `totalQty` (never below 0), so an edited bill still
+  adds up. Divisions are shared in the same proportion; sets stay with the main picker. A shared bill
+  counts once in the Bills total. Rules: `lib/orders/picker-splits.ts`, `billShares` in
+  `lib/reports/pickers.ts`. The old Invoices-tab `billOrder` path still names one picker only.
 - **Pay** = pairs × the rate on the bill's date. The rate is a list of steps in `app_settings`
   (`pickers.commission`: `{ steps: [{ from, paise }] }`, default ₹0.25 from 2000-01-01).
   "Change rate" (admin) adds a step from a chosen date and drops later steps; bills before that date

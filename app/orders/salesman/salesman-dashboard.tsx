@@ -10,7 +10,7 @@ import { cleanArticleNotes, noteFor, noteKey, noteLabel, type ArticleNote, type 
 import { useState, useTransition, useRef, useEffect, useMemo, useId, useCallback, forwardRef, useImperativeHandle, Fragment } from 'react'
 import { useAutoRefresh } from '@/lib/use-auto-refresh'
 import { StatusPill, ChangeTag, fmt, PageHeader, StatButton, SegTabs, SidePanel, isInProgress, type SegTab } from '../_components/shared'
-import { createOrder, updateOrder, cancelOrder, getOlderSalesmanOrders, getSalesmanOrderWithItems, matchOrderToBill } from '@/app/actions/orders'
+import { createOrder, updateOrder, cancelOrder, getOlderSalesmanOrders, getSalesmanOrderWithItems, matchOrderToBill, setOrderBillAs } from '@/app/actions/orders'
 import type { DirectBillCandidate } from '@/lib/billing/order-match'
 import { askConfirm } from '@/components/confirm-dialog'
 import { BillingScannerPage } from '@/components/billing-scanner-page'
@@ -36,6 +36,8 @@ import {
 import { putItem, removeItem, uuid, type OutboxItem } from '@/lib/outbox'
 import { onItemSent, sendItem } from '@/lib/outbox-send'
 import { PhoneOrders } from '@/components/orders/phone-orders'
+import { BillAsBadge, BillAsChoice } from '@/components/bill-as-choice'
+import { cleanBillAs, type BillAs } from '@/lib/orders/bill-as'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -51,6 +53,8 @@ interface ExistingOrder {
   orderedAt: Date
   updatedAt: Date
   salesmanName?: string | null
+  /** Shayona / Sai / Cash (lib/orders/bill-as.ts). */
+  billAs?: BillAs
 }
 
 // Statuses the salesman can still edit or cancel
@@ -1086,6 +1090,9 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
   const [notes, setNotes] = useState('')
   // Per-article notes (owner, 3 Dec 2026: a party wants one MRP, or a mix): lib/orders/article-notes.ts.
   const [articleNotes, setArticleNotes] = useState<ArticleNotes>({})
+  // Shayona / Sai / Cash (owner, 10 Dec 2026): the bill opens in that series.
+  const [billAs, setBillAs] = useState<BillAs>('shayona')
+  const [billAsSaving, setBillAsSaving] = useState(false)
   const [noteOpen, setNoteOpen] = useState<string | null>(null)
   function changeArticleNote(artNumber: string, note: ArticleNote | null) {
     setArticleNotes(prev => {
@@ -1132,6 +1139,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
       lines,
       notes,
       articleNotes,
+      billAs,
     }
     const next = saveDraft(draftKey, draft)
     if (!next) { setDraftStoreFailed(true); return }
@@ -1140,7 +1148,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     setOpenDraftId(draft.id)
     setDraftSavedAt(draft.savedAt)
     setDrafts(next)
-  }, [selectedSk, lines, notes, articleNotes, editingOrderId, draftKey])
+  }, [selectedSk, lines, notes, articleNotes, billAs, editingOrderId, draftKey])
 
   // ── Preloaded catalogue lookup map (artNumber → ArticleDetail) ──
   const artCatalogueMap = useMemo(() => {
@@ -1459,6 +1467,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     clearArticle()
     setLines([]); setNotes('')
     setArticleNotes({}); setNoteOpen(null)
+    setBillAs('shayona')
     setError(''); setSuccess('')
     setEditingLineId(null)
     setEditingOrderId(null)
@@ -1507,6 +1516,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     setLines(d.lines)
     setNotes(d.notes)
     setArticleNotes(d.articleNotes ?? {})
+    setBillAs(cleanBillAs(d.billAs))
     draftIdRef.current = d.id
     setOpenDraftId(d.id)
     setDraftSavedAt(d.savedAt)
@@ -1542,6 +1552,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
         lines: all,
         notes,
         articleNotes,
+        billAs,
       })
       if (!saved) { setDraftStoreFailed(true); setError('Could not save the draft on this phone.'); return }
       setDrafts(saved)
@@ -1598,7 +1609,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
     if (items.length === 0) { setError('All items have zero quantity.'); return }
 
     // Notes of articles no longer on the order are dropped (the server does the same).
-    const payload = { shopkeeperName: selectedSk.name, notes, articleNotes: cleanArticleNotes(articleNotes, all.map(l => l.artNumber)), items, overrideCredit: allowHeld }
+    const payload = { shopkeeperName: selectedSk.name, notes, articleNotes: cleanArticleNotes(articleNotes, all.map(l => l.artNumber)), items, overrideCredit: allowHeld, billAs }
 
     startTransition(async () => {
       try {
@@ -1636,7 +1647,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
             clientId, kind: 'order', savedAt: Date.now(), label: selectedSk.name, summary: `${pairs} pairs`, status: 'waiting',
             payload: { ...payload, clientId, savedBy: userId },
             restore: {
-              id: id ?? uid(), savedAt: Date.now(), notes, articleNotes, lines: all,
+              id: id ?? uid(), savedAt: Date.now(), notes, articleNotes, billAs, lines: all,
               vendor: { id: selectedSk.id, name: selectedSk.name, code: selectedSk.code, phone: selectedSk.phone, address: selectedSk.address },
             } satisfies OrderDraft,
           }
@@ -1720,6 +1731,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
       setSkQuery(o.shopkeeperName)
       setNotes(o.notes ?? '')
       setArticleNotes(cleanArticleNotes(o.articleNotes))
+      setBillAs(cleanBillAs(o.billAs))
       setNoteOpen(null)
       setEditingOrderId(order.id)
       // Close detail panel before showing the edit form
@@ -2055,6 +2067,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                   >
                     <div className="flex items-start justify-between gap-2">
                       <p className="min-w-0 flex-1 truncate font-semibold text-sm text-foreground">{order.shopkeeperName}</p>
+                      <BillAsBadge value={order.billAs} />
                       <StatusPill status={order.status} />
                     </div>
                     <div className="mt-1 flex items-center gap-x-2 gap-y-0.5 flex-wrap text-xs text-muted-foreground">
@@ -2111,7 +2124,7 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <p className="font-semibold text-base text-foreground">{detailOrder.shopkeeperName}</p>
-                  <p className="font-mono text-xs text-muted-foreground mt-0.5">{detailOrder.orderNumber}</p>
+                  <p className="flex items-center gap-2 font-mono text-xs text-muted-foreground mt-0.5">{detailOrder.orderNumber} <BillAsBadge value={detailOrder.billAs} always /></p>
                 </div>
                 <StatusPill status={detailOrder.status} />
               </div>
@@ -2146,6 +2159,24 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                   </>
                 )}
               </div>
+              {/* Admin: change Shayona / Sai / Cash until it is billed (owner, 10 Dec 2026). 1 statement. */}
+              {canDirectBill && ['pending', 'assigned', 'packed'].includes(detailOrder.status) && (
+                <BillAsChoice compact label="Bill as" value={detailOrder.billAs ?? 'shayona'} disabled={billAsSaving}
+                  onChange={(v) => {
+                    const before = detailOrder
+                    if ((before.billAs ?? 'shayona') === v) return
+                    const next = { ...before, billAs: v }
+                    setDetailOrder(next); keepSaved(next, before.salesmanName ?? null)
+                    setBillAsSaving(true)
+                    setOrderBillAs(before.id, v)
+                      .then(() => setNotice(`${before.orderNumber}: bill as ${v === 'shayona' ? 'Shayona' : v === 'sai' ? 'Sai' : 'Cash'}`))
+                      .catch((e: unknown) => {
+                        setDetailOrder(cur => cur && cur.id === before.id ? before : cur); keepSaved(before, before.salesmanName ?? null)
+                        setOrderActionError(e instanceof Error ? e.message : 'Could not change it.')
+                      })
+                      .finally(() => setBillAsSaving(false))
+                  }} />
+              )}
             </div>
 
             {/* Admins: the party was billed directly — was this order on that bill? (owner, 4 Dec 2026) */}
@@ -2727,6 +2758,11 @@ export function SalesmanDashboard({ orders: recentOrders, userName, userId, embe
                 />
               </section>
             )}
+
+            {/* Shayona / Sai / Cash: the bill opens in that series (owner, 10 Dec 2026) */}
+            <div className="rounded-2xl border border-border bg-card p-4">
+              <BillAsChoice value={billAs} onChange={setBillAs} disabled={isPending} />
+            </div>
 
             {/* Notes */}
             <div className="rounded-2xl border border-border bg-card p-4 space-y-2">

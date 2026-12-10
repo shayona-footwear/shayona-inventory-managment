@@ -32,6 +32,8 @@ export interface OrderDraft {
   notes: string
   /** Per-article notes (MRP only / Mix / words); missing on drafts saved before 3 Dec 2026. */
   articleNotes?: ArticleNotes
+  /** Shayona / Sai / Cash (lib/orders/bill-as.ts); missing on drafts saved before 10 Dec 2026 = Shayona. */
+  billAs?: 'shayona' | 'sai' | 'cash'
 }
 
 /** Newest drafts kept; older ones drop off. */

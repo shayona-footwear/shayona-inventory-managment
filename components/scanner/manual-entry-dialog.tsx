@@ -8,15 +8,28 @@ import { Sheet, fieldCls, primaryBtn, secondaryBtn } from './sheet'
 
 export interface ManualValues { art: string; colour: string; size: string; qty: number; mrp: number | null; mfgMonth: number | null; mfgYear: number | null; notes: string }
 
+type FormFields = { art: string; colour: string; size: string; qty: string; mrp: string; mfgMonth: string; mfgYear: string; notes: string }
+
+/** Values read from a label photo (Scan from a photo): shown for checking, never saved unseen. */
+export interface ManualPrefill {
+  values: Partial<FormFields>
+  /** Other master articles the label text could be (tap to use). */
+  otherArticles: string[]
+  /** What the reader could not fill, said in words. */
+  message: string
+}
+
 type Props = {
   rackName: string
+  prefill?: ManualPrefill | null
   onSave: (v: ManualValues) => Promise<{ ok: true; message: string } | { ok: false; message: string }>
   onClose: () => void
 }
 
-export function ManualEntryDialog({ rackName, onSave, onClose }: Props) {
-  const [f, setF] = useState({ art: '', colour: '', size: '', qty: '', mrp: '', mfgMonth: '', mfgYear: '', notes: '' })
-  const [more, setMore] = useState(false)
+export function ManualEntryDialog({ rackName, prefill, onSave, onClose }: Props) {
+  const [f, setF] = useState<FormFields>({ art: '', colour: '', size: '', qty: '', mrp: '', mfgMonth: '', mfgYear: '', notes: '', ...prefill?.values })
+  const [more, setMore] = useState(Boolean(prefill?.values.mrp || prefill?.values.mfgMonth || prefill?.values.notes))
+  const [fromPhoto, setFromPhoto] = useState(Boolean(prefill))
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF((p) => ({ ...p, [k]: e.target.value }))
@@ -35,8 +48,8 @@ export function ManualEntryDialog({ rackName, onSave, onClose }: Props) {
         notes: f.notes.trim(),
       })
       setMsg({ ok: r.ok, text: r.message })
-      // Next size of the same article.
-      if (r.ok) setF((p) => ({ ...p, size: '', qty: '' }))
+      // Next size of the same article (typed by hand: the photo's note no longer applies).
+      if (r.ok) { setF((p) => ({ ...p, size: '', qty: '', notes: fromPhoto ? '' : p.notes })); setFromPhoto(false) }
     } finally { setBusy(false) }
   }
 
@@ -45,6 +58,21 @@ export function ManualEntryDialog({ rackName, onSave, onClose }: Props) {
       <p className="mb-3 text-xs text-muted-foreground">
         For a box whose label cannot be read. Counted for <span className="font-semibold text-foreground" data-no-translate>{rackName}</span> as hand-counted stock.
       </p>
+      {fromPhoto && prefill && (
+        <div role="status" className="mb-3 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">
+          <p className="font-semibold">Read from the photo — check every value with the box before adding.</p>
+          {prefill.message && <p className="mt-0.5 text-xs">{prefill.message}</p>}
+          {prefill.otherArticles.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+              <span>Or is it</span>
+              {prefill.otherArticles.map((a) => (
+                <button key={a} type="button" onClick={() => setF((p) => ({ ...p, art: a, colour: '' }))}
+                  className="rounded-md border border-amber-600/40 px-2 py-0.5 font-mono font-semibold" data-no-translate>{a}</button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <form onSubmit={submit} className="space-y-3">
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs font-medium">Article code

@@ -18,8 +18,8 @@ import {
 import { applyOpenings, parseOpeningSheet, planOpenings, reverseOpening, type OpeningPlan, type OpeningRow } from '@/lib/payments/opening'
 import { csvToCells, xlsxToCells } from '@/lib/catalog/article-upload'
 import {
-  cancelCreditNote, checkReturnBox, createCreditNote, createReturnNotes, creditNoteForPrint, findReturnBox, listPartyBills,
-  type CreditNotePrint, type FoundReturnBox, type PartyBill, type ReturnBox, type SavedCreditNote, type SavedReturn,
+  cancelCreditNote, createCreditNote, createReturnNotes, creditNoteForPrint, findReturnBox, listPartyBills,
+  type CreditNotePrint, type FoundReturnBox, type PartyBill, type SavedCreditNote, type SavedReturn,
 } from '@/lib/payments/credit-notes'
 import { listBanks, saveBank, type BankAccount } from '@/lib/payments/banks'
 import { createHash } from 'node:crypto'
@@ -158,12 +158,6 @@ export async function getRetailerTerms(id: string): Promise<RetailerTerms | null
 export async function getPartyBills(retailerId: string): Promise<PartyBill[]> {
   await requirePermission('payments.record')
   return listPartyBills(db, String(retailerId ?? ''))
-}
-
-/** A box scanned for a goods return: on this bill and not returned yet. 1 query. */
-export async function checkReturnBoxAction(saleBillId: number, raw: string): Promise<ReturnBox> {
-  await requirePermission('payments.record')
-  return checkReturnBox(db, idOf(saleBillId), String(raw ?? ''))
 }
 
 export async function createCreditNoteAction(input: unknown): Promise<SavedCreditNote> {

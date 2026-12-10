@@ -15,6 +15,7 @@ import { loadBillsForPrint, type PrintableBill } from '@/lib/billing/bill-print-
 import { olderOrders, recentOrders, type OrderScope } from '@/lib/orders/order-list'
 import { assertPickerChoice } from '@/lib/orders/pickers'
 import { cleanArticleNotes } from '@/lib/orders/article-notes'
+import { cleanBillAs, isBillAs, type BillAs } from '@/lib/orders/bill-as'
 import { orderLinesWithColour } from '@/lib/billing/order-lines'
 import { assertSavedBy, sendFailure, type SendResult } from '@/lib/outbox-server'
 import { retailerIdFor, saveNewOrder, type CreateOrderInput, type OrderItemInput } from '@/lib/orders/new-order'
@@ -64,7 +65,7 @@ function revalidateOrderLists() {
 /** The order as the salesman list shows it (returned by saves, so the screen shows it at once). */
 const LIST_ROW = {
   id: orders.id, orderNumber: orders.orderNumber, shopkeeperName: orders.shopkeeperName, shopkeeperAddress: orders.shopkeeperAddress,
-  status: orders.status, notes: orders.notes, orderedAt: orders.orderedAt, updatedAt: orders.updatedAt,
+  status: orders.status, notes: orders.notes, orderedAt: orders.orderedAt, updatedAt: orders.updatedAt, billAs: orders.billAs,
 }
 
 export async function updateOrder(orderId: number, input: CreateOrderInput) {
@@ -87,6 +88,8 @@ export async function updateOrder(orderId: number, input: CreateOrderInput) {
       notes: input.notes ?? null,
       updatedAt: sql`now()`,
     }
+    // Not sent (an older screen or a phone's outbox from before 0038) → the order keeps its mark.
+    if (input.billAs !== undefined) statusPatch.billAs = cleanBillAs(input.billAs)
     // Not sent (an older screen) → the order keeps its notes.
     if (input.articleNotes !== undefined) statusPatch.articleNotes = cleanArticleNotes(input.articleNotes, input.items.map(i => i.artNumber))
     if (order.status === 'packed') {
@@ -120,6 +123,21 @@ export async function updateOrder(orderId: number, input: CreateOrderInput) {
   revalidatePath('/orders/admin')
   revalidatePath('/orders/salesman')
   return saved
+}
+
+/**
+ * Change an order's Shayona / Sai / Cash mark (owner, 10 Dec 2026) without editing its lines: admins
+ * and billers, until it is billed (then the bill itself is edited or billed again). 1 statement.
+ * No revalidatePath: the screen shows the new mark at once.
+ */
+export async function setOrderBillAs(orderId: number, billAs: BillAs): Promise<{ orderId: number; billAs: BillAs }> {
+  await requireRole('admin', 'biller')
+  if (!isBillAs(billAs)) throw new Error('Choose Shayona, Sai or Cash.')
+  const [row] = await db.update(orders).set({ billAs, updatedAt: sql`now()` })
+    .where(and(eq(orders.id, Math.floor(Number(orderId))), inArray(orders.status, ['pending', 'assigned', 'packed'])))
+    .returning({ id: orders.id })
+  if (!row) throw new Error('This order is already billed or closed. Change the bill type on the bill instead.')
+  return { orderId: row.id, billAs }
 }
 
 /** Admin and accountant see every salesman's orders; anyone else only their own (owner, 22 Nov 2026). */
@@ -427,6 +445,7 @@ export async function getBillerQueue() {
       salesmanId: orders.salesmanId,
       pickerId: orders.pickerId,
       isEmergency: orders.isEmergency,
+      billAs: orders.billAs,
       // Pairs on the bill (owner, 24 Nov 2026: shown on every bill in the list). Billed orders only.
       // "orders".id spelled out: in a one-table select Drizzle writes ${orders.id} as a bare "id", which
       // inside the subquery means bill_lines.id — every bill then showed 0 pairs (2 Dec 2026).

@@ -22,7 +22,11 @@ function getNativeDetector(): Promise<Detector | null> {
   return nativeDetector
 }
 
-/** Read a QR code from a photo (Upload QR photo). Null when none is found. */
+/**
+ * Read a QR code from a photo (Scan from a photo). Null when none is found.
+ * A phone photo is large and the QR small, so several sizes and crops are tried (one look at a
+ * 1600 px copy missed many readable labels).
+ */
 export async function decodeQrImage(file: Blob): Promise<string | null> {
   const bitmap = await createImageBitmap(file)
   try {
@@ -30,12 +34,33 @@ export async function decodeQrImage(file: Blob): Promise<string | null> {
     if (det) {
       try { const r = await det.detect(bitmap); if (r[0]?.rawValue) return r[0].rawValue } catch { /* fall back */ }
     }
-    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
+    const W = bitmap.width, H = bitmap.height
+    // [x, y, w, h] of the photo as fractions, and the longest sides it is drawn at (9 looks at most).
+    const looks: Array<[[number, number, number, number], number[]]> = [
+      [[0, 0, 1, 1], [1600, 1000, 2400, 700]],
+      [[0.15, 0.15, 0.7, 0.7], [1200]],
+      [[0, 0, 0.6, 0.6], [1000]], [[0.4, 0, 0.6, 0.6], [1000]], [[0, 0.4, 0.6, 0.6], [1000]], [[0.4, 0.4, 0.6, 0.6], [1000]],
+    ]
     const c = document.createElement('canvas')
-    c.width = Math.round(bitmap.width * scale); c.height = Math.round(bitmap.height * scale)
-    const ctx = c.getContext('2d')!
-    ctx.drawImage(bitmap, 0, 0, c.width, c.height)
-    return jsQR(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height)?.data ?? null
+    const ctx = c.getContext('2d', { willReadFrequently: true })!
+    for (const [[fx, fy, fw, fh], sizes] of looks) {
+      const sw = W * fw, sh = H * fh
+      const tried = new Set<number>()
+      for (const max of sizes) {
+        const scale = Math.min(1, max / Math.max(sw, sh))
+        const w = Math.round(sw * scale)
+        if (tried.has(w)) continue // a small photo: this size is the same as one already tried
+        tried.add(w)
+        c.width = w; c.height = Math.round(sh * scale)
+        ctx.drawImage(bitmap, W * fx, H * fy, sw, sh, 0, 0, c.width, c.height)
+        if (det) {
+          try { const r = await det.detect(c); if (r[0]?.rawValue) return r[0].rawValue } catch { /* jsQR below */ }
+        }
+        const hit = jsQR(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height)?.data
+        if (hit) return hit
+      }
+    }
+    return null
   } finally { bitmap.close() }
 }
 

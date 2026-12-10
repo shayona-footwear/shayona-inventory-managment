@@ -21,6 +21,12 @@ test('receiving copy: tear-off summary at the bottom of the last page (4 Dec 202
   assert.ok(end.includes('class="rc"'))
   const [top] = html.match(/<div class="bill-top">[\s\S]*?<table class="lines">/)!
   assert.ok(!top.includes('class="rc"'))
+  // The full party name prints: wrapped, never clamped or cut with "…" (9 Dec 2026).
+  const longName = 'Shree Ganesh Footwear And General Stores Main Bazaar Branch'
+  const full = buildInvoiceHtml({ ...base, vendor: { ...base.vendor, name: longName } })
+  assert.ok(strip(full).includes(`M/s. ${longName}`))
+  const [rcCss] = full.match(/\.rc-party > \.v \{[^}]*\}/)!
+  assert.ok(!/line-clamp|ellipsis|nowrap/.test(rcCss))
   // No bundles given: a blank for the driver to write in.
   assert.ok(strip(buildInvoiceHtml(base)).includes('class="rc-blank"'))
 })

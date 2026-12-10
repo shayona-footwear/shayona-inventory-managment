@@ -9,6 +9,7 @@ import { audit } from '@/lib/audit'
 import { nextOrderNumber } from './order-number'
 import { cleanArticleNotes } from './article-notes'
 import { enforceCredit } from '@/lib/payments/credit'
+import { cleanBillAs, type BillAs } from './bill-as'
 
 export interface OrderItemInput {
   artNumber: string
@@ -29,6 +30,8 @@ export interface CreateOrderInput {
   overrideCredit?: boolean
   /** The phone's id (lib/outbox.ts, migration 0032): sending the same order again returns the one saved. */
   clientId?: string
+  /** Shayona / Sai / Cash (lib/orders/bill-as.ts); missing = Shayona. */
+  billAs?: BillAs
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -69,6 +72,7 @@ export async function saveNewOrder(db: Db, u: { id: string; name: string; roles:
       notes: input.notes,
       articleNotes: cleanArticleNotes(input.articleNotes, input.items.map(i => i.artNumber)),
       status: 'pending',
+      billAs: cleanBillAs(input.billAs),
       clientId,
     }).onConflictDoNothing({ target: orders.clientId, where: sql`${orders.clientId} IS NOT NULL` }).returning()
     // The same order sent twice at the same moment: the other send saved it.

@@ -14,6 +14,7 @@ import type { CatalogReviewItem } from '@/app/actions/articles'
 import type { MissingArticle } from '@/lib/catalog/missing-articles'
 import { SetsTab } from './sets-tab'
 import { BillTemplateTab } from './bill-template-tab'
+import { SettingsTab } from './settings-tab'
 import { BanksTab } from '@/components/master/banks-tab'
 import { SuppliersTab } from './suppliers-tab'
 import { AssortmentsTab } from './assortments-tab'
@@ -281,7 +282,7 @@ interface Props {
 
 const ROLES: AppRole[] = [...ALL_ROLES, 'user']
 /** Section names for the page title (computers hide the tab row; the sidebar lists the sections). */
-const MASTER_TAB_LABEL: Record<string, string> = { users: 'Users', vendors: 'Retailers', suppliers: 'Suppliers', articles: 'Articles', assortments: 'Assortments', sets: 'Sets', bill: 'Bill template', banks: 'Banks', delivery: 'Delivery partners' }
+const MASTER_TAB_LABEL: Record<string, string> = { users: 'Users', vendors: 'Retailers', suppliers: 'Suppliers', articles: 'Articles', assortments: 'Assortments', sets: 'Sets', bill: 'Bill template', banks: 'Banks', delivery: 'Delivery partners', settings: 'Settings' }
 
 export function MasterDashboard({ users, currentUserId, vendors: initialVendors, articles: initialArticles, missingArticles, catalogReviewItems, sets: initialSets, suppliers, assortments, deliveryPartners, isAccountant = false }: Props) {
   const [isPending, startTransition] = useTransition()
@@ -307,7 +308,7 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
 
   const defaultTab = isAccountant ? 'vendors' : 'users'
   // Tab from the address (#articles) so the sidebar can open it; switching tabs updates the address.
-  const tabIds = isAccountant ? ['vendors', 'suppliers', 'articles', 'assortments', 'delivery', 'banks'] : ['users', 'vendors', 'suppliers', 'articles', 'assortments', 'delivery', 'sets', 'bill', 'banks']
+  const tabIds = isAccountant ? ['vendors', 'suppliers', 'articles', 'assortments', 'delivery', 'banks'] : ['users', 'vendors', 'suppliers', 'articles', 'assortments', 'delivery', 'sets', 'bill', 'banks', 'settings']
   const [tab, setTab] = useState(defaultTab)
   useEffect(() => {
     const read = () => {
@@ -370,6 +371,7 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
             {isAdmin && <TabsTrigger value="sets" className="text-xs sm:text-sm">Sets ({setList.length})</TabsTrigger>}
             {isAdmin && <TabsTrigger value="bill" className="text-xs sm:text-sm">Bill template</TabsTrigger>}
             <TabsTrigger value="banks" className="text-xs sm:text-sm">Banks</TabsTrigger>
+            {isAdmin && <TabsTrigger value="settings" className="text-xs sm:text-sm">Settings</TabsTrigger>}
           </TabsList>
 
           {/* ── Users tab — hidden for accountant ── */}
@@ -496,6 +498,12 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
           {isAdmin && (
             <TabsContent value="bill">
               <BillTemplateTab />
+            </TabsContent>
+          )}
+
+          {isAdmin && (
+            <TabsContent value="settings">
+              <SettingsTab />
             </TabsContent>
           )}
 

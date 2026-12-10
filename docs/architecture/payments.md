@@ -28,7 +28,10 @@ money twice.
 
 - **Bill types** (owner, 23 Nov): within the state (4.75 % discount + CGST 2.5 + SGST 2.5), outside the
   state (4.75 % + IGST 5), without GST (no 4.75 %, own number series `sale_bill_untaxed`, prefix E),
-  walk-in (name only, without GST, typed discount, paid at once, **no ledger entry**).
+  walk-in (name only, without GST, typed discount, paid at once, **no ledger entry**). Walk-in
+  **Amount received** (owner, 10 Dec 2026): the round amount paid becomes the bill total and the gap
+  is the round off (`withReceived`; never above the bill, at most 10 % below; migration 0039 lets a
+  walk-in bill's round off go below −99 paise). Edit bill shows it again (total ≠ plain rounding).
   Three bill counters (owner, 2 Dec): Shayona = GST bills (`sale_bill`); Sai = without GST for parties
   (`sale_bill_untaxed`, prefix E); cash walk-in = `sale_bill_walkin`, prefix W, row created by the first
   walk-in bill or Master save (no migration). Each has its own Next bill number in Master → Bill template.

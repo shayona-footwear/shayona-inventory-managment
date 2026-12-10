@@ -73,12 +73,37 @@ sends server actions **one at a time** per page, so quick scans queued up.
 - Phone layout: the page keeps room for the bottom menu bar; a carton card scrolls its Sealed / Open
   buttons into view (they were hidden behind the bar).
 
+## Scan from a photo (10 Dec 2026)
+
+1. **QR first.** The photo is searched for a QR at several sizes and crops (whole photo at 1600 /
+   1000 / 2400 / 700 px, the middle, the four corners; 9 looks at most). Found → counted exactly like a
+   camera scan.
+2. **No QR → the label text, free and on the phone.** tesseract.js (`components/scanner/label-ocr.ts`)
+   reads the text in a Web Worker; the photo never leaves the phone. Its program and English data
+   (~5 MB) come from the jsDelivr CDN the first time and stay in the browser. A sideways photo is turned
+   (0°, 90°, 270°) until an article and a size or MRP are read.
+3. `lib/scanner/label-text.ts` picks article, colour, size, MRP and mfg month from the text. Big printed
+   fields (ART NO, SIZE, MRP) win over the small printed A1… code, which OCR reads worse.
+4. `matchLabelArticles` (one read query, nothing saved) checks the code-shaped words against the
+   master, allowing for OCR mix-ups (O/0, I/L/1, S/5, G/6, B/8, Z/2: `labelSkeleton`, same mapping in
+   SQL). Colour is taken only when its code or exactly one colour name is printed. It is never guessed.
+5. The result **fills "Type a box by hand"** with an amber "check every value" note and "Or is it …"
+   buttons for other matching articles. **Nothing is counted until the person taps Add to count.** It is
+   saved as a hand-counted entry with the note "Read from label photo". Printed text has no unique id,
+   so a photo-read box cannot be stopped from being counted twice; the person checking is what keeps it right.
+
+| Action | Requests | Database | Expected |
+|---|---|---|---|
+| Photo with a QR | same as a scan | same as a scan | QR search < 1–2 s on a phone |
+| Photo without a QR | 1 (`matchLabelArticles`) | 1 read on `articles` (~3k rows, no index needed) | first time: +5 MB download; then ~2–8 s reading on a phone |
+
 Note (dev): a long-running `next dev` can keep an old copy of `lib/db/schema.ts` after a schema change —
 inserts then silently drop new columns. Restart `npm run dev` after a migration.
 
 ## Files
 
 `components/scanner-page.tsx` (screen), `components/scanner/{rack-manager,scan-feed,manual-entry-dialog,
-counts-dialog,sheet,stocktake-carton-card,use-qr-scanner}.tsx`, `app/api/scanner/scan/route.ts`,
-`app/actions/scanner.ts`, `lib/inventory/{scanner-scan,stocktake-sessions,stocktake-carton}.ts`.
-Tests: `tests/db/stocktake-sessions.test.ts`, `tests/db/stocktake-carton.test.ts`.
+counts-dialog,sheet,stocktake-carton-card,use-qr-scanner}.tsx`, `components/scanner/label-ocr.ts`,
+`app/api/scanner/scan/route.ts`, `app/actions/{scanner,label-match}.ts`,
+`lib/inventory/{scanner-scan,stocktake-sessions,stocktake-carton}.ts`, `lib/scanner/label-text.ts`.
+Tests: `tests/db/stocktake-sessions.test.ts`, `tests/db/stocktake-carton.test.ts`, `tests/scanner/label-text.test.ts`.

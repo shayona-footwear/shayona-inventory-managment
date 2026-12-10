@@ -422,6 +422,8 @@ export const orders = pgTable('orders', {
   billedOnOrderId:   integer('billedOnOrderId').references((): AnyPgColumn => orders.id),
   /** Who placed it (migration 0015): staff, or a retailer in the shop. */
   source:            text('source').$type<'staff' | 'retailer'>().notNull().default('staff'),
+  /** Shayona / Sai / Cash (migration 0038; lib/orders/bill-as.ts): the bill it opens as. The biller can change it. */
+  billAs:            text('billAs').$type<'shayona' | 'sai' | 'cash'>().notNull().default('shayona'),
   /** The phone's id for a salesman's order (migration 0032; lib/outbox.ts): a resend saves once. Unique when set. */
   clientId:          uuid('clientId'),
   /** Official sale bill number, given when billed (migration 0016; lib/billing/bill-number.ts). */
@@ -434,6 +436,19 @@ export const orders = pgTable('orders', {
   createdAt:         timestamp('createdAt').notNull().defaultNow(),
   updatedAt:         timestamp('updatedAt').notNull().defaultNow(),
 })
+
+/** Helpers who picked part of an order (migration 0037; lib/orders/picker-splits.ts). The main picker (orders.pickerId) gets the rest. */
+export const orderPickerSplits = pgTable('order_picker_splits', {
+  id:        serial('id').primaryKey(),
+  orderId:   integer('orderId').notNull().references(() => orders.id, { onDelete: 'cascade' }),
+  pickerId:  text('pickerId').references(() => user.id, { onDelete: 'set null' }),
+  pairs:     integer('pairs').notNull(),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('order_picker_splits_order_picker').on(t.orderId, t.pickerId),
+  index('order_picker_splits_picker').on(t.pickerId),
+  check('order_picker_splits_pairs_check', sql`${t.pairs} > 0`),
+])
 
 export const billLines = pgTable('bill_lines', {
   id:          serial('id').primaryKey(),

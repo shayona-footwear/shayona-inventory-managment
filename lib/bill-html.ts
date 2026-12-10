@@ -217,8 +217,9 @@ function css(isA5: boolean): string {
   .rc-row > div { flex: none; }
   .rc-row .rc-party { flex: 1; min-width: 0; }
   .rc-party > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* The name may take two lines: the signature box makes the strip that tall anyway. */
-  .rc-party > .v { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  /* The full party name always prints (owner, 9 Dec 2026): it wraps onto as many lines as it needs, never cut
+     with "…". Two lines fit inside the signature box's height; a longer name makes the strip taller. */
+  .rc-party > .v { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   .rc-title { font-weight: 900; letter-spacing: ${isA5 ? 0.5 : 1}px; font-size: ${base - 1.5}px; }
   .rc-shop { font-size: ${base - 3}px; color: #555; font-weight: 600; }
   .rc-blank { border-bottom: 1px solid #999; min-width: 30px; height: ${base + 2}px; }

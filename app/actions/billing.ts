@@ -1,7 +1,7 @@
 'use server'
 
 import { stampBillLineHsn } from '@/lib/billing/bill-number'
-import { billingPartyFor, cancelSaleBill, freezeSaleBill, isTaxType, notInMasterMessage, type TaxType, type WalkIn } from '@/lib/billing/sale-bill'
+import { billingPartyFor, cancelSaleBill, cleanWalkIn, freezeSaleBill, isTaxType, notInMasterMessage, type TaxType, type WalkIn } from '@/lib/billing/sale-bill'
 import type { BillRates } from '@/lib/billing/bill-totals'
 import { applyAdvance } from '@/lib/payments/payments'
 import type { BillTotalsPaise } from '@/lib/billing/bill-totals'
@@ -103,7 +103,7 @@ export async function moveDirectBillToOrder(draftId: number, orderId: number, re
  * matchOrderId: bill on the party's open order instead (rules in lib/billing/order-match.ts).
  */
 export async function generateDirectBillFromDraft(
-  draftId: number, header: Partial<DraftHeader>, bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; rates?: BillRates; overrideCredit?: boolean; bundles?: number | null; cartons?: number | null; matchOrderId?: number } = {},
+  draftId: number, header: Partial<DraftHeader>, bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; helpers?: { pickerId: string; pairs: number }[]; rates?: BillRates; overrideCredit?: boolean; bundles?: number | null; cartons?: number | null; matchOrderId?: number } = {},
 ): Promise<GeneratedBill> {
   const { isAdmin, ...actor } = await biller()
   if (bill.taxType !== undefined && !isTaxType(bill.taxType)) throw new Error('Unknown bill type.')
@@ -128,17 +128,19 @@ export async function billOrder(
   /** disc: the row's own % (the order's article note Disc %, owner 7 Dec 2026); absent = lineDiscPct. */
   lines: { artNumber: string; mrp: number; qty: number; disc?: number | null }[],
   lineDiscPct: number,
-  opts: { taxType?: TaxType; packed?: { itemId: number; qty: number }[]; rates?: BillRates; pickerId?: string; bundles?: number | null; cartons?: number | null } = {},
-): Promise<StockOutCounts & { skipped: number; billNo: string; taxType: TaxType; totals: BillTotalsPaise }> {
+  /** walkIn: a Cash order (lib/orders/bill-as.ts) billed on the walk-in counter, paid at once, not on the party's ledger. */
+  opts: { taxType?: TaxType; walkIn?: WalkIn; packed?: { itemId: number; qty: number }[]; rates?: BillRates; pickerId?: string; bundles?: number | null; cartons?: number | null } = {},
+): Promise<StockOutCounts & { skipped: number; billNo: string; taxType: TaxType; totals: BillTotalsPaise; walkIn: boolean }> {
   const actor = await biller()
   if (opts.taxType !== undefined && !isTaxType(opts.taxType)) throw new Error('Unknown bill type.')
   const pct = Number(lineDiscPct)
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw new Error('Line discount must be between 0 and 100 %.')
+  const walk = opts.walkIn ? cleanWalkIn(opts.walkIn) : null
   return db.transaction(async (tx) => {
     const o = await billingPartyFor(tx, orderId)
     if (!o) throw new Error('Order not found.')
     if (['cancelled', 'dispatched', 'delivered'].includes(o.status)) throw new Error(`This order is ${o.status}.`)
-    if (!o.retailerId || !o.taxType) throw new Error(notInMasterMessage(o.shopkeeperName))
+    if (!walk && (!o.retailerId || !o.taxType)) throw new Error(notInMasterMessage(o.shopkeeperName))
     if (opts.packed && !o.isEmergency) throw new Error('Only orders sent straight to billing are billed as scanned.')
     // No picker on the order (nobody claimed it or was assigned): the biller names who picked it
     // (owner, 27 Nov 2026). An order that has a picker keeps it.
@@ -161,11 +163,15 @@ export async function billOrder(
     if (!clean.length) throw new Error('No items on this bill.')
     await tx.insert(billLines).values(clean.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(l.disc) })))
     // Official bill number, frozen amounts and the ledger entry; HSN on each line — same transaction.
-    const bill = await freezeSaleBill(tx, actor, { orderId, source: 'invoice', lines: clean, lineDiscPct: pct, party: { retailerId: o.retailerId, taxType: opts.taxType ?? o.taxType }, rates: opts.rates })
-    await applyAdvance(tx, actor, o.retailerId, bill.saleBillId) // the party's advance goes to this bill (owner, 22 Nov 2026)
+    const bill = await freezeSaleBill(tx, actor, {
+      orderId, source: 'invoice', lines: clean, lineDiscPct: pct, rates: opts.rates,
+      party: walk ? { walkIn: walk } : { retailerId: o.retailerId!, taxType: opts.taxType ?? o.taxType! },
+    })
+    // The party's advance goes to this bill (owner, 22 Nov 2026); a walk-in bill is paid at once.
+    if (bill.retailerId) await applyAdvance(tx, actor, bill.retailerId, bill.saleBillId)
     await stampBillLineHsn(tx, orderId)
     const counts = await recordOrderScans(tx, actor, orderId, o.orderNumber, Array.isArray(scannedQrs) ? scannedQrs : [])
-    return { ...counts, billNo: bill.billNo, taxType: bill.taxType, totals: bill.totals }
+    return { ...counts, billNo: bill.billNo, taxType: bill.taxType, totals: bill.totals, walkIn: !!walk }
   })
 }
 

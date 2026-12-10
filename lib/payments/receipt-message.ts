@@ -75,7 +75,7 @@ export function correctionText(f: ReceiptFacts & { reason: string }): MessageTex
   return { subject: `${f.shopName}: receipt ${f.receiptNo} not received by the office`, text: lines.join('\n') }
 }
 
-/** Until RECEIPT_EMAIL_TO_PARTIES=on, the shop's own Gmail gets the message, headed with where it would have gone. */
+/** Until receipt emails to parties are on (Master → Settings), the shop's own Gmail gets the message, headed with where it would have gone. */
 export function testInboxText(m: MessageText, partyAddress: string): MessageText {
   const head = `[TEST — would go to ${partyAddress || 'nobody: no email on file for this party'}]`
   return { subject: `[TEST] ${m.subject}`, text: `${head}\n\n${m.text}` }

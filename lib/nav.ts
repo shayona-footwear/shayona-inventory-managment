@@ -63,6 +63,7 @@ export function sidebarSections(roles: readonly Role[]): SideSection[] {
       { href: '/master#delivery', label: 'Delivery partners' },
       ...(isAccountant ? [] : [{ href: '/master#sets', label: 'Sets' }, { href: '/master#bill', label: 'Bill template' }]),
       { href: '/master#banks', label: 'Banks' },
+      ...(isAccountant ? [] : [{ href: '/master#settings', label: 'Settings' }]),
       // Retailer shop: home page editor, extra discounts, article types (owner, 4 Dec 2026).
       ...(can('articles.edit') ? [{ href: isAccountant ? '/master/shop#types' : '/master/shop', label: 'Shop' }] : []),
     ],

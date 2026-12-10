@@ -26,12 +26,12 @@ export function buildPickersWorkbook(rep: PickerReport, r: DateRange): ExcelJS.W
   bs.columns = [
     { header: 'Picker', key: 'picker', width: 22 }, { header: 'Bill date', key: 'date', width: 12 }, { header: 'Bill', key: 'bill', width: 10 },
     { header: 'Order', key: 'order', width: 12 }, { header: 'Party', key: 'party', width: 28 }, { header: 'Direct bill', key: 'direct', width: 10 },
-    { header: 'Pairs', key: 'pairs', width: 8 }, { header: 'Sets', key: 'sets', width: 8 },
+    { header: 'Shared with', key: 'with', width: 22 }, { header: 'Pairs', key: 'pairs', width: 8 }, { header: 'Sets', key: 'sets', width: 8 },
     { header: 'Rate ₹', key: 'rate', width: 9, style: { numFmt: MONEY } }, { header: 'Pay ₹', key: 'pay', width: 12, style: { numFmt: MONEY } },
   ]
   bs.getRow(1).font = { bold: true }
   for (const b of [...(rep.bills ?? [])].sort((a, c) => a.picker.localeCompare(c.picker) || a.billDate.localeCompare(c.billDate) || a.billId - c.billId)) {
-    bs.addRow({ picker: b.picker, date: b.billDate, bill: b.billNo, order: b.orderNumber, party: b.party, direct: b.direct ? 'yes' : '', pairs: b.pairs, sets: b.sets, rate: b.ratePaise / 100, pay: b.payPaise / 100 })
+    bs.addRow({ picker: b.picker, date: b.billDate, bill: b.billNo, order: b.orderNumber, party: b.party, direct: b.direct ? 'yes' : '', with: (b.with ?? []).join(', '), pairs: b.pairs, sets: b.sets, rate: b.ratePaise / 100, pay: b.payPaise / 100 })
   }
   return wb
 }
