@@ -42,6 +42,8 @@ export function sidebarSections(roles: readonly Role[]): SideSection[] {
     const base = hub ? '/orders/admin' : '/orders'
     const tabs: Array<[string, string]> = hub
       ? [['overview', 'Overview'], ['salesman', 'Salesman'],
+         // Picker (owner, 10 Dec 2026): only the pairs each picker picked.
+         ...(can('reports.pickers') ? [['picker', 'Picker'] as [string, string]] : []),
          ...(!isAccountant || roles.includes('biller') ? [['biller', 'Biller'] as [string, string]] : []),
          ...(!isAccountant || roles.includes('dispatcher') ? [['dispatcher', 'Dispatcher'] as [string, string]] : []),
          ['procurement', 'Procurement']]
