@@ -9,6 +9,8 @@ import { AdminDashboard } from './admin-dashboard'
 import { SalesmanDashboard } from '../salesman/salesman-dashboard'
 import { BillerDashboard } from '../biller/biller-dashboard'
 import { DispatcherDashboard } from '../dispatcher/dispatcher-dashboard'
+import { PickedPairs } from './picked-pairs'
+import { hasPermission, type Role } from '@/lib/permissions'
 import type { DeliveryDriver, DispatchOrder } from '@/lib/delivery/queue'
 import { ProcurementSummary } from './procurement-summary'
 import type { ProcurementRow } from '@/app/actions/orders'
@@ -223,13 +225,16 @@ export function AdminHub({
   )
 
   // For accountants: show biller/dispatcher tabs only if those roles are explicitly assigned.
-  // No Picker tab (owner, 7 Dec 2026): pickers pick from the printed order.
+  // Picker tab (owner, 10 Dec 2026): only the pairs each picker picked (no packing queue, no assign);
+  // for whoever may see Reports → Pickers (admin, accountant). It loads its own data (/api/reports).
+  const showPicker     = hasPermission(userRoles as Role[], 'reports.pickers')
   const showBiller     = !isAccountant || userRoles.includes('biller')
   const showDispatcher = !isAccountant || userRoles.includes('dispatcher')
 
   const TABS: Tab[] = [
     { value: 'overview',     label: 'Overview' },
     { value: 'salesman',     label: 'Salesman' },
+    ...(showPicker     ? [{ value: 'picker',      label: 'Picker' }]      : []),
     ...(showBiller     ? [{ value: 'biller',      label: 'Biller' }]      : []),
     ...(showDispatcher ? [{ value: 'dispatcher',  label: 'Dispatcher' }]  : []),
     { value: 'procurement',  label: 'Procurement' },
@@ -263,11 +268,12 @@ export function AdminHub({
     activeTabRef.current = activeTab
     if (activeTab === 'overview' && !leftOverview.current) return // the page's own copy is fresh
     leftOverview.current = true
+    if (activeTab === 'picker') return // the Picker tab loads its own figures
     void fetchTab(activeTab as TabName)
   }, [activeTab, fetchTab])
 
   // Embedded dashboards' refresh (salesman's 30 s auto-refresh) refetches only the open tab.
-  const refreshOpenTab = useCallback(() => { void fetchTab(activeTabRef.current as TabName) }, [fetchTab])
+  const refreshOpenTab = useCallback(() => { if (activeTabRef.current !== 'picker') void fetchTab(activeTabRef.current as TabName) }, [fetchTab])
 
   /** The tab's data, or a skeleton / error with retry until it arrives. */
   function tabBody<T extends TabName>(tab: T, render: (d: TabData[T]) => React.ReactNode) {
@@ -325,6 +331,8 @@ export function AdminHub({
             <SalesmanDashboard orders={d.salesmanOrders} userName={adminName} userId={adminId} embedded catalogue={catalogue} sets={d.sets} pickers={d.pickers_list} canDirectBill={userRoles.includes('admin')} />
           )}</WithCatalogue>
         ))}
+
+        {showPicker && activeTab === 'picker' && <PickedPairs />}
 
         {/* Biller stays mounted once loaded (its scanner keeps its state when another tab is open). */}
         {showBiller && (data.biller || activeTab === 'biller') && (
