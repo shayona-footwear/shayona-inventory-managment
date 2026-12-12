@@ -9,6 +9,7 @@ import Link from 'next/link'
 import { ChevronLeft, Minus, Plus, Tag } from 'lucide-react'
 import { placeShopOrder } from '@/app/actions/shop'
 import { inr, type ShopProduct, type ShopRange } from '@/lib/shop/store-model'
+import { useBackdropClose } from '@/lib/use-backdrop-close'
 
 export interface CartLine { key: string; product: ShopProduct; range: ShopRange; size: string; qty: number }
 
@@ -37,6 +38,7 @@ export function CartSheet({ lines, onChange, onEdit, onClose, onPlaced }: {
   const [error, setError] = useState<string | null>(null)
   const [placed, setPlaced] = useState<{ orderNumber: string; pairs: number } | null>(null)
   const [busy, start] = useTransition()
+  const backdrop = useBackdropClose(() => { if (!busy) onClose() })
   const groups = useMemo(() => {
     const m = new Map<string, { product: ShopProduct; lines: CartLine[] }>()
     for (const l of lines) { const g = m.get(l.product.key) ?? { product: l.product, lines: [] }; g.lines.push(l); m.set(l.product.key, g) }
@@ -54,7 +56,7 @@ export function CartSheet({ lines, onChange, onEdit, onClose, onPlaced }: {
   }, [onClose, busy])
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60" onClick={() => !busy && onClose()}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/60" {...backdrop}>
       <section role="dialog" aria-modal="true" aria-labelledby="cart-h" onClick={(e) => e.stopPropagation()}
         className="flex h-full w-full max-w-lg flex-col bg-background shadow-2xl sm:border-l sm:border-border">
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">

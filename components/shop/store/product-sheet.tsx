@@ -11,6 +11,7 @@ import { ShopSizeMatrix } from '@/components/shop/shop-size-matrix'
 import type { ShopCarton, ShopSet } from '@/lib/shop/catalogue'
 import { cartonsFor, pairsOf, sameQty, setPairs, setsFor } from '@/lib/shop/fill'
 import { cartKey, inr, mrpText, type Cart, type ShopProduct, type ShopRange } from '@/lib/shop/store-model'
+import { useBackdropClose } from '@/lib/use-backdrop-close'
 
 type Drafts = Record<number, Record<string, number>> // article code+colour id → size → pairs
 
@@ -88,10 +89,11 @@ export function ProductSheet({ startKey, products, sets, cartons, cart, onSwitch
     document.body.style.overflow = 'hidden'
     return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = '' }
   }, [onClose])
+  const backdrop = useBackdropClose(onClose)
 
   if (!product) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" {...backdrop}>
         <div className="rounded-2xl bg-background p-6 text-center" onClick={(e) => e.stopPropagation()}>
           <p className="font-semibold">This article is not in the shop any more.</p>
           <button type="button" onClick={onClose} className="mt-4 h-11 rounded-xl bg-primary px-5 text-sm font-bold text-primary-foreground">Back to the shop</button>
@@ -110,7 +112,7 @@ export function ProductSheet({ startKey, products, sets, cartons, cart, onSwitch
   const pick = (k: string) => { setKey(k); onSwitch(k) }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-center bg-black/60 sm:items-center sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex justify-center bg-black/60 sm:items-center sm:p-4" {...backdrop}>
       <section role="dialog" aria-modal="true" aria-label={`${product.name} ${product.color}`} onClick={(e) => e.stopPropagation()}
         className="flex h-full w-full max-w-5xl flex-col bg-background sm:h-auto sm:max-h-[94vh] sm:rounded-3xl sm:border sm:border-border sm:shadow-2xl">
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5 sm:hidden">
