@@ -13,6 +13,7 @@ import type { SideSection } from '@/lib/nav'
 import { formatShortcut, getShortcutRegistry, isMacPlatform, useShortcut } from '@/lib/shortcuts'
 import { useDialogKeys } from '@/lib/shortcuts/dialog'
 import type { RecordHit } from '@/lib/search/records'
+import { useBackdropClose } from '@/lib/use-backdrop-close'
 
 interface Item { key: string; label: string; sub: string; hint?: string; run: () => void }
 
@@ -28,6 +29,7 @@ export function CommandPalette({ sections, onClose, onOpen }: { sections: SideSe
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const { scope, dialogProps } = useDialogKeys(box, { onClose, initialFocus: input })
+  const backdrop = useBackdropClose(onClose)
   // Ctrl K again closes it (as before).
   useShortcut('mod+k', onClose, { label: 'Close', scope, hidden: true })
   const [mac] = useState(isMacPlatform)
@@ -87,7 +89,7 @@ export function CommandPalette({ sections, onClose, onOpen }: { sections: SideSe
     : mode === 'actions' ? (actions.length ? 'No action matches.' : 'This page has no actions.') : 'No page or tab matches.'
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/50 p-4 pt-[12vh]" onClick={onClose}>
+    <div className="fixed inset-0 z-[60] flex items-start justify-center bg-black/50 p-4 pt-[12vh]" {...backdrop}>
       <div ref={box} role="dialog" aria-modal="true" aria-label="Jump to a page, action or record" {...dialogProps}
         className="w-full max-w-lg overflow-hidden rounded-2xl border border-border bg-popover shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2 border-b border-border px-4">

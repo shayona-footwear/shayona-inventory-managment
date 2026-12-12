@@ -8,6 +8,7 @@ import { SlidersHorizontal, X } from 'lucide-react'
 import { SHOP_SORTS, filterProducts, filterTitle, type ShopFilter, type ShopProduct, type ShopSort } from '@/lib/shop/store-model'
 import { ProductCard } from './product-card'
 import { useStore } from './store-context'
+import { useBackdropClose } from '@/lib/use-backdrop-close'
 
 const PAGE = 48
 
@@ -107,6 +108,7 @@ export function BrowseView({ filter, sort, title, onFilter, onSort }: {
   const list = useMemo(() => filterProducts(products, filter, sort), [products, filter, sort])
   const [shown, setShown] = useState(PAGE)
   const [panel, setPanel] = useState(false)
+  const backdrop = useBackdropClose(() => setPanel(false))
   useEffect(() => { setShown(PAGE) }, [filter, sort])
 
   // Next page as the bottom comes near (no server call; photos load lazily).
@@ -158,7 +160,7 @@ export function BrowseView({ filter, sort, title, onFilter, onSort }: {
       </div>
 
       {panel && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 lg:hidden" onClick={() => setPanel(false)}>
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 lg:hidden" {...backdrop}>
           <div role="dialog" aria-modal="true" aria-label="Filters" onClick={(e) => e.stopPropagation()} className="flex h-full w-[88%] max-w-sm flex-col bg-background shadow-2xl">
             <div className="flex items-center justify-between border-b border-border px-4 py-3">
               <p className="text-base font-bold">Filters</p>

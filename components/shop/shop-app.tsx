@@ -14,6 +14,7 @@ import { placeShopOrder, shopSignOut } from '@/app/actions/shop'
 import { rankAssortments } from '@/lib/catalog/assortments'
 import type { ShopCarton, ShopCatalogue, ShopItem, ShopSet } from '@/lib/shop/catalogue'
 import { ShopSizeMatrix } from './shop-size-matrix'
+import { useBackdropClose } from '@/lib/use-backdrop-close'
 
 type Cart = Record<string, number> // "itemId|size" → pairs
 const PAGE = 60
@@ -248,6 +249,7 @@ function ArticleSheet({ startId, colours, sets, cartons, cart, onClose, onSave }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
+  const backdrop = useBackdropClose(onClose)
 
   const qty = drafts[item.id] ?? {}
   const setQty = (next: Record<string, number>) => setDrafts((d) => ({ ...d, [item.id]: next }))
@@ -261,7 +263,7 @@ function ArticleSheet({ startId, colours, sets, cartons, cart, onClose, onSave }
     : `${hadCart ? 'Update cart' : 'Add to cart'} · ${total} pairs${colourCount > 1 ? ` · ${colourCount} colours` : ''}`
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-center bg-black/60 sm:items-center sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex justify-center bg-black/60 sm:items-center sm:p-4" {...backdrop}>
       <section role="dialog" aria-modal="true" aria-label={`${item.name} ${item.color}`} onClick={(e) => e.stopPropagation()}
         className="flex h-full w-full max-w-2xl flex-col bg-background sm:h-auto sm:max-h-[92vh] sm:rounded-2xl sm:border sm:border-border">
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
@@ -365,6 +367,7 @@ function CartSheet({ lines, onChange, onEdit, onClose, onPlaced }: {
   const [error, setError] = useState<string | null>(null)
   const [placed, setPlaced] = useState<{ orderNumber: string; pairs: number } | null>(null)
   const [busy, start] = useTransition()
+  const backdrop = useBackdropClose(() => { if (!busy) onClose() })
   const groups = useMemo(() => {
     const m = new Map<number, { item: ShopItem; lines: typeof lines }>()
     for (const l of lines) { const g = m.get(l.item.id) ?? { item: l.item, lines: [] }; g.lines.push(l); m.set(l.item.id, g) }
@@ -373,7 +376,7 @@ function CartSheet({ lines, onChange, onEdit, onClose, onPlaced }: {
   const pairs = lines.reduce((t, l) => t + l.qty, 0)
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-center bg-black/60 sm:items-center sm:p-4" onClick={() => !busy && onClose()}>
+    <div className="fixed inset-0 z-50 flex justify-center bg-black/60 sm:items-center sm:p-4" {...backdrop}>
       <section role="dialog" aria-modal="true" aria-labelledby="cart-h" onClick={(e) => e.stopPropagation()}
         className="flex h-full w-full max-w-xl flex-col bg-background sm:h-auto sm:max-h-[92vh] sm:rounded-2xl sm:border sm:border-border">
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">

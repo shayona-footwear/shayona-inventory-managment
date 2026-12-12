@@ -88,6 +88,17 @@ export function DialogKeys({ onClose, label, canClose = true }: { onClose: () =>
     const onSubmit = () => { savedAt.current = Date.now() }
     el.addEventListener('click', onClick)
     el.addEventListener('submit', onSubmit)
+    // A press that starts inside the panel and is let go over the dark backdrop (selecting the MRP
+    // with the mouse and dragging out) makes the browser click the backdrop: that is not a tap
+    // outside, so it must not close the dialog (owner, 11 Dec 2026). Capture on the overlay runs
+    // before React's onClick, so stopping it there keeps the dialog open.
+    const overlay = parent
+    const inside = (t: EventTarget | null) => t instanceof Node && (el === overlay ? t !== overlay : el.contains(t))
+    let downInside = false
+    const onDown = (e: PointerEvent) => { downInside = inside(e.target) }
+    const onOverlayClick = (e: MouseEvent) => { if (downInside && !inside(e.target)) e.stopPropagation(); downInside = false }
+    overlay.addEventListener('pointerdown', onDown, true)
+    overlay.addEventListener('click', onOverlayClick, true)
     // An error shown within 5 s of saving: focus the first wrong field.
     const mo = new MutationObserver(() => {
       if (Date.now() - savedAt.current > 5000) return
@@ -96,7 +107,10 @@ export function DialogKeys({ onClose, label, canClose = true }: { onClose: () =>
       if (!focusFirstError(el)) firstField(el)?.focus()
     })
     mo.observe(el, { childList: true, subtree: true, characterData: true })
-    return () => { el.removeEventListener('click', onClick); el.removeEventListener('submit', onSubmit); mo.disconnect() }
+    return () => {
+      el.removeEventListener('click', onClick); el.removeEventListener('submit', onSubmit); mo.disconnect()
+      overlay.removeEventListener('pointerdown', onDown, true); overlay.removeEventListener('click', onOverlayClick, true)
+    }
   }, [label, scope])
 
   return <span ref={marker} hidden />
