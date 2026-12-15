@@ -15,6 +15,8 @@ import type { AssortmentSize } from '../db/schema'
 export const DIVISIONS = ['Sparx', 'Flite EVA', 'Flite PU', 'Bahamas', 'Other'] as const
 // Same segments as the article list (Gents, Ladies, Kids); Baby comes from the Flite EVA assortment sheet.
 export const SEGMENTS = ['Gents', 'Ladies', 'Kids', 'Baby'] as const
+/** Footwear type of an article code (owner, 15 Dec 2026), stored in articles.productType; the shop menu uses it too. */
+export const PRODUCT_TYPES = ['Sport Shoes', 'Sneaker', 'Flip Flop', 'Sandal', 'Slipper'] as const
 /**
  * Assortments may also be for "Any" segment (owner, 22 Nov 2026): Relaxo's Sparx sheet has blocks
  * without Gents/Ladies (e.g. "Shoes/sandals (floaters) 12"). An article segment is never "Any".

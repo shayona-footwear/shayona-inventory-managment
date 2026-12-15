@@ -12,7 +12,7 @@ import { parseSizeText, normalizeArticleName, normalizeArticleValue, hasArticleN
 import { parseQr, isValidWarehouseQr } from '@/lib/qr-parser'
 import { recordBoxScan, resolvePendingScans } from '@/lib/inventory/scan-service'
 import { expandSizeRange, sortSizes } from '@/lib/catalog/sizes'
-import { DIVISIONS, SEGMENTS } from '@/lib/catalog/assortments'
+import { DIVISIONS, PRODUCT_TYPES, SEGMENTS } from '@/lib/catalog/assortments'
 import { divisionForArticleCode } from '@/lib/qr-config'
 import { listMissingArticles, type MissingArticle } from '@/lib/catalog/missing-articles'
 import { applyArticleUpload, csvToCells, parseArticleSheet, planArticleUpload, summarise, xlsxToCells, type UploadSummary } from '@/lib/catalog/article-upload'
@@ -90,6 +90,17 @@ function cleanSegment(v: string | null | undefined): string | null {
   const hit = SEGMENTS.find((s) => s.toLowerCase() === t.toLowerCase())
   if (!hit) throw new ArticleInputError(`Segment must be one of: ${SEGMENTS.join(', ')}.`)
   return hit
+}
+
+/**
+ * Footwear type: one of PRODUCT_TYPES (spelling fixed), or a type already given in Master → Shop → Types
+ * (kept as typed so editing a colour does not wipe it). '' = not set.
+ */
+function cleanProductType(v: string | null | undefined): string | null {
+  const t = (v ?? '').trim().replace(/\s+/g, ' ')
+  if (!t) return null
+  if (t.length > 40) throw new ArticleInputError('Type is too long (40 letters at most).')
+  return PRODUCT_TYPES.find((s) => s.toLowerCase() === t.toLowerCase()) ?? t
 }
 
 /** Footwear size order: adult charts 6…12, children's charts 11, 12, 13, 1, 2… (lib/catalog/sizes). */
@@ -175,7 +186,7 @@ function cleanHsn(value: string): string {
   return v
 }
 
-type SaveArticleInput = Omit<Article, 'id' | 'reviewStatus' | 'active' | 'source' | 'division' | 'segment' | 'hsn' | 'productType' | 'catalogArticleId' | 'retiredAt' | 'retiredReason'> & { id?: number; customSizes?: string; division?: string | null; segment?: string | null; hsn?: string }
+type SaveArticleInput = Omit<Article, 'id' | 'reviewStatus' | 'active' | 'source' | 'division' | 'segment' | 'hsn' | 'productType' | 'catalogArticleId' | 'retiredAt' | 'retiredReason'> & { id?: number; customSizes?: string; division?: string | null; segment?: string | null; hsn?: string; productType?: string | null }
 
 export async function saveArticle(
   input: SaveArticleInput,
@@ -203,6 +214,7 @@ async function saveArticleOnce(u: SessionUser, input: SaveArticleInput): Promise
     ...(fields.division !== undefined ? { division: cleanDivision(fields.division) } : {}),
     ...(fields.segment !== undefined ? { segment: cleanSegment(fields.segment) } : {}),
     ...(fields.hsn !== undefined ? { hsn: cleanHsn(fields.hsn) } : {}),
+    ...(fields.productType !== undefined ? { productType: cleanProductType(fields.productType) } : {}),
   }
 
   const labels = new Set<string>(parseSizeText(customSizes ?? ''))
@@ -212,18 +224,21 @@ async function saveArticleOnce(u: SessionUser, input: SaveArticleInput): Promise
     await db.transaction(async (tx) => {
       let articleId: number
       let resyncSizes = true
+      let typeChanged = false
       if (id) {
         const [before] = await tx.select().from(articles).where(eq(articles.id, id)).for('update')
         if (!before) throw new ArticleInputError('Article not found. Refresh the page and try again.')
         // A variant supplied in several size ranges (kids 11–13, 1, 2–5) shows only its first and
         // last size here. Unless the admin changed the sizes, keep its SKUs exactly as they are.
         resyncSizes = before.minSize !== clean.minSize || before.maxSize !== clean.maxSize || Boolean((customSizes ?? '').trim())
+        typeChanged = 'productType' in clean && (before.productType ?? null) !== clean.productType
         await tx.update(articles).set({ ...clean, reviewStatus: 'approved' }).where(eq(articles.id, id))
         articleId = id
         await audit(tx, { actor: actorOf(u), action: 'article.updated', entityType: 'article', entityId: id, before, after: clean })
       } else {
         const [inserted] = await tx.insert(articles).values({ ...clean, reviewStatus: 'approved', source: 'manual' }).returning({ id: articles.id })
         articleId = inserted.id
+        typeChanged = Boolean(clean.productType)
         await audit(tx, { actor: actorOf(u), action: 'article.created', entityType: 'article', entityId: articleId, after: clean })
       }
       // HSN belongs to the article code: copy it to the code's other colours. Articles without a
@@ -231,6 +246,18 @@ async function saveArticleOnce(u: SessionUser, input: SaveArticleInput): Promise
       if (clean.hsn && clean.artCode) {
         await tx.update(articles).set({ hsn: clean.hsn })
           .where(sql`${NORM(articles.artCode)} = ${clean.artCode} AND ${articles.hsn} <> ${clean.hsn}`)
+      }
+      // Type belongs to the article code too (as in Master → Shop → Types): a changed type goes to
+      // every colour of the code; a new colour added without one takes the code's type.
+      if (clean.artCode && typeChanged) {
+        await tx.update(articles).set({ productType: clean.productType ?? null })
+          .where(sql`${NORM(articles.artCode)} = ${clean.artCode} AND ${articles.productType} IS DISTINCT FROM ${clean.productType ?? null}`)
+      } else if (clean.artCode && !id && !clean.productType) {
+        await tx.execute(sql`UPDATE articles SET "productType" = (
+            SELECT s."productType" FROM articles s
+            WHERE ${NORM(sql`s."artCode"`)} = ${clean.artCode} AND s.id <> ${articleId} AND btrim(coalesce(s."productType", '')) <> ''
+            ORDER BY s.active DESC, s.id LIMIT 1)
+          WHERE id = ${articleId}`)
       }
       await tx.delete(articleColors).where(eq(articleColors.articleId, articleId))
       if (clean.color) await tx.insert(articleColors).values({ articleId, colorName: clean.color, colorHex: clean.colorCode || null })

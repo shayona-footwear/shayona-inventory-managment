@@ -158,7 +158,7 @@ export const articles = pgTable('articles', {
   division:  text('division'),
   /** Gents, Ladies, Kids or Baby (from the article list; never derived from the code). Migration 0010. */
   segment:   text('segment'),
-  /** Shop type: Sandal, Slipper, School, Shoes … from the owner's list (migration 0029). NULL = not given. */
+  /** Footwear type (Sport Shoes, Sneaker, Flip Flop, Sandal, Slipper — PRODUCT_TYPES), per article code; migration 0029. NULL = not given. */
   productType: text('productType'),
   /** HSN code for the bill (migration 0016); from Relaxo proforma invoices, editable in Master. '' = not known. */
   hsn:       text('hsn').notNull().default(''),

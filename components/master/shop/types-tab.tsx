@@ -8,10 +8,11 @@ import { useMemo, useRef, useState, useTransition } from 'react'
 import { Download, Upload } from 'lucide-react'
 import { applyShopTypeUpload, previewShopTypeUpload, setShopCodeDetails } from '@/app/actions/shop-admin'
 import type { TypeRow, TypeUploadPreview } from '@/lib/shop/store-admin'
+import { PRODUCT_TYPES, SEGMENTS } from '@/lib/catalog/assortments'
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.')
-const SUGGESTED = ['Sandal', 'Slipper', 'School', 'Shoes']
-const SEGMENTS = ['Gents', 'Ladies', 'Kids', 'Baby']
+// Same list as Master → Articles → Type (owner, 15 Dec 2026); other types can still be typed here.
+const SUGGESTED: readonly string[] = PRODUCT_TYPES
 const PAGE = 200
 
 export function TypesTab({ initial, canEdit }: { initial: TypeRow[]; canEdit: boolean }) {
@@ -67,7 +68,7 @@ export function TypesTab({ initial, canEdit }: { initial: TypeRow[]; canEdit: bo
           </>
         )}
       </div>
-      <p className="text-xs text-muted-foreground">How to upload: download the list, type the Type (Sandal, Slipper, School, Shoes …) and any blank Segment, save it as .xlsx and upload it. A row with only artName sets every code of that article. Types in the file replace the ones here; a segment is only filled where it is blank.</p>
+      <p className="text-xs text-muted-foreground">How to upload: download the list, type the Type (Sport Shoes, Sneaker, Flip Flop, Sandal, Slipper) and any blank Segment, save it as .xlsx and upload it. A row with only artName sets every code of that article. Types in the file replace the ones here; a segment is only filled where it is blank.</p>
 
       {preview && (
         <div className="space-y-2 rounded-2xl border border-primary/40 bg-primary/5 p-4 text-sm">
@@ -98,7 +99,7 @@ export function TypesTab({ initial, canEdit }: { initial: TypeRow[]; canEdit: bo
       {canEdit && picked.size > 0 && (
         <div className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-2xl border border-primary/40 bg-card p-3 shadow-lg">
           <span className="text-sm font-bold">{`${picked.size} ticked`}</span>
-          <input list="shop-types" value={type} onChange={(e) => setType(e.target.value)} placeholder="Type, e.g. Sandal" className="h-9 w-40 rounded-lg border border-input bg-background px-2 text-sm" />
+          <input list="shop-types" value={type} onChange={(e) => setType(e.target.value)} placeholder="Type, e.g. Flip Flop" className="h-9 w-40 rounded-lg border border-input bg-background px-2 text-sm" />
           <datalist id="shop-types">{types.map((t) => <option key={t} value={t} />)}</datalist>
           <button type="button" disabled={busy || !type.trim()} onClick={() => apply({ type }, `Type ${type}`)} className="h-9 rounded-lg bg-primary px-3 text-sm font-bold text-primary-foreground disabled:opacity-50">Set type</button>
           <button type="button" disabled={busy} onClick={() => apply({ type: '' }, 'Type cleared')} className="h-9 rounded-lg border border-border px-3 text-sm font-semibold hover:bg-muted">Clear type</button>
