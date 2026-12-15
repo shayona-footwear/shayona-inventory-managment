@@ -86,11 +86,11 @@ Nothing is removed without approval. All candidates are listed for a decision.
 | Orders, Billing, Dispatch, Payments, Inventory, Stocktake, Purchases, Master, Retailer shop, Reports | **KEEP** | Core chain; integrity verified. |
 | Salesman auto-refresh (30 s) | **IMPROVE** | PERF-01. |
 | Master page (all tabs loaded at once) | **IMPROVE** | PERF-03. |
-| `/orders/picker` route + `orders/picker` dashboard | **REMOVE** (approved 15 Dec) | Redirects everyone, including admin, since 7 Dec (Picker tab off). Picker pay lives on Home and in Reports. Dead code. |
+| `/orders/picker` route + `orders/picker` dashboard | **DONE 15 Dec (7fe29e2)** | The screen itself was already removed on 7 Dec; what remains is a 5-line redirect to /orders, KEPT so old bookmarks do not end on "page not found". Removed instead: 9 dead revalidatePath('/orders/picker') calls. |
 | Two offline mechanisms: scan queue (`lib/offline-queue.ts` + `sync-engine.ts`) and outbox (`lib/outbox*.ts`) | **MERGE** (later) | Same job (save on the phone, send later), two codebases to keep correct. |
-| Two translation mechanisms (`lib/translations.ts` and `lib/i18n`) | **MERGE** | One source for Hindi text. |
-| `lib/qr-parser.ts` compatibility adapter over `lib/qr/parser.ts` | **MERGE** | 6 callers; move them to the main parser. |
-| Legacy tables `legacy_scans` and `article_duplicate_archive` (+ `npm run db:import-legacy-scans`) | **REMOVE** (after approval) | **Measured on TEST:** both have 0 rows; no app code reads them (only `lib/db/schema.ts` defines `legacy_scans`). Drop needs a migration on TEST then LIVE, with a backup. Small storage gain; the benefit is a clearer schema. |
+| Two translation mechanisms (`lib/translations.ts` and `lib/i18n`) | **FUTURE** (re-assessed 15 Dec) | Different jobs: a small keyed list (menus, Home) and the whole-screen DOM translator (hi.json). Merging gains little and risks Hindi text regressions. |
+| `lib/qr-parser.ts` compatibility adapter over `lib/qr/parser.ts` | **KEEP** (re-assessed 15 Dec) | Not a duplicate: it converts the parser's result into the shape 6 screens use. Merging = rewriting the billing/scanner scan paths (the most critical code) for no visible gain; 3 of the 6 files are being edited by another session. |
+| Legacy tables `legacy_scans` and `article_duplicate_archive` (+ `npm run db:import-legacy-scans`) | **Migration 0043 (13036f7): applied on TEST; LIVE waits for the owner's OK** | **Measured on TEST:** both have 0 rows; no app code reads them (only `lib/db/schema.ts` defines `legacy_scans`). Drop needs a migration on TEST then LIVE, with a backup. Small storage gain; the benefit is a clearer schema. |
 | Voice order, Delivery confirmation (0036 applied nowhere), Collections labs, Split bills (planned), Shop UPI payments (waiting for bank samples), Photo-label OCR (uncommitted) | **FUTURE** | Unfinished work on side branches or uncommitted. Track here so it is not lost or half-shipped. |
 | Missing: scheduled backups, error monitoring, schema-version check after release, end-to-end workflow tests | **ADD** | See §2.6. |
 
@@ -196,13 +196,13 @@ within ~0.15 s of a tap while a page change or server action started by that tap
 excluded), and the tapped Home tile shows a spinner + "Opening…" at once. No server/DB cost. Measured on a slow
 connection: tile 0.06 s, bar 0.15 s, page 1.6 s (nothing was shown before).
 
-### Stage 5 — Performance (15 Dec 2026) — PERF-02 + PERF-03 part 1 LIVE (main ea2496b); part 2 on `development`
+### Stage 5 — Performance (15 Dec 2026) — all LIVE (main ea2496b; part 2 main 4b12607)
 
 | Item | Commit | Result |
 |---|---|---|
 | PERF-02 + DB-03 | `ed01279` | /orders, /orders/salesman, /orders/biller send only the catalogue version; screens use the phone's saved copy (re-downloaded only after a Master edit; old copy used meanwhile). Dispatcher gets no catalogue; full retailer rows only for billers. Salesman page 2,606 → 67 KB (~1.4 → 0.2–0.4 s), biller 2,973 → 591 KB, dispatcher 2,752 → 213 KB; a salesman visit no longer reads the catalogue tables. Trade-off: a phone's very first visit waits ~2–3 s for article search (one-time download). Found while testing: text typed before a page becomes interactive can be lost — normal for server-drawn pages, not caused by this change (smaller pages shorten that moment). |
 | PERF-03 part 1 | `890a951` | Master → Retailers draws 100 parties at a time (was all 905, twice): accountant /master 5,153 → 2,218 KB. |
-| PERF-03 part 2 | `6ff4b29` (NOT live) | Articles (~1.1 MB) and retailers (~0.35 MB) start with the page but stream in behind it; Master shows at once. Same server, same moment, 10 runs: Master shown 2.03 → 0.43 s; articles data 1.97 → 1.52 s (another 5-run sample 1.33 → 1.49 s: within noise, no slowdown). Same database work. Only page.tsx + master-dashboard.tsx changed (the other session's tab edits untouched). |
+| PERF-03 part 2 | `6ff4b29` (LIVE, main 4b12607 — released alone; another session's unreleased bill-number commit c7acda6 left out) | Articles (~1.1 MB) and retailers (~0.35 MB) start with the page but stream in behind it; Master shows at once. Same server, same moment, 10 runs: Master shown 2.03 → 0.43 s; articles data 1.97 → 1.52 s (another 5-run sample 1.33 → 1.49 s: within noise, no slowdown). Same database work. Only page.tsx + master-dashboard.tsx changed (the other session's tab edits untouched). |
 
 ## 4. Per-change cost statement for Stage 1 (as required by AGENTS.md)
 
