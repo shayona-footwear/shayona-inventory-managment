@@ -10,6 +10,7 @@ import type { Role } from '@/lib/permissions'
 import { releaseOrderScans } from '@/lib/billing/bill-stock'
 import { directBillsForOrder, matchOrderToDirectBill, type DirectBillCandidate } from '@/lib/billing/order-match'
 import { cancelSaleBill, type TaxType } from '@/lib/billing/sale-bill'
+import { BILL_KIND_SQL, type BillKind } from '@/lib/billing/bill-kind'
 import { audit } from '@/lib/audit'
 import { loadBillsForPrint, type PrintableBill } from '@/lib/billing/bill-print-data'
 import { olderOrders, recentOrders, type OrderScope } from '@/lib/orders/order-list'
@@ -466,6 +467,9 @@ export async function getBillerQueue() {
       taxType: sql<TaxType | null>`(SELECT x."taxType" FROM retailers x
         WHERE x.id = ${orders.retailerId} OR (${orders.retailerId} IS NULL AND lower(btrim(x."partyName")) = lower(btrim(${orders.shopkeeperName})))
         ORDER BY (x.id = ${orders.retailerId}) DESC NULLS LAST LIMIT 1)`,
+      // Shayona / Sai / Cash and the bill date: Receipts' filters (owner, 15 Dec 2026). Billed orders only.
+      billKind: sql<BillKind | null>`(SELECT ${sql.raw(BILL_KIND_SQL)} FROM sale_bills sb WHERE sb."orderId" = "orders".id AND sb.status = 'active' LIMIT 1)`,
+      billDate: sql<string | null>`(SELECT sb."billDate"::text FROM sale_bills sb WHERE sb."orderId" = "orders".id AND sb.status = 'active' LIMIT 1)`,
       // Paid / part-paid / unpaid (payments, owner 22 Nov 2026): the saved bill's total and what is still
       // unpaid on it (a walk-in bill is paid at once). Billed orders only.
       billTotalPaise: sql<number | null>`(SELECT sb."grandTotalPaise"::float8 FROM sale_bills sb WHERE sb."orderId" = "orders".id AND sb.status = 'active' LIMIT 1)`,

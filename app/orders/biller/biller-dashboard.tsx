@@ -36,6 +36,8 @@ import { templateRates } from '@/lib/bill-template'
 import { amountsFromLines, formatRs, type BillAmounts } from '@/lib/billing/bill-amounts'
 import { MAX_BUNDLES, MAX_CARTONS, cleanBundles, cleanCartons } from '@/lib/billing/bundles'
 import { useUrlScreen } from '@/lib/use-url-screen'
+import { BILL_KINDS, BILL_KIND_LABEL, billKindOf, istDay, type BillKind } from '@/lib/billing/bill-kind'
+import { AccountsDayDialog } from '@/components/accounts-day-dialog'
 
 // Two tabs (owner, 23 Nov 2026): Bills (orders to bill: every open order since the Picker tab went,
 // 7 Dec 2026, plus orders the admin sent straight to billing) and Receipts. A bill without an order opens from the Direct bill button in the corner
@@ -77,7 +79,13 @@ interface BillerOrder {
   /** Saved bill total and what is still unpaid on it (getBillerQueue; payments). */
   billTotalPaise?: number | null
   unpaidPaise?: number | null
+  /** Shayona / Sai / Cash and the bill date (YYYY-MM-DD) of the saved bill: Receipts' filters. */
+  billKind?: BillKind | null
+  billDate?: string | null
 }
+
+/** The bill's date for the Receipts day filter (the saved bill date; else the day it was billed). */
+const receiptDayOf = (o: { billDate?: string | null; billedAt: Date | null }) => o.billDate ?? (o.billedAt ? istDay(new Date(o.billedAt)) : null)
 
 interface Props {
   orders: BillerOrder[]
@@ -142,6 +150,11 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
   const [pdfBusy, setPdfBusy] = useState(false)
   // Receipts search (owner, 2 Dec 2026): party, bill no, order no or phone. Filters the loaded list — no query.
   const [receiptSearch, setReceiptSearch] = useState('')
+  // Receipts filters (owner, 15 Dec 2026): Shayona / Sai / Cash and one bill date ('' = every day).
+  // On the loaded list — no query. "Day to accounts" emails a day's bills to the old ERP's accounts.
+  const [receiptKind, setReceiptKind] = useState<BillKind | 'all'>('all')
+  const [receiptDay, setReceiptDay] = useState('')
+  const [accountsOpen, setAccountsOpen] = useState(false)
   useEffect(() => { getBillTemplate().then((t) => { setBillTemplate(t); setPrintConfig(c => ({ ...c, pageSize: t.defaultPageSize })) }).catch(() => {}) }, [])
 
   // ── Print Bills state ────────────────────────────────────────────────────────
@@ -971,7 +984,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
       }
       closeScanner()
       setOrders(prev =>
-        prev.map(o => o.id === orderId ? { ...o, status: 'billed', billNo: billed.billNo, billerId: currentBillerId, billedAt: new Date(), pickerId: o.pickerId ?? (pickerChoice || null) } : o)
+        prev.map(o => o.id === orderId ? { ...o, status: 'billed', billNo: billed.billNo, billerId: currentBillerId, billedAt: new Date(), pickerId: o.pickerId ?? (pickerChoice || null), billKind: billKindOf({ taxType: billed.taxType, walkIn: !!billed.walkIn }), billDate: istDay() } : o)
       )
       setActiveId(null)
       // After saving, switch to Generated Bills tab
@@ -1347,6 +1360,8 @@ Why is it cancelled?`)
                     billerId:          currentBillerId,
                     salesmanId:        null,
                     isEmergency:       true,
+                    billKind:          billKindOf({ taxType: data.taxType, walkIn: data.retailerId == null }),
+                    billDate:          istDay(new Date(data.billedAt)),
                   }
                   setOrders(prev => [newOrder, ...prev])
                   setMrpLinesMap(prev => ({ ...prev, [data.id]: data.lines }))
@@ -1365,7 +1380,13 @@ Why is it cancelled?`)
           // Every word typed must match the party, bill no, order no or phone. Ticked bills stay ticked
           // (and print / mail) even when the search hides them.
           const words = receiptSearch.trim().toLowerCase().split(/\s+/).filter(Boolean)
-          const visibleReceipts = words.length === 0 ? billedOrders : billedOrders.filter(o => {
+          // The day first (the series counts are for that day), then the series, then the words.
+          const dayReceipts = receiptDay ? billedOrders.filter(o => receiptDayOf(o) === receiptDay) : billedOrders
+          const kindCount = (k: BillKind) => dayReceipts.filter(o => o.billKind === k).length
+          const filtered = words.length > 0 || receiptKind !== 'all' || !!receiptDay
+          const visibleReceipts = dayReceipts.filter(o => {
+            if (receiptKind !== 'all' && o.billKind !== receiptKind) return false
+            if (words.length === 0) return true
             const text = `${o.shopkeeperName} ${o.billNo ?? ''} ${o.orderNumber} ${o.shopkeeperPhone ?? ''}`.toLowerCase()
             return words.every(w => text.includes(w))
           })
@@ -1429,7 +1450,7 @@ Why is it cancelled?`)
                             onClick={selectAll}
                             className="text-xs font-medium text-primary hover:underline"
                           >
-                            {words.length > 0 ? 'Select shown' : 'Select all'}
+                            {filtered ? 'Select shown' : 'Select all'}
                           </button>
                         )}
                       </div>
@@ -1444,7 +1465,38 @@ Why is it cancelled?`)
                         aria-label="Search receipts" placeholder="Party, bill no, order no or phone"
                         className="h-10 w-full rounded-xl border border-border bg-background pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
                     </div>
-                    {words.length > 0 && (
+                    {/* Series + day (owner, 15 Dec 2026). Chips scroll sideways on a narrow phone. */}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <div role="group" aria-label="Bill series" className="flex gap-1 overflow-x-auto">
+                        {(['all', ...BILL_KINDS] as const).map(k => {
+                          const on = receiptKind === k
+                          const n = k === 'all' ? dayReceipts.length : kindCount(k)
+                          return (
+                            <button key={k} type="button" aria-pressed={on} onClick={() => setReceiptKind(k)}
+                              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${on ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-background text-muted-foreground hover:text-foreground'}`}>
+                              {k === 'all' ? 'All' : BILL_KIND_LABEL[k]}
+                              <span className={`tabular-nums ${on ? 'opacity-80' : 'opacity-60'}`}>{n}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <input type="date" value={receiptDay} max={istDay()} onChange={e => setReceiptDay(e.target.value)} aria-label="Bill date"
+                          className="h-8 rounded-lg border border-border bg-background px-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring" />
+                        {receiptDay !== istDay() && (
+                          <button type="button" onClick={() => setReceiptDay(istDay())} className="h-8 rounded-lg px-2 text-xs font-medium text-primary hover:underline">Today</button>
+                        )}
+                        {receiptDay && (
+                          <button type="button" onClick={() => setReceiptDay('')} className="h-8 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:text-foreground hover:underline">All days</button>
+                        )}
+                      </div>
+                      <button type="button" onClick={() => setAccountsOpen(true)} title="Email a day's bills to the old ERP's accounts as one PDF"
+                        className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-xs font-semibold hover:bg-muted">
+                        <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
+                        Day to accounts
+                      </button>
+                    </div>
+                    {filtered && (
                       <p className="mt-1.5 text-[11px] text-muted-foreground" role="status">
                         {`${visibleReceipts.length} of ${billedOrders.length} bills`}
                       </p>
@@ -1454,7 +1506,7 @@ Why is it cancelled?`)
                   {/* Rows */}
                   <div className="divide-y divide-border">
                     {visibleReceipts.length === 0 && (
-                      <p className="px-4 py-8 text-center text-sm text-muted-foreground">No bills match “{receiptSearch.trim()}”.</p>
+                      <p className="px-4 py-8 text-center text-sm text-muted-foreground">{words.length > 0 ? `No bills match “${receiptSearch.trim()}”${receiptKind !== 'all' || receiptDay ? ' with these filters' : ''}.` : 'No bills for these filters.'}</p>
                     )}
                     {visibleReceipts.map(order => {
                       const checked = printSelectedIds.has(order.id)
@@ -1864,7 +1916,7 @@ Why is it cancelled?`)
               onEditDiscarded={() => { setAdminEditOrder(null); showMsg('ok', 'Edit discarded — the bill is as it was.') }}
               onBillEdited={(r) => {
                 const o = adminEditOrder
-                const next = { ...o, billNo: r.billNo, billedPairs: r.totals.totalQty, shopkeeperName: r.shopkeeperName, shopkeeperPhone: r.shopkeeperPhone, shopkeeperAddress: r.shopkeeperAddress }
+                const next = { ...o, billNo: r.billNo, billedPairs: r.totals.totalQty, shopkeeperName: r.shopkeeperName, shopkeeperPhone: r.shopkeeperPhone, shopkeeperAddress: r.shopkeeperAddress, billKind: billKindOf({ taxType: r.taxType, walkIn: o.billKind === 'cash' && r.taxType === 'untaxed' }) }
                 setMrpLinesMap(prev => ({ ...prev, [o.id]: r.lines.map(l => ({ artNumber: l.artNumber, mrp: l.mrp, qty: l.qty, hsn: l.hsn ?? null })) }))
                 setOrders(prev => prev.map(x => x.id === o.id ? { ...x, ...next } : x))
                 setAdminEditOrder(null)
@@ -1903,7 +1955,7 @@ Why is it cancelled?`)
               embedded
               onBillGenerated={(res) => {
                 const id = directOrder.id
-                const billed = { status: 'billed', isEmergency: true, billNo: res.billNo, billerId: currentBillerId ?? null, billedAt: new Date(res.billedAt) }
+                const billed = { status: 'billed', isEmergency: true, billNo: res.billNo, billerId: currentBillerId ?? null, billedAt: new Date(res.billedAt), billKind: billKindOf({ taxType: res.taxType, walkIn: res.retailerId == null }), billDate: istDay(new Date(res.billedAt)) }
                 // An order opened from Direct Billing may not be in this list yet: it is added.
                 setOrders(prev => prev.some(o => o.id === id) ? prev.map(o => o.id === id ? { ...o, ...billed } : o) : [{ ...directOrder, ...billed }, ...prev])
                 setDirectOrder(null)
@@ -2708,6 +2760,7 @@ Why is it cancelled?`)
       })()}
 
       {mailOrderIds && <BillMailDialog orderIds={mailOrderIds} onClose={() => setMailOrderIds(null)} />}
+      {accountsOpen && <AccountsDayDialog initialDate={receiptDay || istDay()} initialKind={receiptKind} onClose={() => setAccountsOpen(false)} />}
       {waOrderIds && <BillWhatsAppDialog orderIds={waOrderIds} onClose={() => setWaOrderIds(null)} />}
 
       {previewOrder && (
