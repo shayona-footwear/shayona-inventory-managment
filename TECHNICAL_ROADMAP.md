@@ -188,7 +188,7 @@ within 2 min; Refresh button unchanged.
 | DB-03 | Moves to Stage 5 with PERF-02 (same code). |
 
 
-### Owner report 15 Dec: "a tap gives no sign it is loading" (UX-01) — on `development` (add957e), NOT live
+### Owner report 15 Dec: "a tap gives no sign it is loading" (UX-01) — LIVE since 15 Dec (main ea2496b)
 
 Cause: Next shows a page's loading screen only once the server answers (1–3 s on a cold start), and the Home tiles
 navigate with router.push (never prefetched). Fix: an app-wide busy bar (components/busy-bar.tsx) that appears
@@ -196,13 +196,13 @@ within ~0.15 s of a tap while a page change or server action started by that tap
 excluded), and the tapped Home tile shows a spinner + "Opening…" at once. No server/DB cost. Measured on a slow
 connection: tile 0.06 s, bar 0.15 s, page 1.6 s (nothing was shown before).
 
-### Stage 5 — Performance (15 Dec 2026) — on `development`, NOT live
+### Stage 5 — Performance (15 Dec 2026) — PERF-02 + PERF-03 part 1 LIVE (main ea2496b); part 2 on `development`
 
 | Item | Commit | Result |
 |---|---|---|
 | PERF-02 + DB-03 | `ed01279` | /orders, /orders/salesman, /orders/biller send only the catalogue version; screens use the phone's saved copy (re-downloaded only after a Master edit; old copy used meanwhile). Dispatcher gets no catalogue; full retailer rows only for billers. Salesman page 2,606 → 67 KB (~1.4 → 0.2–0.4 s), biller 2,973 → 591 KB, dispatcher 2,752 → 213 KB; a salesman visit no longer reads the catalogue tables. Trade-off: a phone's very first visit waits ~2–3 s for article search (one-time download). Found while testing: text typed before a page becomes interactive can be lost — normal for server-drawn pages, not caused by this change (smaller pages shorten that moment). |
 | PERF-03 part 1 | `890a951` | Master → Retailers draws 100 parties at a time (was all 905, twice): accountant /master 5,153 → 2,218 KB. |
-| PERF-03 part 2 | — | **Open:** Master still sends 1.8 MB of data for all 9 tabs on open. Per-tab loading touches articles-tab.tsx / settings-tab.tsx, which another session is editing right now — do after their work is committed. |
+| PERF-03 part 2 | `6ff4b29` (NOT live) | Articles (~1.1 MB) and retailers (~0.35 MB) start with the page but stream in behind it; Master shows at once. Same server, same moment, 10 runs: Master shown 2.03 → 0.43 s; articles data 1.97 → 1.52 s (another 5-run sample 1.33 → 1.49 s: within noise, no slowdown). Same database work. Only page.tsx + master-dashboard.tsx changed (the other session's tab edits untouched). |
 
 ## 4. Per-change cost statement for Stage 1 (as required by AGENTS.md)
 
