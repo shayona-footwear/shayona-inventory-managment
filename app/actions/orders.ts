@@ -280,7 +280,6 @@ export async function selfAssignOrder(orderId: number): Promise<{ orderId: numbe
     .returning({ id: orders.id })
   if (result.length === 0) throw new Error('Order is no longer available')
   revalidatePath('/orders')
-  revalidatePath('/orders/picker')
   revalidatePath('/orders/admin')
   return { orderId, pickerId: u.id }
 }
@@ -298,7 +297,6 @@ export async function unassignOrder(orderId: number): Promise<{ orderId: number 
     .set({ pickerId: null, status: 'pending', updatedAt: sql`now()` })
     .where(eq(orders.id, orderId))
   revalidatePath('/orders')
-  revalidatePath('/orders/picker')
   revalidatePath('/orders/admin')
   return { orderId }
 }
@@ -405,7 +403,6 @@ export async function markOrderPacked(orderId: number) {
     .where(eq(orders.id, orderId))
   revalidatePath('/orders')
   revalidatePath('/orders/admin')
-  revalidatePath('/orders/picker')
 }
 
 // Save all item quantities/statuses in one round-trip, then mark the order packed.
@@ -430,7 +427,6 @@ export async function bulkSaveAndPackOrder(
 
   revalidatePath('/orders')
   revalidatePath('/orders/admin')
-  revalidatePath('/orders/picker')
 }
 
 // ── Biller actions ────────────────────────────────────────────────────────────
@@ -509,7 +505,6 @@ export async function sendBackToEdit(orderId: number) {
   revalidatePath('/orders')
   revalidatePath('/orders/admin')
   revalidatePath('/orders/biller')
-  revalidatePath('/orders/picker')
 }
 
 // ── Dispatcher actions ────────────────────────────────────────────────────────
@@ -599,7 +594,6 @@ export async function adminUpdateOrderStatus(orderId: number, status: OrderStatu
   revalidatePath('/inventory')
   revalidatePath('/orders')
   revalidatePath('/orders/admin')
-  revalidatePath('/orders/picker')
   revalidatePath('/orders/biller')
 }
 
@@ -634,7 +628,6 @@ export async function salesmanAssignPicker(orderId: number, pickerId: string) {
   if (!row) throw new Error('Order not found')
   revalidatePath('/orders')
   revalidatePath('/orders/admin')
-  revalidatePath('/orders/picker')
   return row
 }
 
@@ -651,7 +644,6 @@ export async function adminAssignPicker(orderId: number, pickerId: string) {
   if (!row) throw new Error('Order not found')
   revalidatePath('/orders')
   revalidatePath('/orders/admin')
-  revalidatePath('/orders/picker')
 }
 
 export async function adminUnassignPicker(orderId: number) {
@@ -665,7 +657,6 @@ export async function adminUnassignPicker(orderId: number) {
   if (!row) throw new Error('Order not found')
   revalidatePath('/orders')
   revalidatePath('/orders/admin')
-  revalidatePath('/orders/picker')
 }
 
 /** Returns orderId → pickerId map for all non-null picker assignments. */
