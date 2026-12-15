@@ -268,8 +268,9 @@ function NameEditor({ userId, name, onSaved }: { userId: string; name: string | 
 interface Props {
   users:{ id: string; name: string | null; email: string; role: string | null; createdAt: Date }[]
   currentUserId: string
-  vendors: Vendor[]
-  articles: Article[]
+  /** Streamed after the page (app/master/page.tsx): the tabs that need them wait for them. */
+  vendors: Promise<Vendor[]>
+  articles: Promise<Article[]>
   missingArticles: MissingArticle[]
   catalogReviewItems: CatalogReviewItem[]
   sets: OrderSet[]
@@ -287,8 +288,20 @@ const MASTER_TAB_LABEL: Record<string, string> = { users: 'Users', vendors: 'Ret
 export function MasterDashboard({ users, currentUserId, vendors: initialVendors, articles: initialArticles, missingArticles, catalogReviewItems, sets: initialSets, suppliers, assortments, deliveryPartners, isAccountant = false }: Props) {
   const [isPending, startTransition] = useTransition()
   const [userFilters, setUserFilters] = useState<FilterValues>({})
-  const [vendorList, setVendorList] = useState<Vendor[]>(initialVendors)
-  const [articleList, setArticleList] = useState<Article[]>(initialArticles)
+  // The two big lists arrive just after the page (audit PERF-03); until then their tabs show a placeholder.
+  const [vendorList, setVendorList] = useState<Vendor[] | null>(null)
+  const [articleList, setArticleList] = useState<Article[] | null>(null)
+  const [listError, setListError] = useState('')
+  useEffect(() => {
+    let live = true
+    const failed = () => { if (live) setListError('Could not load this list. Reload the page to try again.') }
+    initialVendors.then((v) => { if (live) setVendorList((cur) => cur ?? v) }, failed)
+    initialArticles.then((a) => { if (live) setArticleList((cur) => cur ?? a) }, failed)
+    return () => { live = false }
+  }, [initialVendors, initialArticles])
+  const listWait = listError
+    ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-300">{listError}</p>
+    : <div className="space-y-3" aria-busy="true" aria-label="Loading">{Array.from({ length: 6 }, (_, i) => <div key={i} className="h-14 animate-pulse rounded-xl bg-muted" />)}</div>
   const [setList, setSetList] = useState<OrderSet[]>(initialSets)
   const [partnerList, setPartnerList] = useState<DeliveryPartner[]>(deliveryPartners)
 
@@ -363,9 +376,9 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
             className="flex w-full mb-4 sm:mb-6 md:hidden"
           >
             {!isAccountant && <TabsTrigger value="users"    className="text-xs sm:text-sm">Users ({users.length})</TabsTrigger>}
-            <TabsTrigger value="vendors"  className="text-xs sm:text-sm">Retailers ({vendorList.length})</TabsTrigger>
+            <TabsTrigger value="vendors"  className="text-xs sm:text-sm">Retailers ({vendorList?.length ?? '…'})</TabsTrigger>
             <TabsTrigger value="suppliers" className="text-xs sm:text-sm">Suppliers ({suppliers.length})</TabsTrigger>
-            <TabsTrigger value="articles" className="text-xs sm:text-sm">Articles ({articleList.length})</TabsTrigger>
+            <TabsTrigger value="articles" className="text-xs sm:text-sm">Articles ({articleList?.length ?? '…'})</TabsTrigger>
             <TabsTrigger value="assortments" className="text-xs sm:text-sm">Assortments ({assortments.length})</TabsTrigger>
             <TabsTrigger value="delivery" className="text-xs sm:text-sm">Delivery partners ({partnerList.length})</TabsTrigger>
             {isAdmin && <TabsTrigger value="sets" className="text-xs sm:text-sm">Sets ({setList.length})</TabsTrigger>}
@@ -461,7 +474,7 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
 
           {/* ── Vendors tab ── */}
           <TabsContent value="vendors">
-            <VendorsTab initialVendors={vendorList} onListChange={setVendorList} />
+            {vendorList ? <VendorsTab initialVendors={vendorList} onListChange={setVendorList} /> : listWait}
           </TabsContent>
 
           {/* ── Articles tab ── */}
@@ -470,7 +483,7 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
           </TabsContent>
 
           <TabsContent value="articles">
-            <ArticlesTab initialArticles={articleList} initialMissingArticles={missingArticles} initialReviewItems={catalogReviewItems} canReviewCatalog={!isAccountant} onListChange={setArticleList} />
+            {articleList ? <ArticlesTab initialArticles={articleList} initialMissingArticles={missingArticles} initialReviewItems={catalogReviewItems} canReviewCatalog={!isAccountant} onListChange={setArticleList} /> : listWait}
           </TabsContent>
 
           <TabsContent value="assortments">
@@ -479,7 +492,7 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
 
           {/* ── Delivery partners (admin, accountant): tempo drivers and their areas ── */}
           <TabsContent value="delivery">
-            <DeliveryTab partners={partnerList} onPartnersChange={setPartnerList} vendors={vendorList} onVendorsChange={setVendorList} />
+            {vendorList ? <DeliveryTab partners={partnerList} onPartnersChange={setPartnerList} vendors={vendorList} onVendorsChange={setVendorList} /> : listWait}
           </TabsContent>
 
           {/* ── Sets tab (admin only) ── */}
