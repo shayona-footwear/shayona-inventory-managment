@@ -25,6 +25,7 @@ import { mainLocationId } from '@/lib/inventory/ledger'
 import { assertPickerChoice } from '@/lib/orders/pickers'
 import { cleanHelpers, saveHelpers } from '@/lib/orders/picker-splits'
 import { nextOrderNumber } from '@/lib/orders/order-number'
+import { billAsOfBill } from '@/lib/orders/bill-as'
 import { matchBoxesToOrder } from './order-receipt'
 import { orderLinesWithColour, type OrderLineWithColour } from './order-lines' // order lines + colour codes
 import { claimOrderForDraft } from './order-match'
@@ -455,6 +456,7 @@ export async function generateDirectBill(
     const [order] = await tx.insert(orders).values({
       orderNumber: number, shopkeeperName: h.shopkeeperName, shopkeeperPhone: h.shopkeeperPhone, shopkeeperAddress: h.shopkeeperAddress,
       retailerId: r?.id ?? null, billerId: actor.id, pickerId, status: 'billed', isEmergency: true, billedAt: sql`now()`,
+      billAs: billAsOfBill(walk ? 'untaxed' : bill.taxType ?? r!.taxType, !!walk), // the series it was billed in
       totalBundles: cleanBundles(bill.bundles), totalCartons: cleanCartons(bill.cartons), // printed big on the bill for the tempo driver
     }).returning({ id: orders.id, billedAt: orders.billedAt })
     await saveHelpers(tx, order.id, helpers, { replace: false })
@@ -509,6 +511,7 @@ async function billOrderFromDraft(
   const helpers = cleanHelpers(bill.helpers, pickerId, lines.reduce((t, l) => t + l.qty, 0))
   const [row] = await tx.update(orders).set({
     status: 'billed', isEmergency: true, pickerId, billerId: actor.id, retailerId: o.retailerId,
+    billAs: billAsOfBill(walk ? 'untaxed' : bill.taxType ?? o.taxType!, !!walk), // remembered for billing again
     packedAt: sql`coalesce(${orders.packedAt}, now())`, billedAt: sql`now()`, updatedAt: sql`now()`,
     totalBundles: cleanBundles(bill.bundles), totalCartons: cleanCartons(bill.cartons),
   }).where(eq(orders.id, orderId)).returning({ billedAt: orders.billedAt })

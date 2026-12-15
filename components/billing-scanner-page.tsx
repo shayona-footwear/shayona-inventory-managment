@@ -32,6 +32,7 @@ import { DialogKeys } from '@/components/dialog-keys'
 import { askConfirm } from '@/components/confirm-dialog'
 import { BillTypeChoice } from '@/components/bill-type-choice'
 import { billStartFor } from '@/lib/orders/bill-as'
+import { BillAsBadge } from '@/components/bill-as-choice'
 import { DEFAULT_BILL_RATES, computeBillTotals, lineDiscKey, receivedProblem, withReceived, ratePaise, ratesBp, toBp, type BillRates, type TaxType } from '@/lib/billing/bill-totals'
 import { MAX_BUNDLES, MAX_CARTONS, cleanBundles, cleanCartons } from '@/lib/billing/bundles'
 import { BillRatesFields, resolveRates, type RateEdits } from '@/components/bill-rates-fields'
@@ -364,6 +365,16 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const partyId = onBillGenerated && !forOrder && !isEdit && selectedVendor && !/^(bill|draft|order)-/.test(selectedVendor.id) ? selectedVendor.id : null
   const [partyOrders, setPartyOrders] = useState<OpenPartyOrder[]>([])
   const [matchOrderId, setMatchOrderId] = useState<number | null>(null)
+  /**
+   * Bill on the party's open order: the bill takes the order's mark (owner, 15 Dec 2026: a Sai order
+   * stays Sai in Direct bill); off again → the party's own type. A Cash order is billed from its own
+   * screen as walk-in (a walk-in bill cannot be tied to an order here).
+   */
+  function chooseMatchOrder(o: OpenPartyOrder | null) {
+    setMatchOrderId(o?.id ?? null)
+    const start = billStartFor(o && o.billAs !== 'cash' ? o.billAs : null, selectedVendor?.taxType ?? null)
+    setTaxType(start.taxType)
+  }
   useEffect(() => {
     setPartyOrders([]); setMatchOrderId(null)
     if (!partyId) return
@@ -632,6 +643,9 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     setCartons('')
     setMatchOrderId(null)
     toggleWalkIn(false)
+    // ⚡ Order: start again as it is marked (a Sai order stays Sai; owner, 15 Dec 2026).
+    const om = forOrder ? orderRef.current?.order : undefined
+    if (om) { const start = billStartFor(om.billAs, om.taxType); if (start.walkIn) toggleWalkIn(true); else setTaxType(start.taxType) }
     setRateEdits({})
     setLineDiscPct(30)
     setOwnDisc({})
@@ -1433,7 +1447,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                   return (
                     <div key={o.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
                       <span className="min-w-0 flex-1 text-xs">
-                        <b className="font-mono">{o.orderNumber}</b>
+                        <b className="font-mono">{o.orderNumber}</b>{' '}<BillAsBadge value={o.billAs} />
                         {` · ${new Date(o.orderedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} · ${o.pairs} pairs`}
                         {o.salesmanName ? ` · ${o.salesmanName}` : ''}
                       </span>
@@ -1445,7 +1459,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                           {openingOrderId === o.id ? `Opening ${o.orderNumber}…` : `Bill on ${o.orderNumber}`}
                         </button>
                       ) : (
-                        <button type="button" aria-pressed={on} onClick={() => setMatchOrderId(on ? null : o.id)}
+                        <button type="button" aria-pressed={on} onClick={() => chooseMatchOrder(on ? null : o)}
                           className={`h-9 shrink-0 rounded-lg border px-3 text-xs font-semibold ${on ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-amber-500 bg-background hover:bg-amber-100 dark:hover:bg-amber-900/40'}`}>
                           {on ? `✓ Billing on ${o.orderNumber}` : `Bill on ${o.orderNumber}`}
                         </button>

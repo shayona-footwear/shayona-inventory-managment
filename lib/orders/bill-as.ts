@@ -36,3 +36,12 @@ export function billStartFor(billAs: BillAs | null | undefined, partyTaxType: Ta
   if (billAs === 'shayona') return { walkIn: false, taxType: party === 'untaxed' ? 'intra_state' : party }
   return { walkIn: false, taxType: party }
 }
+
+/**
+ * The mark a bill leaves on its order (owner, 15 Dec 2026: "once marked Sai it should remember, even
+ * in Direct bill"): billing saves the series it was made in, so billing it again, editing it or
+ * opening it later starts the same way. Walk-in = Cash, without GST = Sai, else Shayona.
+ */
+export function billAsOfBill(taxType: TaxType, walkIn: boolean): BillAs {
+  return walkIn ? 'cash' : taxType === 'untaxed' ? 'sai' : 'shayona'
+}
