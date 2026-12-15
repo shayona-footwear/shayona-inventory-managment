@@ -14,6 +14,8 @@ import { rupees } from '@/lib/billing/bill-amounts'
 import { BillFileError, billDate, billFileName, billPdfs, cleanBillIds, inr, loadBillsForFile } from '@/lib/billing/bill-files'
 import { parseEmailList } from '@/lib/email-address'
 import { wakeWhatsAppSender } from '@/lib/payments/whatsapp'
+import { dayCounts, getAccountsMail, saveAccountsMail, sendDayToAccounts, type AccountsMailRun, type AccountsMailSetting, type DayCount } from '@/lib/billing/accounts-mail'
+import { cleanBillKinds } from '@/lib/billing/bill-kind'
 
 const MAX_BILLS = 20
 
@@ -162,4 +164,43 @@ async function sendBills(u: SessionUser, input: { orderIds: number[]; to: string
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
+}
+
+// ── Bills to the old ERP's accounts (owner, 15 Dec 2026; lib/billing/accounts-mail.ts) ──────────
+
+/** Master → Settings: the accounts email and its automatic switch. 1 query. */
+export async function getAccountsMailSetup(): Promise<AccountsMailSetting> {
+  await requirePermission('settings.bill')
+  return getAccountsMail(db)
+}
+
+/** Save the accounts addresses and the evening switch. 1 transaction. */
+export async function saveAccountsMailSetup(to: string, auto: boolean): Promise<BillEmailResult<{ setting: AccountsMailSetting }>> {
+  const u = await requirePermission('settings.bill')
+  try {
+    return { ok: true, setting: await saveAccountsMail(db, { id: u.id, name: u.name }, { to, auto }) }
+  } catch (e) {
+    return failure(e, 'Not saved. Try again.')
+  }
+}
+
+export interface AccountsDay { to: string[]; auto: boolean; last: AccountsMailRun | null; senderReady: boolean; counts: DayCount[] }
+
+/** Receipts → Day to accounts: the day's bills per series and where they go. 3 queries in parallel. */
+export async function getAccountsDay(date: string): Promise<AccountsDay> {
+  await requireAnyRole('biller', 'admin', 'accountant')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Bad date.')
+  const [setting, counts, sender] = await Promise.all([getAccountsMail(db), dayCounts(db, date), getSenderInfo(db)])
+  return { to: setting.to, auto: setting.auto, last: setting.last, senderReady: Boolean(sender.email && sender.hasPassword), counts }
+}
+
+/** Send one bill date's bills (chosen series) to the accounts email as one PDF. */
+export async function mailDayToAccounts(input: { date: string; kinds: string[] }): Promise<BillEmailResult<{ bills: number; sentTo: string[] }>> {
+  const u = await requireAnyRole('biller', 'admin', 'accountant')
+  try {
+    const r = await sendDayToAccounts(db, { id: u.id, name: u.name }, { date: String(input.date ?? ''), kinds: cleanBillKinds(input.kinds) })
+    return { ok: true, bills: r.bills, sentTo: r.to }
+  } catch (e) {
+    return failure(e, 'Email not sent. Try again.')
+  }
 }

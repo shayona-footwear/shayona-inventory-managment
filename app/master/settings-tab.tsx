@@ -10,6 +10,7 @@ import QRCode from 'qrcode'
 import { getMessagesPage, linkWhatsAppAction, saveMessagesSettingsAction } from '@/app/actions/settings'
 import type { MessageSettings, MessagesPage } from '@/lib/settings/messages'
 import { BillEmailSettings } from '@/components/master/bill-email-settings'
+import { AccountsEmailSettings } from '@/components/master/accounts-email-settings'
 import { askConfirm } from '@/components/confirm-dialog'
 
 const inputCls = 'rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring'
@@ -42,6 +43,7 @@ export function SettingsTab() {
         <p className="px-1 text-xs text-muted-foreground">
           The WhatsApp laptop watches this Gmail for new receipts. After a change it moves to the new Gmail by itself within a minute.
         </p>
+        <AccountsEmailSettings />
       </div>
     </div>
   )

@@ -49,11 +49,11 @@ export function cleanBillIds(ids: unknown): number[] {
   return [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))]
 }
 
-/** The billed bills, in bill order. Throws BillFileError for a missing, unbilled or empty bill. 1 query. */
-export async function loadBillsForFile(db: DbOrTx, orderIds: number[]): Promise<BillForFile[]> {
+/** The billed bills, in bill order (at most `max`: 20 for a share, a day's bills for the accounts email). Throws BillFileError for a missing, unbilled or empty bill. 1 query. */
+export async function loadBillsForFile(db: DbOrTx, orderIds: number[], max: number = MAX_FILE_BILLS): Promise<BillForFile[]> {
   const ids = cleanBillIds(orderIds)
   if (ids.length === 0) throw new BillFileError('Select the bills first.')
-  if (ids.length > MAX_FILE_BILLS) throw new BillFileError(`At most ${MAX_FILE_BILLS} bills at once.`)
+  if (ids.length > max) throw new BillFileError(`At most ${max} bills at once.`)
   const r = await db.execute<{
     id: number; orderNumber: string; billNo: string | null; shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null
     billedAt: string | null; status: string; retailerId: string | null; partyGstin: string | null; rPhone: string | null; rShopPhone: string | null
