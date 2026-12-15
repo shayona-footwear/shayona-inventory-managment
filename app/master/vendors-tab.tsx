@@ -110,7 +110,7 @@ const EMPTY_FORM: VendorForm = {
 
 function StatusBadge({ status }: { status: string }) {
   return (
-    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+    <span className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${
       status === 'active'
         ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400'
         : 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400'

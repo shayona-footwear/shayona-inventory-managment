@@ -39,7 +39,8 @@ export function BillAsChoice({ value, onChange, disabled, compact, label = 'Bill
               className={`min-w-0 flex-1 whitespace-nowrap rounded-lg px-1.5 font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${compact ? 'h-8 text-xs' : 'h-11 text-sm'} ${
                 on ? ON[b] : 'text-muted-foreground hover:bg-background hover:text-foreground'
               }`}>
-              {compact ? BILL_AS_SHORT[b] : BILL_AS_LABEL[b]}
+              {/* Phones: the short name (the full one is in the hint below; audit UI-05). */}
+              {compact ? BILL_AS_SHORT[b] : <><span className="sm:hidden">{BILL_AS_SHORT[b]}</span><span className="hidden sm:inline">{BILL_AS_LABEL[b]}</span></>}
             </button>
           )
         })}

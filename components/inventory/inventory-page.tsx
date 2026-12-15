@@ -122,7 +122,8 @@ export function InventoryPage({ initialSummary, initialStock, initialInsights, s
   return (
     <div className="min-h-screen bg-background">
       <div className="max-w-7xl mx-auto px-4 py-6">
-        <div className="flex items-center justify-between gap-2 mb-2">
+        {/* Wraps on narrow phones: the buttons go under the title instead of over its subtitle (audit UI-04). */}
+        <div className="flex flex-wrap items-start justify-between gap-x-2 mb-2">
           <PageHeader title={`Inventory · ${INVENTORY_LABEL[tab] ?? ''}`} subtitle="Stock health, what sells, and every movement" />
           <div className="mb-4 sm:mb-6 flex shrink-0 items-center gap-2">
             {/* WhatsApp stock photos (owner, 15 Dec 2026): reachable on phones too, where the sidebar is hidden. */}

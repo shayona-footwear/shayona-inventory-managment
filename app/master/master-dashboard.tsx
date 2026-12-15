@@ -431,7 +431,8 @@ export function MasterDashboard({ users, currentUserId, vendors: initialVendors,
             {/* ── Desktop: table ── */}
             <div className="hidden sm:block rounded-xl border border-border overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                {/* Tablets: scroll sideways instead of breaking names and roles mid-word (audit UI-02). */}
+                <table className="w-full min-w-[760px] text-sm">
                   <thead className="bg-muted/50">
                     <tr>
                       <th className="text-left px-4 py-3 font-medium text-muted-foreground">Name</th>
