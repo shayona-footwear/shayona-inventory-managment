@@ -24,6 +24,7 @@ import { normalizeArticleValue } from '@/lib/article-utils'
 import { applyAdvance } from '@/lib/payments/payments'
 import { enforceCredit } from '@/lib/payments/credit'
 import { assertPickerChoice } from '@/lib/orders/pickers'
+import { billAsOfBill } from '@/lib/orders/bill-as'
 import { cleanHelpers, saveHelpers, type PickerHelper } from '@/lib/orders/picker-splits'
 import { stampBillLineHsn } from './bill-number'
 import { createDraft, loadDraft, postOrderScans, releaseOrderScans, type DraftDetail, type DraftHeader, type StockOutCounts } from './bill-stock'
@@ -340,7 +341,7 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
       ...(input.bundles === undefined ? {} : { totalBundles: cleanBundles(input.bundles) }),
       ...(input.cartons === undefined ? {} : { totalCartons: cleanCartons(input.cartons) }),
     }
-    await tx.update(orders).set({ retailerId: newRetailerId, pickerId, ...shop, ...bundles, updatedAt: sql`now()` }).where(eq(orders.id, orderId))
+    await tx.update(orders).set({ retailerId: newRetailerId, pickerId, ...shop, ...bundles, billAs: billAsOfBill(walk ? 'untaxed' : input.taxType ?? cur.taxType, !!walk), updatedAt: sql`now()` }).where(eq(orders.id, orderId))
     if (helpers) await saveHelpers(tx, orderId, helpers, { replace: true })
     const savedRates: BillRates = { discountPct: Number(cur.discountPct), cgstPct: Number(cur.cgstPct), sgstPct: Number(cur.sgstPct), igstPct: Number(cur.igstPct) }
     const bill = await freezeSaleBill(tx, actor, { orderId, source: cur.source, lines, lineDiscPct: h.lineDiscPct, party, billDate: cur.billDate, rates: input.rates ?? savedRates })

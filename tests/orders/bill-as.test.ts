@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { billStartFor, cleanBillAs, isBillAs } from '../../lib/orders/bill-as'
+import { billAsOfBill, billStartFor, cleanBillAs, isBillAs } from '../../lib/orders/bill-as'
 
 describe('order bill as (Shayona / Sai / Cash)', () => {
   test('unknown or missing marks are Shayona', () => {
@@ -24,5 +24,14 @@ describe('order bill as (Shayona / Sai / Cash)', () => {
 
   test('no mark (older data) keeps the party type as before', () => {
     assert.deepEqual(billStartFor(undefined, 'untaxed'), { walkIn: false, taxType: 'untaxed' })
+  })
+
+  test('a bill leaves its series on the order, so billing again starts the same', () => {
+    assert.equal(billAsOfBill('untaxed', false), 'sai')
+    assert.equal(billAsOfBill('intra_state', false), 'shayona')
+    assert.equal(billAsOfBill('inter_state', false), 'shayona')
+    assert.equal(billAsOfBill('untaxed', true), 'cash')
+    // Round trip: a Sai bill → Sai mark → opens as Sai again, even for a GST party.
+    assert.deepEqual(billStartFor(billAsOfBill('untaxed', false), 'intra_state'), { walkIn: false, taxType: 'untaxed' })
   })
 })

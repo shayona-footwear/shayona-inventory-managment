@@ -10,6 +10,7 @@ import { recordReceivedPairs } from '@/lib/billing/received-pairs'
 import { cleanBundles, cleanCartons } from '@/lib/billing/bundles'
 import { moveDraftToOrder, openOrdersForParty, type OpenPartyOrder } from '@/lib/billing/order-match'
 import { assertPickerChoice } from '@/lib/orders/pickers'
+import { billAsOfBill } from '@/lib/orders/bill-as'
 import { editBillByScan, loadBillForEdit, type BillForEdit, type EditedBill } from '@/lib/billing/edit-bill'
 import { cancelOrderBill, restoreCancelledBill, type RestoredBill } from '@/lib/billing/cancel-bill'
 import { openAdminBillEdit, saveAdminBillEdit, type AdminEditInput, type AdminEditedBill, type BillEditOpen } from '@/lib/billing/admin-edit-bill'
@@ -163,7 +164,7 @@ export async function billOrder(
     if (o.status === 'billed') await cancelSaleBill(tx, actor, orderId, 'billed again')
     // isEmergency is kept: true = billed without the picker (Direct bill icon on Receipts).
     // Total bundles + cartons (optional): printed big on the bill for the tempo driver (owner, 4–5 Dec 2026).
-    await tx.update(orders).set({ status: 'billed', billerId: actor.id, pickerId, billedAt: sql`now()`, retailerId: o.retailerId, totalBundles: cleanBundles(opts.bundles), totalCartons: cleanCartons(opts.cartons), updatedAt: sql`now()` })
+    await tx.update(orders).set({ status: 'billed', billerId: actor.id, pickerId, billedAt: sql`now()`, retailerId: o.retailerId, billAs: billAsOfBill(walk ? 'untaxed' : opts.taxType ?? o.taxType!, !!walk), totalBundles: cleanBundles(opts.bundles), totalCartons: cleanCartons(opts.cartons), updatedAt: sql`now()` })
       .where(and(eq(orders.id, orderId)))
     // Pairs received per order line; what was not received stays marked on the order.
     if (opts.packed?.length) await recordReceivedPairs(tx, actor, orderId, opts.packed)
