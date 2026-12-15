@@ -33,9 +33,12 @@ async function main() {
     check(Number(await one(`select count(*) from scan_events e where e.status='voided'
       and exists (select 1 from stock_movements m where m."idempotencyKey"='scan_event:'||e.id||':post')
       and not exists (select 1 from stock_movements m where m."idempotencyKey"='scan_event:'||e.id||':void')`)) === 0, 'every voided scan is reversed')
+    // legacy_scans was dropped by 0043 (empty since the first release): check it only where it still exists.
+    if (await one(`select to_regclass('legacy_scans') is not null`)) {
     const legacyQty = Number(await one(`select coalesce(sum(quantity),0) from legacy_scans`))
     const importedQty = Number(await one(`select coalesce(sum(quantity),0) from scan_events where source='legacy_import'`))
     check(legacyQty === importedQty, 'legacy quantity fully imported', `${legacyQty} legacy vs ${importedQty} imported (differences are listed by the import script)`)
+    }
     check(Number(await one(`select count(*) from (select 1 from scan_events where status='active' and "dedupeKey" is not null group by purpose, "dedupeKey" having count(*)>1) d`)) === 0, 'no label has two active scans')
 
     // Party ledger (migration 0017; docs/architecture/payments.md)
@@ -91,6 +94,7 @@ async function main() {
       const same: Array<[string, string]> = [['vendors', 'retailers'], ['scans', 'legacy_scans'], ['user', 'user'], ['orders', 'orders'], ['order_items', 'order_items'], ['bill_lines', 'bill_lines']]
       for (const [before, after] of same) {
         if (!man.tables[before]) continue
+        if (!(await one(`select to_regclass('${after}') is not null`))) continue // dropped since (0043)
         const now = Number(await one(`select count(*) from "${after}"`))
         if (afterReset && after === 'legacy_scans') { check(now === 0, 'legacy_scans cleared by the reset', `found ${now}`); continue }
         check(now === man.tables[before].rows, `${after} row count unchanged`, `${man.tables[before].rows} → ${now}`)
