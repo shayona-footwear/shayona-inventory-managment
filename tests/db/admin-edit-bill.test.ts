@@ -116,6 +116,42 @@ describe('admin edit bill on the Direct Billing screen (integration)', { skip: !
     await healthy()
   })
 
+  test('bill no. typed on the edit: must be free (also on cancelled bills) and fit the series; ledger and counter follow', async () => {
+    // Another bill (hand pairs only) holds a number.
+    const d2 = await createDraft(h.db, admin, {})
+    const other = await generateDirectBill(h.db, admin, d2, { shopkeeperName: 'Om Shoes', lineDiscPct: 30, manualLines: [{ artNumber: 'SF2115G', mrp: 499.5, qty: 1 }] },
+      { pickerId: 'u-admin', rates })
+    const header = { shopkeeperName: 'Ram Footwear', lineDiscPct: 25, manualLines: [] }
+    const input = { retailerId: 'V2', pickerId: 'u-admin', rates, remove: [] }
+    const { draft } = await openAdminBillEdit(h.db, admin, orderId)
+    await assert.rejects(saveAdminBillEdit(h.db, admin, draft.id, header, { ...input, billNo: other.billNo }), /already used by another bill/)
+    await assert.rejects(saveAdminBillEdit(h.db, admin, draft.id, header, { ...input, billNo: 'E5' }), /does not fit/)
+    await assert.rejects(saveAdminBillEdit(h.db, admin, draft.id, header, { ...input, billNo: ' ' }), /Type the bill no/)
+    assert.equal((await active()).billNo, billNo, 'nothing saved')
+
+    const r = await saveAdminBillEdit(h.db, admin, draft.id, header, { ...input, billNo: '0500' })
+    assert.equal(r.billNo, '500')
+    const now = await active()
+    assert.deepEqual([now.billNo, now.billDate], ['500', billDate])
+    assert.equal(await num(sql`SELECT count(*) FROM orders WHERE id = ${orderId} AND "billNo" = '500'`), 1)
+    assert.equal(await num(sql`SELECT count(*) FROM sale_bills WHERE "orderId" = ${orderId} AND status = 'cancelled' AND "billNo" = ${billNo}`) > 0, true, 'old number stays on its cancelled row')
+    assert.equal(await num(sql`SELECT count(*) FROM party_ledger_entries WHERE "saleBillId" = ${now.id} AND kind = 'bill' AND "refNo" = '500'`), 1)
+    assert.equal(await num(sql`SELECT next FROM document_sequences WHERE name = 'sale_bill'`), 501, 'next bill never takes 500')
+    assert.match(String((await q<{ reason: string }>(sql`SELECT reason FROM audit_events WHERE action = 'bill.edited' AND "entityId" = ${String(orderId)} ORDER BY id DESC LIMIT 1`))[0].reason), new RegExp(`bill no\\. ${billNo} → 0500`))
+
+    // The old number, now only on a cancelled row of this order, is not free for the other bill.
+    const e2 = await openAdminBillEdit(h.db, admin, other.id)
+    await assert.rejects(saveAdminBillEdit(h.db, admin, e2.draft.id, { shopkeeperName: 'Om Shoes', lineDiscPct: 30, manualLines: [{ artNumber: 'SF2115G', mrp: 499.5, qty: 1 }] },
+      { retailerId: 'V1', pickerId: 'u-admin', rates, remove: [], billNo }), /already used by another bill/)
+    await discardDraft(h.db, admin, e2.draft.id)
+    // A lower free number is allowed and leaves the counter alone.
+    const e3 = await openAdminBillEdit(h.db, admin, orderId)
+    assert.equal((await saveAdminBillEdit(h.db, admin, e3.draft.id, header, { ...input, billNo: '300' })).billNo, '300')
+    assert.equal(await num(sql`SELECT next FROM document_sequences WHERE name = 'sale_bill'`), 501)
+    billNo = '300'
+    await healthy()
+  })
+
   test('discard: boxes scanned in the edit are freed and the bill is unchanged; cancel / dispatch clean up an open edit', async () => {
     const before = await active()
     const { draft } = await openAdminBillEdit(h.db, admin, orderId)

@@ -1,7 +1,8 @@
 'use client'
 
 // Reports (owner, 27 Nov 2026; design: redesign canvas "Reports → Sales"). Tabs are added one at a
-// time as they are built: Sales (admin, accountant), Pickers (admin, accountant, supervisor; 1 Dec).
+// time as they are built: Sales (admin, accountant), Pickers (admin, accountant, supervisor; 1 Dec),
+// Old ERP check (admin, accountant; 15 Dec — bills against the old billing software's PDFs).
 // Every figure comes from the amounts saved on the bills. A period or filter change is ONE request
 // (GET /api/reports); the old figures stay on screen, dimmed, until the new ones arrive.
 // docs/architecture/reports.md.
@@ -17,6 +18,7 @@ import type { PickerReport } from '@/lib/reports/pickers'
 import { KIND_LABEL, divisionLabel } from '@/lib/reports/sales-labels'
 import { PeriodBar, card, getJson, inputCls, n, rs } from './shared'
 import { PickersTab } from './pickers-tab'
+import { OldErpTab } from './old-erp-tab'
 
 const OTHER_DIVISION = '__other' // same value as lib/reports/sales.ts (server-only module)
 const WHO_FIXED: Array<[string, string]> = [['shop', 'Retailer shop'], ['direct', 'Direct bills'], ['walkin', 'Walk-in'], ['none', 'No salesman']]
@@ -42,12 +44,12 @@ function query(r: PeriodRange, f: Filters) {
 }
 
 interface SalesProps { initial: SalesReport; initialRange: PeriodRange; salesmen: Array<{ id: string; name: string }>; regions: string[]; divisions: string[] }
-const TAB_LABEL: Record<string, string> = { sales: 'Sales', pickers: 'Pickers' }
+const TAB_LABEL: Record<string, string> = { sales: 'Sales', pickers: 'Pickers', 'old-erp': 'Old ERP check' }
 
 export function ReportsPage({ today, sales, pickers, canEditRate }: {
   today: string; sales: SalesProps | null; pickers: { initial: PickerReport | null } | null; canEditRate: boolean
 }) {
-  const tabs = useMemo(() => [...(sales ? ['sales'] : []), ...(pickers ? ['pickers'] : [])], [sales, pickers])
+  const tabs = useMemo(() => [...(sales ? ['sales'] : []), ...(pickers ? ['pickers'] : []), ...(sales ? ['old-erp'] : [])], [sales, pickers])
   const [tab, setTab] = useHashTab(tabs, tabs[0] ?? 'sales')
   return (
     <div className="mx-auto max-w-7xl px-3 py-4 sm:px-4 sm:py-6 pb-28 md:pb-8">
@@ -71,6 +73,7 @@ export function ReportsPage({ today, sales, pickers, canEditRate }: {
         )}
         {tab === 'sales' && sales && <SalesTab today={today} {...sales} />}
         {tab === 'pickers' && pickers && <PickersTab today={today} initial={pickers.initial} canEditRate={canEditRate} />}
+        {tab === 'old-erp' && sales && <OldErpTab />}
       </div>
     </div>
   )

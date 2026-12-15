@@ -58,6 +58,8 @@ export interface FreezeInput {
   billDate?: string
   /** Bill discount and GST rates typed on the bill (owner, 24 Nov 2026); else the Master defaults. Walk-in: walkIn.discountPct. */
   rates?: BillRates
+  /** Bill no. typed by an admin on Edit bill (fits the bill's series); else the order's number or the next one. */
+  billNo?: string
 }
 
 /** The default rates (Master → Bill template). 1 query. */
@@ -84,7 +86,7 @@ export async function freezeSaleBill(tx: Tx, actor: Actor, p: FreezeInput): Prom
   const worked = computeBillTotals(p.lines, p.lineDiscPct, taxType, walk ? { discountBp: toBp(walk.discountPct) } : ratesBp(rates!))
   const t = walk?.receivedRupees != null ? withReceived(worked, walk.receivedRupees * 100) : worked
   if (t.grandTotalPaise <= 0) throw new Error('This bill comes to ₹0. Check the MRPs.')
-  const billNo = await assignBillNo(tx, p.orderId, billSeriesFor(taxType, !!walk))
+  const billNo = await assignBillNo(tx, p.orderId, billSeriesFor(taxType, !!walk), p.billNo)
   if (p.billDate !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(p.billDate)) throw new Error('Bad bill date.')
   const billDate = p.billDate ? sql`${p.billDate}::date` : IST_TODAY
   // Bill row and its ledger entry together (a walk-in bill has no entry: nothing is owed).

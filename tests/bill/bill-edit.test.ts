@@ -63,3 +63,14 @@ test('rebuilt lines keep the bill names and HSN; hand pairs and boxes go on thei
   // A hand pair typed for a new article.
   assert.deepEqual(rebuildBillLines([], [{ artNumber: 'NEW1', mrp: 100, qty: 2 }], []), [{ artNumber: 'NEW1', mrp: 100, qty: 2, hsn: null }])
 })
+
+test('a typed bill no. is read in its series: prefix optional, any case, digits padded; anything else is refused', async () => {
+  const { parseTypedBillNo } = await import('../../lib/billing/bill-number')
+  assert.deepEqual(parseTypedBillNo('12', '', 0), { billNo: '12', n: 12 })
+  assert.deepEqual(parseTypedBillNo(' 0012 ', '', 0), { billNo: '12', n: 12 })
+  assert.deepEqual(parseTypedBillNo('e7', 'E', 0), { billNo: 'E7', n: 7 })
+  assert.deepEqual(parseTypedBillNo('7', 'E', 3), { billNo: 'E007', n: 7 })
+  assert.deepEqual(parseTypedBillNo('SSP/26-27/45', 'SSP/26-27/', 0), { billNo: 'SSP/26-27/45', n: 45 })
+  for (const bad of ['', '0', 'W7', 'E7A', '1.5', '12345678901']) assert.equal(parseTypedBillNo(bad, 'E', 0), null, bad)
+  assert.equal(parseTypedBillNo('E7', '', 0), null, 'a Sai-looking number on a Shayona bill')
+})

@@ -106,6 +106,7 @@ export function sidebarSections(roles: readonly Role[]): SideSection[] {
       ...(can('reports.view') ? [{ href: '/reports', label: 'Reports', icon: 'reports' as NavIcon, children: [
         ...(can('reports.sales') ? [{ href: '/reports#sales', label: 'Sales' }] : []),
         ...(can('reports.pickers') ? [{ href: '/reports#pickers', label: 'Pickers' }] : []),
+        ...(can('reports.sales') ? [{ href: '/reports#old-erp', label: 'Old ERP check' }] : []),
       ] }] : []),
     ] },
   ]

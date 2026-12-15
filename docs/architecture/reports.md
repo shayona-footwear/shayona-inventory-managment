@@ -120,11 +120,46 @@ Nothing is cached: bills change during the day. `sale_bills` has no index on `bi
 hundred bills a month a scan is cheap. If the table grows to tens of thousands of rows, measure, then
 propose `CREATE INDEX ON sale_bills ("billDate") WHERE status = 'active'` (needs approval).
 
+## Old ERP check tab (owner, 15 Dec 2026)
+
+Accounts and GST filing stay in the old billing software, so every production bill must also be
+there with the same articles, pairs and rates (production is the reference). Admin and accountant
+(`reports.sales`) upload two PDFs exported from the old software for the same dates:
+
+- **Sales register** — "Sales:- Bill Party+Deliverywise @Cost Rate Detail" (REPO3.TXT). Needed: the
+  only report with every line's rate. Its "cost rate" is the line rate after the bill discount and with
+  GST, plus the bill's round off spread over the lines (217 → 217.03; a 0% discount bill with GST shows
+  700 as 735). The check takes the production bill's discount and GST out, then the spread most lines
+  agree on, before comparing rates.
+- **Ledger** — "LEDGER ACCOUNT" (REPO2.TXT). Optional: party code of each bill, bill total, taxable and
+  GST (accounts 011011 / 01S002 / 78C001 / 78S001 / 78I001), returns (SLR).
+
+Matching: same party (`retailers.partyCode` = ledger code, or the same name; the register cuts names
+at ~36 letters) and dates ≤ 6 days apart, 1↔1, 1↔2 or 2↔1; then same party 7–10 days apart; then any
+party or walk-in with the same goods and amount. Article names are reduced to family + number
+(`pug190` = PUG190G, `PU BELLY 38 370` = PUB038L, `sm1072` = SX1072G). Per matched bill every article's
+pairs at each rate are compared and turned into steps: ADD / REMOVE / CHANGE rate, a different item
+discount on every line (named once), an extra discount, GST type, bill discount, and "not explained"
+when the items do not account for the total. Results: Enter (not in old), Correct, Party or date
+differs, Same (₹1 round off: the old software rounds taxable, CGST and SGST each to the rupee), old
+bills with no production bill (from the first production bill on), old returns.
+
+`POST /api/old-erp-check` (a route, not a server action: actions are capped at 1 MB; Vercel allows
+4.5 MB). PDFs are read on the server with unpdf (lines rebuilt from text positions), **1 query** loads
+active bills ±10 days around the register's dates with their lines, nothing is saved or cached. The
+answer carries the Excel (base64, ~40 KB) so the PDFs are read once; the printable "enter and correct"
+list is built in the browser (`lib/old-erp/print-html.ts`). Measured 15 Dec 2026 on the test DB with
+the real 20 Nov–15 Dec files (73 + 327 pages): register 0.3 s, ledger 1.2 s, query 0.7 s, whole
+request 7.5 s on `next dev`; answer 167 KB. Checked against the hand comparison of 14 Dec: same 7 to
+enter, and the register pins down the 4 bills the ledger alone could not (61, 83, 85, 108).
+
 ## Files
 
 `lib/reports/periods.ts` (pure), `lib/reports/sales.ts` (queries), `lib/reports/sales-excel.ts`,
 `lib/reports/sales-labels.ts`, `lib/reports/pickers.ts`, `lib/reports/picker-rate.ts` (pure),
 `lib/reports/pickers-excel.ts`, `app/api/reports/route.ts`, `app/actions/reports.ts`,
 `app/reports/page.tsx`, `components/reports/{reports-page,pickers-tab,shared}.tsx`,
-`components/orders/my-work-card.tsx`. Tests: `tests/reports/periods.test.ts`,
+`components/orders/my-work-card.tsx`. Old ERP check: `lib/old-erp/{pdf-lines,parse,articles,compare,query,excel,print-html}.ts`,
+`app/api/old-erp-check/route.ts`, `components/reports/old-erp-tab.tsx`, test `tests/reports/old-erp.test.ts`.
+Tests: `tests/reports/periods.test.ts`,
 `tests/db/reports-sales.test.ts`, `tests/db/reports-pickers.test.ts` (`TEST_DB_ENV_FILE=.env.local`).
