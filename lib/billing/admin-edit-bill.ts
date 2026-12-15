@@ -4,7 +4,8 @@
 // Owner decisions: admins only (billers keep the scan on / off dialog, lib/billing/edit-bill.ts); only
 // bills not yet dispatched; everything can change: boxes, pairs added by hand, discount, bill type,
 // GST rates, picker AND the party. The bill keeps its date; it keeps its number unless the bill type
-// moves it to another number series.
+// moves it to another number series or the admin types a new bill no. (owner, 15 Dec 2026: must fit
+// the series and be on no other bill, cancelled ones included; the counter moves past it).
 //
 // How an edit is held: an open direct_bill_drafts row tied to the billed order (created after it was
 // billed). Boxes scanned in the edit are reserved on that draft at once (as on Direct Billing), so no
@@ -185,6 +186,8 @@ export interface AdminEditInput {
   cartons?: number | null
   /** Boxes on the bill taken off (their labels). */
   remove: string[]
+  /** A new bill no. typed by the admin (owner, 15 Dec 2026), in the bill's series; absent keeps the number. */
+  billNo?: string
 }
 
 export interface AdminEditedBill {
@@ -215,6 +218,8 @@ export interface AdminEditedBill {
  */
 export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, header: Partial<DraftHeader>, input: AdminEditInput): Promise<AdminEditedBill> {
   if (input.taxType !== undefined && !isTaxType(input.taxType)) throw new Error('Unknown bill type.')
+  const typedNo = input.billNo == null ? undefined : String(input.billNo).trim().slice(0, 40)
+  if (typedNo === '') throw new Error('Type the bill no., or put the old one back.')
   const walk = input.walkIn ? cleanWalkIn(input.walkIn) : null
   const removeRaw = Array.isArray(input.remove) ? input.remove.map(String).slice(0, 2000) : []
 
@@ -314,6 +319,7 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
     const changes = [
       [added.length ? `+${plural(added.length)}` : '', removeKeys.length ? `−${plural(removeKeys.length)}` : ''].filter(Boolean).join(' / '),
       handAfter !== handBefore ? `by hand ${handBefore} → ${handAfter} pairs` : '',
+      typedNo !== undefined && typedNo.toUpperCase() !== cur.billNo.toUpperCase() ? `bill no. ${cur.billNo} → ${typedNo}` : '',
       partyChanged ? `party ${cur.retailerId ? cur.shopkeeperName : cur.customerName || 'walk-in'} → ${retailer?.partyName ?? walk?.name}` : '',
     ].filter(Boolean)
     const note = changes.length ? `Bill edited by admin: ${changes.join('; ')}` : 'Bill edited by admin'
@@ -343,7 +349,7 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
     await tx.update(orders).set({ retailerId: newRetailerId, pickerId, ...shop, ...bundles, updatedAt: sql`now()` }).where(eq(orders.id, orderId))
     if (helpers) await saveHelpers(tx, orderId, helpers, { replace: true })
     const savedRates: BillRates = { discountPct: Number(cur.discountPct), cgstPct: Number(cur.cgstPct), sgstPct: Number(cur.sgstPct), igstPct: Number(cur.igstPct) }
-    const bill = await freezeSaleBill(tx, actor, { orderId, source: cur.source, lines, lineDiscPct: h.lineDiscPct, party, billDate: cur.billDate, rates: input.rates ?? savedRates })
+    const bill = await freezeSaleBill(tx, actor, { orderId, source: cur.source, lines, lineDiscPct: h.lineDiscPct, party, billDate: cur.billDate, rates: input.rates ?? savedRates, ...(typedNo !== undefined ? { billNo: typedNo } : {}) })
 
     // Money.
     let reattachedPaise = 0

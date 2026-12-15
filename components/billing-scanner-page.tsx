@@ -488,6 +488,9 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   // ── Admin Edit bill: the billed bill, its boxes and hand pairs, and the edit's draft (owner, 1 Dec 2026) ──
   const [editInfo, setEditInfo] = useState<BillEditInfo | null>(null)
   const [editError, setEditError] = useState('')
+  /** Bill no. box on Edit bill (owner, 15 Dec 2026): sent only when changed. */
+  const [editBillNo, setEditBillNo] = useState('')
+  const typedBillNo = editInfo && editBillNo.trim().toUpperCase() !== editInfo.billNo.toUpperCase() ? editBillNo.trim() : undefined
   /** Boxes on the bill when the edit opened (labels). Taking one off is only marked until Save. */
   const onBillRef = useRef<Set<string>>(new Set())
   const [removedOnBill, setRemovedOnBill] = useState<string[]>([])
@@ -500,6 +503,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       if (!live) return
       const b = r.bill
       setEditInfo(b)
+      setEditBillNo(b.billNo)
       onBillRef.current = new Set(r.onBill.map((x) => x.raw))
       setRemoved([])
       draftIdRef.current = r.draft.id
@@ -1060,14 +1064,16 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     // Admin Edit bill: everything on the screen goes onto the bill (same date) in one save.
     if (isEdit) {
       if (pendingScans > 0) { showWarning('Still saving scans — try again in a moment.'); return }
+      if (!editBillNo.trim()) { showError('Type the bill no., or put the old one back.'); return }
       setIsSaving(true)
       try {
         const id = await ensureDraft()
         const remove = removedOnBillRef.current
+        const no = typedBillNo !== undefined ? { billNo: typedBillNo } : {}
         const retailerId = selectedVendor && !/^(bill|draft|order)-/.test(selectedVendor.id) ? selectedVendor.id : undefined
         const res = await saveAdminBillEditor(id, draftHeader(), walkIn
-          ? { pickerId: pickedBy, helpers: helpersOut, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum, receivedRupees: walkRecvUse }, remove, bundles: bundlesNum, cartons: cartonsNum }
-          : { pickerId: pickedBy, helpers: helpersOut, retailerId, taxType, rates: rated.rates, overrideCredit: allowHeld, remove, bundles: bundlesNum, cartons: cartonsNum })
+          ? { pickerId: pickedBy, helpers: helpersOut, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum, receivedRupees: walkRecvUse }, remove, bundles: bundlesNum, cartons: cartonsNum, ...no }
+          : { pickerId: pickedBy, helpers: helpersOut, retailerId, taxType, rates: rated.rates, overrideCredit: allowHeld, remove, bundles: bundlesNum, cartons: cartonsNum, ...no })
         onBillEdited?.(res)
       } catch (e) {
         showError(`Not saved: ${errMsg(e)} Your changes are still on this screen.`)
@@ -1619,7 +1625,24 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
           {/* ════════ The bill ════════ */}
           <section aria-labelledby="bill-heading" className="min-w-0 rounded-2xl border border-border bg-card">
             <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-              <h2 id="bill-heading" className="text-base font-bold">{isEdit && editInfo ? <>Bill <span className="font-mono" data-no-translate>{editInfo.billNo}</span></> : 'Bill'}</h2>
+              <h2 id="bill-heading" className="text-base font-bold">{isEdit && editInfo ? 'Bill no.' : 'Bill'}</h2>
+              {isEdit && editInfo && (
+                <input
+                  value={editBillNo}
+                  onChange={(e) => setEditBillNo(e.target.value.replace(/[^A-Za-z0-9/-]/g, '').slice(0, 16))}
+                  aria-label="Bill no."
+                  title="Type a new bill no. to change it (same series: Shayona / Sai / cash). Saved with the bill."
+                  inputMode="text"
+                  autoComplete="off"
+                  data-no-translate
+                  className={`w-28 rounded-lg border bg-background px-2 py-1 font-mono text-sm font-bold focus:outline-none focus:ring-2 focus:ring-primary/40 ${typedBillNo !== undefined ? 'border-amber-500' : 'border-border'}`}
+                />
+              )}
+              {isEdit && editInfo && typedBillNo !== undefined && (
+                <button type="button" onClick={() => setEditBillNo(editInfo.billNo)} className="text-xs font-semibold text-amber-700 underline dark:text-amber-300">
+                  {`was ${editInfo.billNo} · undo`}
+                </button>
+              )}
               <span className="text-xs text-muted-foreground">{`${billLines.length} line(s) · ${totalQty} box(es)`}</span>
               <span className="flex-1" />
               {isEdit ? (

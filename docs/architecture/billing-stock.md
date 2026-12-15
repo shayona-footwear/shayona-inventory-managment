@@ -124,6 +124,13 @@ the bill type moves it to another number series.
   kept). Same party → payments re-attached as above. New party → the old party's money becomes their
   advance; the new party's advance goes to the bill; credit hold checked for the new party (admin may
   allow). Audit `bill.edited` (with the changes in the reason).
+- **Bill no.** (owner, 15 Dec 2026): the number in the bill's heading is a box. A changed number is
+  sent with Save (`AdminEditInput.billNo` → `assignBillNo(…, wanted)` → `setBillNo`): it is read in the
+  bill's series (prefix optional, digits padded; "E7" on a Shayona bill is refused), must be on no other
+  order or `sale_bills` row (cancelled included — a GST number is never used twice), and the series'
+  counter moves to at least number + 1 so a later bill never collides. The old number stays on the
+  cancelled frozen row and its reversed ledger entry; the new bill and ledger entry carry the new one.
+  +3 statements. Dispatched bills cannot be edited, so their numbers cannot change.
 
 | Action | Statements |
 |---|---|

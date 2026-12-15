@@ -55,7 +55,8 @@ export function formatBillNo(prefix: string, n: number, padding: number): string
  * cancelled sale_bills row. A walk-in bill numbered before 2 Dec 2026 keeps its Sai number if billed
  * again as walk-in. 1–3 statements.
  */
-export async function assignBillNo(tx: DbOrTx, orderId: number, series: BillSeries = SALE_BILL): Promise<string> {
+export async function assignBillNo(tx: DbOrTx, orderId: number, series: BillSeries = SALE_BILL, wanted?: string): Promise<string> {
+  if (wanted !== undefined) return setBillNo(tx, orderId, series, wanted)
   const cur = (await tx.execute<{ billNo: string | null; lastTax: string | null; lastWalkIn: boolean | null }>(sql`
     SELECT o."billNo", l."taxType" AS "lastTax", l."retailerId" IS NULL AS "lastWalkIn"
     FROM orders o
@@ -83,6 +84,50 @@ export async function assignBillNo(tx: DbOrTx, orderId: number, series: BillSeri
     throw e
   }
   return billNo
+}
+
+/**
+ * A bill number typed by an admin (Edit bill, owner 15 Dec 2026), read in the bill's series: "12",
+ * "0012" and (prefix E) "e12" all give that series' number 12, formatted with its prefix and digits.
+ * Null when it does not fit the series. Pure.
+ */
+export function parseTypedBillNo(typed: string, prefix: string, padding: number): { billNo: string; n: number } | null {
+  let s = String(typed ?? '').trim()
+  if (prefix && s.toUpperCase().startsWith(prefix.toUpperCase())) s = s.slice(prefix.length)
+  if (!/^[0-9]{1,10}$/.test(s)) return null
+  const n = Number(s)
+  if (!(n >= 1)) return null
+  return { billNo: formatBillNo(prefix, n, padding), n }
+}
+
+/**
+ * Give the order the bill number an admin typed (Edit bill). It must fit the bill's series and be on
+ * no other bill (active or cancelled); the series' counter is moved past it so a later bill never
+ * takes it. 4 statements.
+ */
+async function setBillNo(tx: DbOrTx, orderId: number, series: BillSeries, wanted: string): Promise<string> {
+  const s = await getBillNumbering(tx, series)
+  const p = parseTypedBillNo(wanted, s.prefix, s.padding)
+  if (!p) throw new Error(`Bill no. "${String(wanted).trim()}" does not fit the ${BILL_SERIES_NAME[series]}: type a number like ${formatBillNo(s.prefix, s.next, s.padding)}.`)
+  if (p.billNo.length > 16) throw new Error('A GST bill number may have at most 16 characters.')
+  const taken = (await tx.execute<{ orderNumber: string; cancelled: boolean }>(sql`
+    SELECT o."orderNumber", NOT EXISTS (SELECT 1 FROM sale_bills a WHERE a."orderId" = o.id AND a.status = 'active') AS cancelled
+    FROM orders o
+    WHERE o.id <> ${orderId} AND (o."billNo" = ${p.billNo} OR EXISTS (SELECT 1 FROM sale_bills b WHERE b."orderId" = o.id AND b."billNo" = ${p.billNo}))
+    LIMIT 1`)).rows[0]
+  if (taken) throw new Error(`Bill no. ${p.billNo} is already used by ${taken.cancelled ? 'a cancelled bill' : 'another bill'} (${taken.orderNumber}). Bill numbers are never used twice.`)
+  try {
+    await tx.execute(sql`UPDATE orders SET "billNo" = ${p.billNo} WHERE id = ${orderId}`)
+  } catch (e) {
+    if (/orders_bill_no_key|duplicate key/i.test(String((e as Error).message) + String((e as { cause?: Error }).cause?.message ?? ''))) {
+      throw new Error(`Bill no. ${p.billNo} is already used by another bill.`)
+    }
+    throw e
+  }
+  await tx.execute(sql`
+    INSERT INTO document_sequences (name, prefix, next, padding, "updatedByName") VALUES (${series}, ${s.prefix}, ${p.n + 1}, ${s.padding}, 'bill no. typed on Edit bill')
+    ON CONFLICT (name) DO UPDATE SET next = greatest(document_sequences.next, EXCLUDED.next)`)
+  return p.billNo
 }
 
 /** Copy each line's HSN from the article (code, else name) onto the order's bill lines. 1 statement. */
