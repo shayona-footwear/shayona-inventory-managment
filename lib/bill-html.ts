@@ -216,11 +216,13 @@ function css(isA5: boolean): string {
   .rc-cut span { position: relative; top: -${(base - 2) / 2 + 2}px; background: #fff; padding: 0 6px; font-size: ${base - 2.5}px; color: #444; letter-spacing: 1px; text-transform: uppercase; }
   .rc-row { display: flex; gap: ${isA5 ? 6 : 12}px; border: 1px solid #999; padding: 2px 0 2px 6px; align-items: stretch; line-height: 1.25; }
   .rc-row > div { flex: none; }
-  .rc-row .rc-party { flex: 1; min-width: 0; }
-  .rc-party > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  /* The full party name always prints (owner, 9 Dec 2026): it wraps onto as many lines as it needs, never cut
-     with "…". Two lines fit inside the signature box's height; a longer name makes the strip taller. */
-  .rc-party > .v { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  /* Left side: the figures in one line, the party on its own line below, printed across the strip (owner,
+     15 Dec 2026): the full name, never cut; a very long name wraps to a further line. */
+  .rc-row .rc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 2px; padding-right: 6px; }
+  .rc-figs { display: flex; gap: ${isA5 ? 6 : 12}px; justify-content: space-between; }
+  .rc-party { overflow-wrap: anywhere; }
+  .rc-party .v { font-size: ${base}px; }
+  .rc-party .party-sub { white-space: nowrap; }
   .rc-title { font-weight: 900; letter-spacing: ${isA5 ? 0.5 : 1}px; font-size: ${base - 1.5}px; }
   .rc-shop { font-size: ${base - 3}px; color: #555; font-weight: 600; }
   .rc-blank { border-bottom: 1px solid #999; min-width: 30px; height: ${base + 2}px; }
@@ -294,13 +296,17 @@ function billBody(o: BuildInvoiceOptions, shopT: BillTemplate): string {
   const receivingCopy = t.showReceivingCopy && !A.walkIn ? `<div class="rc">
       <div class="rc-cut"><span>✂ Tear here · Receiving copy</span></div>
       <div class="rc-row">
-        <div><div class="rc-title">RECEIVING COPY</div><div class="rc-shop">${esc(t.shopName)}</div></div>
-        <div><div class="k">Bill No</div><div class="v">${esc(billNo)}</div></div>
-        <div><div class="k">Date</div><div class="v">${dateStr}</div></div>
-        <div class="rc-party"><div class="k">Party</div><div class="v">${partyName}</div>${v.area ? `<div class="party-sub">${esc(v.area)}</div>` : ''}</div>
-        <div><div class="k">Pairs</div><div class="v">${A.totalQty}</div></div>
-        <div><div class="k">${cartons ? 'Packages' : 'Bundles'}</div>${packages ? `<div class="v">${packages}</div>` : '<div class="rc-blank"></div>'}</div>
-        <div style="text-align:right"><div class="k">Amount</div><div class="v">₹${fmt(net)}</div></div>
+        <div class="rc-main">
+          <div class="rc-figs">
+            <div><div class="rc-title">RECEIVING COPY</div><div class="rc-shop">${esc(t.shopName)}</div></div>
+            <div><div class="k">Bill No</div><div class="v">${esc(billNo)}</div></div>
+            <div><div class="k">Date</div><div class="v">${dateStr}</div></div>
+            <div><div class="k">Pairs</div><div class="v">${A.totalQty}</div></div>
+            <div><div class="k">${cartons ? 'Packages' : 'Bundles'}</div>${packages ? `<div class="v">${packages}</div>` : '<div class="rc-blank"></div>'}</div>
+            <div style="text-align:right"><div class="k">Amount</div><div class="v">₹${fmt(net)}</div></div>
+          </div>
+          <div class="rc-party"><span class="k">Party </span><span class="v">${partyName}</span>${v.area ? `<span class="party-sub"> · ${esc(v.area)}</span>` : ''}</div>
+        </div>
         <div class="rc-sig">Goods received in good condition<br/>Name, signature &amp; stamp</div>
       </div>
     </div>` : ''

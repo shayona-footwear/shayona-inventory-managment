@@ -25,7 +25,9 @@ test('receiving copy: tear-off summary at the bottom of the last page (4 Dec 202
   const longName = 'Shree Ganesh Footwear And General Stores Main Bazaar Branch'
   const full = buildInvoiceHtml({ ...base, vendor: { ...base.vendor, name: longName } })
   assert.ok(strip(full).includes(`M/s. ${longName}`))
-  const [rcCss] = full.match(/\.rc-party > \.v \{[^}]*\}/)!
+  // On its own line across the strip, under the figures (15 Dec 2026).
+  assert.match(strip(full), new RegExp(`</div>\\s*<div class="rc-party"><span class="k">Party </span><span class="v">M/s. ${longName}</span>`))
+  const [rcCss] = full.match(/\.rc-party \{[^}]*\}/)!
   assert.ok(!/line-clamp|ellipsis|nowrap/.test(rcCss))
   // No bundles given: a blank for the driver to write in.
   assert.ok(strip(buildInvoiceHtml(base)).includes('class="rc-blank"'))
