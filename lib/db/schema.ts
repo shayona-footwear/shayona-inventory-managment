@@ -333,28 +333,6 @@ export type ArticleSize  = typeof articleSizes.$inferSelect
 
 // --- App tables: Inventory Management ---
 
-// Read-only since migration 0002: merged rows from the old scanner. New scans go to scan_events.
-// entryType: 'scan' = camera/image scan, 'manual' = manually entered
-export const legacyScans = pgTable('legacy_scans', {
-  id: serial('id').primaryKey(),
-  entryType: text('entryType').notNull().default('scan'), // 'scan' | 'manual'
-  rawQrCode: text('rawQrCode'),  // All rawQrCodes that have been merged into this row (one per physical box scanned)
-  boxCodes: jsonb('boxCodes').$type<string[]>().default([]),
-  artNumber: text('artNumber'),
-  colorNumber: text('colorNumber'),
-  sizeNumber: text('sizeNumber'),
-  division: text('division'),
-  mrp: numeric('mrp'),
-  mfgMonth: integer('mfgMonth'),
-  mfgYear: integer('mfgYear'),
-  scannedByName: text('scannedByName'),
-  notes: text('notes'),
-  quantity: integer('quantity').notNull().default(1),
-  scannedAt: timestamp('scannedAt').notNull().defaultNow(),
-  createdAt: timestamp('createdAt').notNull().defaultNow(),
-  updatedAt: timestamp('updatedAt').notNull().defaultNow(),
-})
-
 // Scan grouping flags — shared across all users, list displayed in scanner UI
 export const flags = pgTable('flags', {
   id:        serial('id').primaryKey(),

@@ -16,7 +16,6 @@
     "db:backup": "tsx scripts/db/backup.ts",
     "db:restore": "tsx scripts/db/restore.ts",
     "db:verify": "tsx scripts/db/verify.ts",
-    "db:import-legacy-scans": "tsx scripts/db/import-legacy-scans.ts",
     "qr:report": "tsx scripts/qr-report.ts",
     "catalog:import-sparx": "tsx scripts/catalog/import-sparx.ts"
   },
