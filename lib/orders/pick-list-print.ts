@@ -16,6 +16,7 @@
 //   choices, tells the screen how many pages each needs BEFORE printing (estimatePickListPages).
 
 import { noteFor, noteLabel, type ArticleNotes } from './article-notes'
+import { orderTitle } from '../billing/bill-file-name'
 
 export interface PickLine {
   artNumber: string; colorNumber: string | null; sizeNumber: string | null; quantityOrdered: number
@@ -263,8 +264,15 @@ const sampleContd = (w: number) =>
   `<section class="o k" id="kc" style="width:${w}mm"><div class="h"><b>SAMPLE</b><span class="km">ORD-1 · contd.</span></div><table><tr><td class="a">X</td></tr></table></section>`
 
 /** The whole print window: draws, measures, places, then prints itself. */
+/** The order print's title and PDF name: party name and order no., like the bills. */
+export function printTitle(orders: Pick<PickOrder, 'orderNumber' | 'shopkeeperName'>[]): string {
+  return orderTitle(orders.map((o) => ({ no: o.orderNumber, party: o.shopkeeperName })))
+}
+
 export function pickListHtml(orders: PickOrder[], pageSize: PageSize, orientation: Orientation, opts: { autoPrint?: boolean; colour?: ColourMode } = {}): string {
   const g = geometry(pageSize, orientation)
+  // "Om Shoes - Order ORD-12" (owner, 15 Dec 2026): Save as PDF names the file from the title.
+  const title = printTitle(orders)
   const script = `
 (function () {
   var pack = ${packColumns.toString()};
@@ -294,7 +302,6 @@ export function pickListHtml(orders: PickOrder[], pageSize: PageSize, orientatio
     }
     src.parentNode.removeChild(src); sample.parentNode.removeChild(sample);
     var pages = Math.ceil(cols.length / ${g.columns});
-    document.title = 'Orders · ' + pages + ' page(s)';
     fit(); window.addEventListener('resize', fit);
     // In the preview frame: tell the screen the pages are placed (Print is enabled then).
     if (window.parent !== window) window.parent.postMessage({ pickList: 'ready', pages: pages }, '*');
@@ -311,7 +318,7 @@ export function pickListHtml(orders: PickOrder[], pageSize: PageSize, orientatio
   setTimeout(go, 2500);
 })();`
   return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"/><title>Orders</title>
+<html lang="en"><head><meta charset="UTF-8"/><title>${esc(title)}</title>
 ${FONT_LINK}
 <style>
   @page { ${pageRule(pageSize, orientation)} }

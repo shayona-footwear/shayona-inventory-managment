@@ -65,6 +65,32 @@ export async function decodeQrImage(file: Blob): Promise<string | null> {
 }
 
 /**
+ * Read one camera frame (screens with their own camera loop: Billing, Biller). The phone's own
+ * reader on the whole frame; without it, jsQR takes turns between the whole frame and the
+ * middle 60 % (where the box is aimed), each at most `maxDim` px, so small or dense codes keep
+ * enough detail without reading a big picture every frame. Null when no code is seen.
+ */
+let frameTurn = 0
+export async function readVideoQr(video: HTMLVideoElement, canvasRef: { current: HTMLCanvasElement | null }, maxDim = 720): Promise<string | null> {
+  if (!video.videoWidth || !video.videoHeight) return null
+  const det = await getNativeDetector()
+  if (det) {
+    try { const r = await det.detect(video); return r[0]?.rawValue || null } catch { /* jsQR below */ }
+  }
+  const middle = frameTurn++ % 2 === 1
+  const fx = middle ? 0.2 : 0, fw = middle ? 0.6 : 1
+  const sw = video.videoWidth * fw, sh = video.videoHeight * fw
+  const scale = Math.min(1, maxDim / Math.max(sw, sh))
+  const w = Math.round(sw * scale), h = Math.round(sh * scale)
+  let c = canvasRef.current
+  if (!c || c.width !== w || c.height !== h) { c = document.createElement('canvas'); c.width = w; c.height = h; canvasRef.current = c }
+  const ctx = c.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return null
+  ctx.drawImage(video, video.videoWidth * fx, video.videoHeight * fx, sw, sh, 0, 0, w, h)
+  return jsQR(ctx.getImageData(0, 0, w, h).data, w, h)?.data || null
+}
+
+/**
  * QR input for a screen: the phone camera and USB / Bluetooth scanners that type the code
  * followed by Enter. The same code read again within `repeatMs` is ignored (camera re-reads).
  * `paused()` → the camera keeps running but nothing is decoded (a dialog or card is open).

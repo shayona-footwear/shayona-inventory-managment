@@ -8,6 +8,7 @@ import { X } from 'lucide-react'
 import { setShopAccess } from '@/app/actions/shop-access'
 import type { Vendor } from '@/app/actions/vendors'
 import { DialogKeys } from '@/components/dialog-keys'
+import { MobileBox, openWhatsAppChat, spacedMobile, useMobileBox } from '@/components/whatsapp-text-dialog'
 
 const inputCls = 'mt-1 h-11 w-full rounded-xl border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring'
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Not saved.')
@@ -51,11 +52,8 @@ export function ShopAccessDialog({ retailer, onClose, onSaved }: { retailer: Ven
           <div className="space-y-3">
             <p className="rounded-lg bg-emerald-500/15 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">Saved. Give these to the retailer — the PIN is not shown again.</p>
             <pre className="whitespace-pre-wrap rounded-xl border border-border bg-muted/40 p-3 text-sm" data-no-translate>{shareText}</pre>
-            <div className="flex gap-2">
-              <a href={`https://wa.me/91${shared.phone}?text=${encodeURIComponent(shareText)}`} target="_blank" rel="noreferrer"
-                className="flex h-11 flex-1 items-center justify-center rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700">Send on WhatsApp</a>
-              <button type="button" onClick={() => { void navigator.clipboard?.writeText(shareText) }} className="h-11 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted">Copy</button>
-            </div>
+            <SendPin phone={shared.phone} text={shareText} />
+            <button type="button" onClick={() => { void navigator.clipboard?.writeText(shareText) }} className="h-11 w-full rounded-xl border border-border text-sm font-semibold hover:bg-muted">Copy</button>
             <button type="button" onClick={onClose} className="h-11 w-full rounded-xl border border-border text-sm font-semibold hover:bg-muted">Done</button>
           </div>
         ) : (
@@ -96,6 +94,20 @@ export function ShopAccessDialog({ retailer, onClose, onSaved }: { retailer: Ven
           </form>
         )}
       </section>
+    </div>
+  )
+}
+
+/** WhatsApp the sign-in details: the sign-in mobile filled in, can be changed (owner, 15 Dec 2026). */
+function SendPin({ phone, text }: { phone: string; text: string }) {
+  const box = useMobileBox(phone.replace(/\D/g, '').slice(-10))
+  return (
+    <div className="space-y-2">
+      <MobileBox box={box} id="pin-wa" savedNote="The mobile the retailer signs in with. Change it to send somewhere else." />
+      <button type="button" disabled={!box.mobile} onClick={() => openWhatsAppChat(box.mobile, text)}
+        className="flex h-11 w-full items-center justify-center rounded-xl bg-emerald-600 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50">
+        {box.mobile ? `Send on WhatsApp to +91 ${spacedMobile(box.mobile)}` : 'Send on WhatsApp'}
+      </button>
     </div>
   )
 }

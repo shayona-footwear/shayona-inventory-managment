@@ -6,6 +6,8 @@
 //   one party, a few bills    Om Shoes - Bills S117, S118.pdf
 //   one party, many bills     Om Shoes - Bills S117 to S130.pdf
 //   several parties           Bills S117 to S130 (3 parties).pdf
+// Orders (printed / saved as PDF) are named the same way: "Om Shoes - Order ORD-12"; and receipts,
+// statements, credit notes: "Om Shoes - Receipt R5" (owner, 15 Dec 2026: "like the bills").
 
 export interface NamedBill {
   /** The bill number (else the order number). */
@@ -28,18 +30,31 @@ export function fileSafe(s: string): string {
 
 const partyOf = (s: string) => fileSafe(s).slice(0, MAX_PARTY).trim()
 
-/** The name without ".pdf": also the print page's title (Chrome's Save as PDF names the file from it). */
-export function billTitle(bills: NamedBill[]): string {
-  const nos = bills.map((b) => fileSafe(b.no)).filter(Boolean)
-  const parties = [...new Set(bills.map((b) => partyOf(b.party)).filter(Boolean).map((p) => p.toLowerCase()))]
-  const party = parties.length === 1 ? partyOf(bills.find((b) => partyOf(b.party))!.party) : ''
+/**
+ * "Party - Word no" for one or more documents of one kind (Bill, Order, Receipt…), without ".pdf":
+ * also the print page's title (Chrome's Save as PDF names the file from it).
+ */
+export function partyTitle(word: string, items: NamedBill[], plural = `${word}s`): string {
+  const nos = items.map((b) => fileSafe(b.no)).filter(Boolean)
+  const parties = [...new Set(items.map((b) => partyOf(b.party)).filter(Boolean).map((p) => p.toLowerCase()))]
+  const party = parties.length === 1 ? partyOf(items.find((b) => partyOf(b.party))!.party) : ''
   if (nos.length <= 1) {
-    const bill = nos[0] ? `Bill ${nos[0]}` : 'Bill'
-    return party ? `${party} - ${bill}` : bill
+    const one = nos[0] ? `${word} ${nos[0]}` : word
+    return party ? `${party} - ${one}` : one
   }
   const list = nos.length <= 3 ? nos.join(', ') : `${nos[0]} to ${nos[nos.length - 1]}`
-  if (party) return `${party} - Bills ${list}`
-  return parties.length > 1 ? `Bills ${list} (${parties.length} parties)` : `Bills ${list}`
+  if (party) return `${party} - ${plural} ${list}`
+  return parties.length > 1 ? `${plural} ${list} (${parties.length} parties)` : `${plural} ${list}`
+}
+
+/** Om Shoes - Bill S117 */
+export function billTitle(bills: NamedBill[]): string {
+  return partyTitle('Bill', bills)
+}
+
+/** Om Shoes - Order ORD-12 (the order print; owner, 15 Dec 2026). */
+export function orderTitle(orders: NamedBill[]): string {
+  return partyTitle('Order', orders)
 }
 
 /** Om Shoes - Bill S117.pdf */

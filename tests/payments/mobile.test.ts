@@ -33,3 +33,9 @@ test('a mobile written in the party name fills the WhatsApp box (owner, 15 Dec 2
   assert.equal(mobileInText('GST 24ABCDE1234F1Z5 / 972515475912'), '')
   assert.equal(mobileInText('Shayona Mart (SD)'), '')
 })
+
+test('"All to one number": several parties\' bills to one typed number (owner, 15 Dec 2026)', () => {
+  assert.deepEqual(otherMobileFor('98250 12345', ['p1', 'p2'], true), { ok: true, mobile: '9825012345' })
+  const bad = otherMobileFor('12345', ['p1', 'p2'], true)
+  assert.ok(!bad.ok && /10-digit mobile/.test(bad.error))
+})

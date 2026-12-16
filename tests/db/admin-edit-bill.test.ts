@@ -45,7 +45,7 @@ describe('admin edit bill on the Direct Billing screen (integration)', { skip: !
     await h.db.execute(sql`INSERT INTO retailers (id, "partyName", "taxType") VALUES ('V1', 'Om Shoes', 'intra_state'), ('V2', 'Ram Footwear', 'intra_state')`)
     const pug = await q<{ id: number }>(sql`INSERT INTO articles ("artName","artCode",color,"colorCode") VALUES ('PUG-N42','PUGN42G','White','WHWH') RETURNING id`)
     skuPug = Number((await q<{ id: number }>(sql`INSERT INTO article_sizes ("articleId","sizeLabel","sortOrder") VALUES (${pug[0].id},'6',1) RETURNING id`))[0].id)
-    const sf = await q<{ id: number }>(sql`INSERT INTO articles ("artName","artCode",color,"colorCode") VALUES ('SF-2115','SF2115G','Black White','BKWH') RETURNING id`)
+    const sf = await q<{ id: number }>(sql`INSERT INTO articles ("artName","artCode",color,"colorCode",division) VALUES ('SF-2115','SF2115G','Black White','BKWH','Sparx') RETURNING id`)
     skuSf8 = Number((await q<{ id: number }>(sql`INSERT INTO article_sizes ("articleId","sizeLabel","sortOrder") VALUES (${sf[0].id},'8',1) RETURNING id`))[0].id)
     for (const raw of [PUG, SF_A, SF_B]) assert.equal((await recordBoxScan(h.db, admin, { clientEventId: randomUUID(), rawInput: raw })).status, 'saved')
 

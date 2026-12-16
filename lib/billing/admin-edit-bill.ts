@@ -32,6 +32,8 @@ import { createDraft, loadDraft, postOrderScans, releaseOrderScans, type DraftDe
 import { readBoxLabel } from './box-label'
 import { cleanBundles, cleanCartons } from './bundles'
 import { handRemainder, reattachAmounts, rebuildBillLines, type EditLine } from './bill-edit'
+import { brandKey, cleanBrand, lineBrand, sideOfBrand, splitsBill } from './bill-split'
+import { brandsFor } from './split-bill'
 import { cancelSaleBill, cleanWalkIn, freezeSaleBill, isTaxType, notInMasterMessage, type BillParty, type TaxType, type WalkIn } from './sale-bill'
 import { cleanLineDiscounts, lineDiscKey, type BillRates, type BillTotalsPaise } from './bill-totals'
 
@@ -236,7 +238,7 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
       customerName: string; customerPhone: string; paidMode: 'cash' | 'upi' | null
       discountPct: string; cgstPct: string; sgstPct: string; igstPct: string; lineDiscPct: string; billDate: string; billNo: string; grandTotalPaise: string; hasDiscount: boolean
       shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null
-      lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null }[]
+      lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null; brand: string | null }[]
       boxes: { dedupeKey: string; articleCode: string; mrp: string | number | null }[]
       paid: { id: string | number; amountPaise: string | number }[]
     }>(sql`
@@ -246,7 +248,7 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
         b."discountPct", b."cgstPct", b."sgstPct", b."igstPct", b."lineDiscPct", b."billDate"::text AS "billDate", b."billNo", b."grandTotalPaise",
         EXISTS (SELECT 1 FROM party_ledger_entries e WHERE e."saleBillId" = b.id AND e.kind = 'discount'
                 AND NOT EXISTS (SELECT 1 FROM party_ledger_entries r WHERE r."reversalOfId" = e.id)) AS "hasDiscount",
-        coalesce((SELECT json_agg(json_build_object('artNumber', l."artNumber", 'mrp', l.mrp, 'qty', l.qty, 'hsn', l.hsn) ORDER BY l.id)
+        coalesce((SELECT json_agg(json_build_object('artNumber', l."artNumber", 'mrp', l.mrp, 'qty', l.qty, 'hsn', l.hsn, 'brand', l.brand) ORDER BY l.id)
                   FROM bill_lines l WHERE l."orderId" = o.id), '[]') AS lines,
         coalesce((SELECT json_agg(json_build_object('dedupeKey', s."dedupeKey", 'articleCode', s."articleCode", 'mrp', s.mrp) ORDER BY s.id)
                   FROM bill_scans s WHERE s."orderId" = o.id AND s.status = 'active'), '[]') AS boxes,
@@ -311,6 +313,25 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
     // Each row at its own discount (item-wise, owner 2 Dec 2026), else the bill's.
     const lines = rebuilt.map((l) => ({ ...l, disc: h.lineDiscounts[lineDiscKey(l.artNumber, l.mrp)] ?? h.lineDiscPct }))
     if (!lines.length) throw new Error('Every item would be off this bill. Cancel the bill instead.')
+    // Split bills (lib/billing/bill-split.ts): each row keeps its brand; another brand never goes on a
+    // Shayona GST bill — it is billed on a Sai bill of its own. 0–1 query.
+    const brandOf = new Map<string, string>()
+    for (const l of cur.lines) if (l.brand) brandOf.set(brandKey(l.artNumber), cleanBrand(l.brand))
+    for (const m of h.manualLines) if (cleanBrand(m.brand)) brandOf.set(brandKey(String(m.artNumber ?? '')), cleanBrand(m.brand))
+    const gstAfter = !walk && splitsBill({ taxType: input.taxType ?? cur.taxType, walkIn: false })
+    if (gstAfter) {
+      const onBill = new Set(cur.lines.map((l) => brandKey(l.artNumber)))
+      const boxed = new Set([...kept, ...added].map((b) => brandKey(b.articleCode)))
+      const ask = lines.map((l) => brandKey(l.artNumber)).filter((k) => !brandOf.has(k) && !onBill.has(k) && !boxed.has(k))
+      const known = ask.length ? await brandsFor(tx, ask) : new Map()
+      const other = [...new Set(lines.filter((l) => {
+        const k = brandKey(l.artNumber)
+        if (boxed.has(k)) return false
+        const b = brandOf.get(k) || lineBrand({ boxed: false, master: known.get(k)?.master, last: known.get(k)?.last })
+        return sideOfBrand(b) === 'sai'
+      }).map((l) => l.artNumber))]
+      if (other.length) throw new Error(`${other.slice(0, 5).join(', ')} ${other.length === 1 ? 'is another brand' : 'are other brands'}: they cannot go on a Shayona GST bill. Take ${other.length === 1 ? 'it' : 'them'} off and bill ${other.length === 1 ? 'it' : 'them'} on a Sai bill.`)
+    }
     const helpers = input.helpers === undefined ? null : cleanHelpers(input.helpers, pickerId, lines.reduce((t, l) => t + l.qty, 0))
     const handBefore = handRemainder(cur.lines.map((l) => ({ artNumber: l.artNumber, mrp: Number(l.mrp), qty: Number(l.qty) })), cur.boxes.map((b) => ({ ...b, mrp: b.mrp == null ? null : Number(b.mrp) })))
       .reduce((t, l) => t + l.qty, 0)
@@ -332,7 +353,10 @@ export async function saveAdminBillEdit(db: Db, actor: Actor, draftId: number, h
 
     // Lines (names and HSN kept; new lines get theirs from the article).
     await tx.delete(billLines).where(eq(billLines.orderId, orderId))
-    await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, hsn: l.hsn ?? null, lineDiscPct: String(l.disc) })))
+    await tx.insert(billLines).values(lines.map((l) => {
+      const b = brandOf.get(brandKey(l.artNumber)) ?? ''
+      return { orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, hsn: l.hsn ?? null, lineDiscPct: String(l.disc), brand: sideOfBrand(b) === 'sai' ? b : null }
+    }))
     await stampBillLineHsn(tx, orderId)
 
     // Amounts: old bill cancelled (its ledger entry reversed, money freed), new one frozen with the same date.

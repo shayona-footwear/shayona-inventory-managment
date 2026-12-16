@@ -1,0 +1,4377 @@
+[
+ {
+  "id": "V903",
+  "name": "SHREE RAMDEV FOOTWEAR (MOTA VARACHHA)",
+  "code": "35R030"
+ },
+ {
+  "id": "V904",
+  "name": "SHREE RAM FOOTWEAR (SITANAGAR)",
+  "code": "35S186"
+ },
+ {
+  "id": "V206",
+  "name": "DEVNARAYAN(BHERULAL)SAYAN",
+  "code": "35D034"
+ },
+ {
+  "id": "V384",
+  "name": "LUCKY FOOTWEAR BABUBHAI",
+  "code": "35L027"
+ },
+ {
+  "id": "V329",
+  "name": "KHUSHI FOOTWEAR (BARODA)",
+  "code": "35K015"
+ },
+ {
+  "id": "V358",
+  "name": "KHUSHI FOOTWEAR (JAHAGIRPURA RANDER)",
+  "code": "35K078"
+ },
+ {
+  "id": "V001",
+  "name": "SUNIL FOOT WEAR (VAROD)",
+  "code": "350014"
+ },
+ {
+  "id": "V002",
+  "name": "PARICHAY FOOTWEAR (SAYAN)",
+  "code": "350016"
+ },
+ {
+  "id": "V003",
+  "name": "PATEL SHOE PALACE(VADOD)",
+  "code": "350025"
+ },
+ {
+  "id": "V004",
+  "name": "NATIONAL BOOT HOUSE (CHOWK BAZAR)",
+  "code": "350032"
+ },
+ {
+  "id": "V005",
+  "name": "GOPAL FOOT WEAR MARUTI CHOWK(VARACHH",
+  "code": "350039"
+ },
+ {
+  "id": "V006",
+  "name": "SHREEJI FOOT WEAR (KAPODRA)",
+  "code": "350043"
+ },
+ {
+  "id": "V007",
+  "name": "SHIV SHAKTI FOOT WEAR(PUNA J.N)",
+  "code": "350045"
+ },
+ {
+  "id": "V008",
+  "name": "AVKAR FOOT WEAR(CHALTHAN)",
+  "code": "350050"
+ },
+ {
+  "id": "V009",
+  "name": "RAKESH FOOT WEAR (NAWAGAON)",
+  "code": "350051"
+ },
+ {
+  "id": "V010",
+  "name": "SHIVAM FOOT WEAR VED ROAD",
+  "code": "350055"
+ },
+ {
+  "id": "V011",
+  "name": "GORAJI BHERULAL FOOTWEAR PANDESARA",
+  "code": "350067"
+ },
+ {
+  "id": "V012",
+  "name": "MAHENDRA FOOT WEAR NILGIRI",
+  "code": "350077"
+ },
+ {
+  "id": "V013",
+  "name": "BHERUNATH SUPER MARKET KIM",
+  "code": "350081"
+ },
+ {
+  "id": "V014",
+  "name": "DEVNARAYAN FOOTWEAR PIPODARA(BANSRI)",
+  "code": "350083"
+ },
+ {
+  "id": "V015",
+  "name": "KRISHNA FOOT WEAR RATAN CINEMA",
+  "code": "350085"
+ },
+ {
+  "id": "V016",
+  "name": "SUNIT FOOT WEAR (RATAN CINEMA)",
+  "code": "350086"
+ },
+ {
+  "id": "V017",
+  "name": "DEEPAK FOOT WEAR BAMROLI ROAD",
+  "code": "350100"
+ },
+ {
+  "id": "V018",
+  "name": "AMAR FOOT WEAR(PIPODRA)",
+  "code": "350106"
+ },
+ {
+  "id": "V019",
+  "name": "AMAR SHOE PALACE SACHIN",
+  "code": "350108"
+ },
+ {
+  "id": "V857",
+  "name": "EKTA FOOT WEAR SACHIN",
+  "code": "350109"
+ },
+ {
+  "id": "V020",
+  "name": "MADHUVAN FOOT WEAR GHANSHYAM NAGAR",
+  "code": "350113"
+ },
+ {
+  "id": "V021",
+  "name": "NIKITA FOOT WERA",
+  "code": "350114"
+ },
+ {
+  "id": "V022",
+  "name": "MAMA DEV FOOT WEAR BAMROLI",
+  "code": "350135"
+ },
+ {
+  "id": "V023",
+  "name": "BHERUNATH EMPORIUM (SANKARBHAI)",
+  "code": "350140"
+ },
+ {
+  "id": "V024",
+  "name": "MANISH FOOT WEAR KAVASH",
+  "code": "350155"
+ },
+ {
+  "id": "V025",
+  "name": "A-ONE FOOT WEAR(NAVAPURA KIM)",
+  "code": "350164"
+ },
+ {
+  "id": "V026",
+  "name": "MAHAVIR FOOT WEAR PIPODARA",
+  "code": "350166"
+ },
+ {
+  "id": "V027",
+  "name": "RANGEELA SHOE PALACE (KAMREJ)",
+  "code": "350168"
+ },
+ {
+  "id": "V028",
+  "name": "SANGAM FOOT WEAR(KAMREJ)",
+  "code": "350169"
+ },
+ {
+  "id": "V029",
+  "name": "LUCKY FOOT WEAR NAVSARI BAZAR",
+  "code": "350191"
+ },
+ {
+  "id": "V030",
+  "name": "PATEL FOOT WEAR (MORA TEKARA)",
+  "code": "350195"
+ },
+ {
+  "id": "V031",
+  "name": "NEW SHOE PALACE(AMROLI)",
+  "code": "350214"
+ },
+ {
+  "id": "V032",
+  "name": "AVKAR FOOT WEAR AMROLI",
+  "code": "350215"
+ },
+ {
+  "id": "V033",
+  "name": "NEW BHERUNATH FOOT WEAR (VARELI)",
+  "code": "350284"
+ },
+ {
+  "id": "V034",
+  "name": "BHAVIKA FOOT WEAR RAMNAGAR",
+  "code": "350295"
+ },
+ {
+  "id": "V035",
+  "name": "JAY CHAMUNDA FOOT WEAR KUBER NAGAR",
+  "code": "350520"
+ },
+ {
+  "id": "V036",
+  "name": "SHIVAM NANDU FOOTWEAR BAMROLI",
+  "code": "350522"
+ },
+ {
+  "id": "V037",
+  "name": "GALEXY SHOES",
+  "code": "350542"
+ },
+ {
+  "id": "V038",
+  "name": "DEEPAK FOOT WEAR KIM",
+  "code": "350550"
+ },
+ {
+  "id": "V039",
+  "name": "JAY AMBE FOOT WEAR VAROD GAM",
+  "code": "350570"
+ },
+ {
+  "id": "V040",
+  "name": "AMIT FOOTWEAR(PANOLI)",
+  "code": "35A001"
+ },
+ {
+  "id": "V041",
+  "name": "ANMOL ANKLESHVAR",
+  "code": "35A003"
+ },
+ {
+  "id": "V042",
+  "name": "AVSAR FOOTWEAR AMROLI",
+  "code": "35A004"
+ },
+ {
+  "id": "V043",
+  "name": "AGRA MAHASEL",
+  "code": "35A005"
+ },
+ {
+  "id": "V044",
+  "name": "AKSHAR FOOTWEAR (9824745092)",
+  "code": "35A010"
+ },
+ {
+  "id": "V045",
+  "name": "AMIT SHOES CHIKHLI (9998396333)",
+  "code": "35A011"
+ },
+ {
+  "id": "V046",
+  "name": "AGARVAL BHATAR",
+  "code": "35A016"
+ },
+ {
+  "id": "V047",
+  "name": "A.K FOOTWEAR (NAVSARI)",
+  "code": "35A017"
+ },
+ {
+  "id": "V858",
+  "name": "APSARA FOOTWEAR",
+  "code": "35A022"
+ },
+ {
+  "id": "V048",
+  "name": "AKBARBHAI BILIMORA",
+  "code": "35A023"
+ },
+ {
+  "id": "V049",
+  "name": "A ONE FOOTWEAR",
+  "code": "35A025"
+ },
+ {
+  "id": "V050",
+  "name": "ARYA FOOTWEAR (9925160972)",
+  "code": "35A028"
+ },
+ {
+  "id": "V051",
+  "name": "AKSHAR FOOTWEAR KAPODARA",
+  "code": "35A031"
+ },
+ {
+  "id": "V052",
+  "name": "AHUJA FOOTWEAR(9825843164)",
+  "code": "35A040"
+ },
+ {
+  "id": "V053",
+  "name": "AVKAR FOOTWEAR(PALSANA)",
+  "code": "35A044"
+ },
+ {
+  "id": "V054",
+  "name": "ASHOK FOOTWEAR KAPODRA",
+  "code": "35A045"
+ },
+ {
+  "id": "V055",
+  "name": "ASHRAY FOOTWEAR TRIKAMNAGAR",
+  "code": "35A046"
+ },
+ {
+  "id": "V056",
+  "name": "APNA FOOTWEAR(NAVSARI)VIJALPUR",
+  "code": "35A047"
+ },
+ {
+  "id": "V057",
+  "name": "ALANKAR BOOT HOUSE(BARDOLI)942689165",
+  "code": "35A048"
+ },
+ {
+  "id": "V058",
+  "name": "ASHAPURA FOOTWEAR(KIM)",
+  "code": "35A052"
+ },
+ {
+  "id": "V059",
+  "name": "AMAR NARAYANBHAI (SACHIN)",
+  "code": "35A053"
+ },
+ {
+  "id": "V060",
+  "name": "ANJALI FOOTWEAR",
+  "code": "35A054"
+ },
+ {
+  "id": "V061",
+  "name": "ARTI FOOTWEAR",
+  "code": "35A055"
+ },
+ {
+  "id": "V062",
+  "name": "ANIL BOOTHOUSE (RAMNAGAR)",
+  "code": "35A056"
+ },
+ {
+  "id": "V063",
+  "name": "AKSHAR FOOTWEAR",
+  "code": "35A057"
+ },
+ {
+  "id": "V064",
+  "name": "AMAR SONS FOOTWEAR(SACHIN)",
+  "code": "35A058"
+ },
+ {
+  "id": "V065",
+  "name": "ASHA FOOTWEAR (PARVAT PATIYA)",
+  "code": "35A059"
+ },
+ {
+  "id": "V066",
+  "name": "AMBE FOOTWEAR(SACHIN)",
+  "code": "35A060"
+ },
+ {
+  "id": "V067",
+  "name": "AVKAR FOOTWEAR(KAMREJ)",
+  "code": "35A063"
+ },
+ {
+  "id": "V068",
+  "name": "ASHAPURA FOOTWEAR BARODA",
+  "code": "35A065"
+ },
+ {
+  "id": "V070",
+  "name": "ARIHANT FOOTWEAR(PARVAT GAM)",
+  "code": "35A068"
+ },
+ {
+  "id": "V071",
+  "name": "ANGEL (RANDER)",
+  "code": "35A070"
+ },
+ {
+  "id": "V072",
+  "name": "ASHAPURA FOOTWEAR(9725727021",
+  "code": "35A071"
+ },
+ {
+  "id": "V073",
+  "name": "ASHAPURA FOOTWEAR (9537121516)",
+  "code": "35A073"
+ },
+ {
+  "id": "V074",
+  "name": "ASHAPURA(RANABHAI) FOOTWEAR BHATAR",
+  "code": "35A077"
+ },
+ {
+  "id": "V075",
+  "name": "ALIZA FOOTWEAR(9081331178)NAVSARI",
+  "code": "35A079"
+ },
+ {
+  "id": "V076",
+  "name": "AARYAN FOOTWEAR (8107286508)",
+  "code": "35A080"
+ },
+ {
+  "id": "V077",
+  "name": "ARBUDA FOOTWEAR(8200460744)",
+  "code": "35A081"
+ },
+ {
+  "id": "V078",
+  "name": "AMBE FOOTWEAR(8690431779)VARELI",
+  "code": "35A082"
+ },
+ {
+  "id": "V079",
+  "name": "AAKASH FOOTWEAR(6393294775)PIPODRA",
+  "code": "35A084"
+ },
+ {
+  "id": "V080",
+  "name": "AGARVAL FOOTWEAR VESU",
+  "code": "35A085"
+ },
+ {
+  "id": "V081",
+  "name": "AONE FOOTWEAR BHURA LAL",
+  "code": "35A086"
+ },
+ {
+  "id": "V082",
+  "name": "AMIT(GAURAVBHAI) PANOLI",
+  "code": "35A087"
+ },
+ {
+  "id": "V083",
+  "name": "AHIR FOOTWEAR(9016919346)DEDIYAPADA",
+  "code": "35A088"
+ },
+ {
+  "id": "V084",
+  "name": "AKSHAR FOOTWEAR(6376131472)KAMREJ",
+  "code": "35A089"
+ },
+ {
+  "id": "V085",
+  "name": "ASHAPURA FOOTWEAR(BHATAR)",
+  "code": "35A090"
+ },
+ {
+  "id": "V086",
+  "name": "ARIHANT FOOTWEAR(9429331609)",
+  "code": "35A091"
+ },
+ {
+  "id": "V087",
+  "name": "AVANI FOOTWEAR (BARDOLI)",
+  "code": "35A092"
+ },
+ {
+  "id": "V088",
+  "name": "ARIHANT FOOTWEAR GANGADHARA",
+  "code": "35A093"
+ },
+ {
+  "id": "V089",
+  "name": "AQSA FOOTWEAR(8460319272)CHAUTA BAZA",
+  "code": "35A094"
+ },
+ {
+  "id": "V090",
+  "name": "AQSA FOOTWEAR(BHARUCH)",
+  "code": "35A095"
+ },
+ {
+  "id": "V091",
+  "name": "ASHAPURA FOOTWEAR UBHEL 9724192591",
+  "code": "35A096"
+ },
+ {
+  "id": "V092",
+  "name": "ASHAPURA FOOTWEAR(9724192591) SEVAN",
+  "code": "35A100"
+ },
+ {
+  "id": "V093",
+  "name": "AVKAR FOOTWEAR BARODA SACHIN SUDA",
+  "code": "35A101"
+ },
+ {
+  "id": "V094",
+  "name": "AK FOOTWEAR CHUTA ASHISHBHAI",
+  "code": "35A102"
+ },
+ {
+  "id": "V095",
+  "name": "ASHAPURA FOOTWEAR(7976140299)",
+  "code": "35A103"
+ },
+ {
+  "id": "V859",
+  "name": "A.P SAYAN",
+  "code": "35A104"
+ },
+ {
+  "id": "V860",
+  "name": "ASHAPURA SONI PARK",
+  "code": "35A105"
+ },
+ {
+  "id": "V861",
+  "name": "ANNAPURNA FOOTWEAR(7742057922)",
+  "code": "35A106"
+ },
+ {
+  "id": "V096",
+  "name": "ANAMIKA FOOTWEAR(8953448787)",
+  "code": "35A108"
+ },
+ {
+  "id": "V862",
+  "name": "ANJALI LABTECH LIMITED",
+  "code": "35A109"
+ },
+ {
+  "id": "V097",
+  "name": "AMAN FOOTWEAR(8849189932)SAYAN",
+  "code": "35A110"
+ },
+ {
+  "id": "V098",
+  "name": "SHIVAM FOOTWAER(DAMAN)",
+  "code": "35B003"
+ },
+ {
+  "id": "V099",
+  "name": "BHERUNATH PRAKASH FOOTWEAR BHATAR",
+  "code": "35B004"
+ },
+ {
+  "id": "V100",
+  "name": "NEW BOMBAY FOOTWEAR (BILLIMORA)",
+  "code": "35B007"
+ },
+ {
+  "id": "V101",
+  "name": "BHERUNATH PRAKASH",
+  "code": "35B009"
+ },
+ {
+  "id": "V102",
+  "name": "BHAGVATI FOOTWEAR(9725606011)",
+  "code": "35B010"
+ },
+ {
+  "id": "V103",
+  "name": "BEST CHAMPAL CHAUTAPUL",
+  "code": "35B013"
+ },
+ {
+  "id": "V104",
+  "name": "BHAVANI DEVILALBHAI BAMROLI ROAD",
+  "code": "35B014"
+ },
+ {
+  "id": "V105",
+  "name": "BHERUNATH RAMCHANDER CHIKUWADI",
+  "code": "35B015"
+ },
+ {
+  "id": "V106",
+  "name": "BHERUNATH FOOTWAER ROSHN BHAI KOJWE",
+  "code": "35B017"
+ },
+ {
+  "id": "V107",
+  "name": "BHERUNATH FOOTWEAR(DINDOLI EKLESHA C",
+  "code": "35B023"
+ },
+ {
+  "id": "V108",
+  "name": "BHERUNATH MOHAN FOOTWEAR",
+  "code": "35B024"
+ },
+ {
+  "id": "V109",
+  "name": "BOMBAY FOOTWEAR(9427516730)",
+  "code": "35B028"
+ },
+ {
+  "id": "V110",
+  "name": "BOMBEY FOOTWEAR BILLIMORA",
+  "code": "35B030"
+ },
+ {
+  "id": "V111",
+  "name": "BHERUNATH FOOTWEAR(NAVSARI)",
+  "code": "35B031"
+ },
+ {
+  "id": "V112",
+  "name": "BHERUNATH FASAN TATITHAIYA",
+  "code": "35B032"
+ },
+ {
+  "id": "V113",
+  "name": "BALAJI FOOTWEAR (KIM)",
+  "code": "35B034"
+ },
+ {
+  "id": "V114",
+  "name": "BHUMI FOOTWEAR BARODA PRISTEJ",
+  "code": "35B035"
+ },
+ {
+  "id": "V116",
+  "name": "BHARAT FOOTWEAR(9428381488)VAPI",
+  "code": "35B040"
+ },
+ {
+  "id": "V117",
+  "name": "NEW BOMBAY FOOTWEAR9825142883",
+  "code": "35B041"
+ },
+ {
+  "id": "V118",
+  "name": "BHERUNATH(ARTI)FOOTWEAR (PANDESRA)",
+  "code": "35B042"
+ },
+ {
+  "id": "V119",
+  "name": "BHAGYALAXMI FOOTWEAR(ICCHAPUR)",
+  "code": "35B043"
+ },
+ {
+  "id": "V120",
+  "name": "BHAVANI FOOTWEAR DINDOLI",
+  "code": "35B044"
+ },
+ {
+  "id": "V121",
+  "name": "BHRAMANI FOOTWEAR YOGICHOWK",
+  "code": "35B045"
+ },
+ {
+  "id": "V122",
+  "name": "BHERUNATH FOOTWER & MAHENDRA HOSIYAR",
+  "code": "35B046"
+ },
+ {
+  "id": "V123",
+  "name": "BHERUNATH PRAKASH (KAILASH CHOKDI)",
+  "code": "35B047"
+ },
+ {
+  "id": "V124",
+  "name": "BALAJI FOOTWEAR(CR PATIL)",
+  "code": "35B048"
+ },
+ {
+  "id": "V125",
+  "name": "BHERUNATH FOOTWEAR (PINTU)",
+  "code": "35B049"
+ },
+ {
+  "id": "V126",
+  "name": "BHERUNATH FOOTWEAR SURESH",
+  "code": "35B050"
+ },
+ {
+  "id": "V127",
+  "name": "BAJRANG FOOTWEAR KUBERNAGAR",
+  "code": "35B051"
+ },
+ {
+  "id": "V128",
+  "name": "BHERUNATH FOOTWEAR(SONIPARK)",
+  "code": "35B055"
+ },
+ {
+  "id": "V129",
+  "name": "BHAGVATI (RAJU) FOOTWEAR(BAMROLI)",
+  "code": "35B056"
+ },
+ {
+  "id": "V130",
+  "name": "BABA FOOTWEAR(MORA)",
+  "code": "35B057"
+ },
+ {
+  "id": "V131",
+  "name": "B.N FOOTWEAR KISHANBHAI (PANESRA)",
+  "code": "35B058"
+ },
+ {
+  "id": "V132",
+  "name": "BALVI FOOTWEAR (9925534134)",
+  "code": "35B059"
+ },
+ {
+  "id": "V133",
+  "name": "BHERUNATH FOOTWEAR 9687245214",
+  "code": "35B060"
+ },
+ {
+  "id": "V134",
+  "name": "BHERUNATH FOOTWEAR MOHANBHAI",
+  "code": "35B061"
+ },
+ {
+  "id": "V135",
+  "name": "B N MAHENDRA 9601177370",
+  "code": "35B062"
+ },
+ {
+  "id": "V136",
+  "name": "B.N FOOTWEAR(KADODRA)",
+  "code": "35B063"
+ },
+ {
+  "id": "V137",
+  "name": "BHRAMANI FOOTWEAR",
+  "code": "35B064"
+ },
+ {
+  "id": "V138",
+  "name": "BHOLENATH FOOTWEAR(BAMROLI)",
+  "code": "35B066"
+ },
+ {
+  "id": "V863",
+  "name": "BHERUNATH FOOTWEAR",
+  "code": "35B067"
+ },
+ {
+  "id": "V139",
+  "name": "BHAGAVATI FOOTWEAR KRISHANA NAGAR",
+  "code": "35B068"
+ },
+ {
+  "id": "V140",
+  "name": "BHERUNATH FOOTWEAR(7742728138)PIPODR",
+  "code": "35B069"
+ },
+ {
+  "id": "V141",
+  "name": "J.B.FOOTWEAR (BAMROLI)",
+  "code": "35B070"
+ },
+ {
+  "id": "V142",
+  "name": "BHERUNATH FOOTWEAR AMBANAGAR",
+  "code": "35B071"
+ },
+ {
+  "id": "V143",
+  "name": "B N FOOTWEAR (8433612008)",
+  "code": "35B074"
+ },
+ {
+  "id": "V144",
+  "name": "BHERUNATH FOOTWEAR & MOBILE(ULLU)",
+  "code": "35B076"
+ },
+ {
+  "id": "V145",
+  "name": "BHAGVATI FOOTWEAR(NAVAGAM)",
+  "code": "35B083"
+ },
+ {
+  "id": "V146",
+  "name": "BAVISKAR READYMADE&FOOTWEAR",
+  "code": "35B087"
+ },
+ {
+  "id": "V147",
+  "name": "BHRMANI FOOTWEAR PANDESRA",
+  "code": "35B089"
+ },
+ {
+  "id": "V148",
+  "name": "BHAVANI FOOTWEAR (8320303360)",
+  "code": "35B090"
+ },
+ {
+  "id": "V149",
+  "name": "BALAJI FOOTWEAR (9558161039)",
+  "code": "35B092"
+ },
+ {
+  "id": "V150",
+  "name": "BHRMANI FOOTWEAR(8980078269)MATAWADI",
+  "code": "35B093"
+ },
+ {
+  "id": "V151",
+  "name": "BALAJI PIPODRA",
+  "code": "35B094"
+ },
+ {
+  "id": "V152",
+  "name": "BOMBEY FOOTWEAR(SACHIN)",
+  "code": "35B096"
+ },
+ {
+  "id": "V153",
+  "name": "BHRMANI FOOTWEAR PASODRA9610957294",
+  "code": "35B097"
+ },
+ {
+  "id": "V154",
+  "name": "BHAVANI FOOTWEAR(GOPALJI)9016750552",
+  "code": "35B102"
+ },
+ {
+  "id": "V155",
+  "name": "BAYASA FOOTWEAR7600255624",
+  "code": "35B103"
+ },
+ {
+  "id": "V156",
+  "name": "BALAJI FOOTWEAR(6352064595)GODADRA",
+  "code": "35B104"
+ },
+ {
+  "id": "V157",
+  "name": "BHERUNATH FOOTWEAR(BAJIPUR)",
+  "code": "35B105"
+ },
+ {
+  "id": "V158",
+  "name": "B N COLLECTION & SHOES 9769015617",
+  "code": "35B106"
+ },
+ {
+  "id": "V159",
+  "name": "B.N. FASHION FOOTWEAR(7228882462)",
+  "code": "35B108"
+ },
+ {
+  "id": "V864",
+  "name": "BHERUNATH RADAJI(8200621942)",
+  "code": "35B109"
+ },
+ {
+  "id": "V160",
+  "name": "BALAJI FOOTWEAR(9427492036)",
+  "code": "35B111"
+ },
+ {
+  "id": "V161",
+  "name": "BHERUNATH FOOTWEAR (7228030180)",
+  "code": "35B112"
+ },
+ {
+  "id": "V865",
+  "name": "B.N BOOT HOUSE(SATUBHAI)8433614008",
+  "code": "35B113"
+ },
+ {
+  "id": "V162",
+  "name": "BHATI SHOES",
+  "code": "35B114"
+ },
+ {
+  "id": "V866",
+  "name": "BHAVANI FOOTWEAR(7567526674)VED ROA",
+  "code": "35B115"
+ },
+ {
+  "id": "V163",
+  "name": "BHRAMANI FOOTWEAR(NILGIRI)",
+  "code": "35B119"
+ },
+ {
+  "id": "V164",
+  "name": "BHAVNA FOOTWEAR(841140707)TATITHIYA",
+  "code": "35B120"
+ },
+ {
+  "id": "V165",
+  "name": "B.N FOOTWEAR(9374543504)A.K ROAD",
+  "code": "35B124"
+ },
+ {
+  "id": "V166",
+  "name": "BHARAT FOOTWEAR(9979658777) BHARUCH",
+  "code": "35B125"
+ },
+ {
+  "id": "V167",
+  "name": "CITY SHOES SELVAS",
+  "code": "35C001"
+ },
+ {
+  "id": "V168",
+  "name": "CHILDRN SHOES JAPABAJAR",
+  "code": "35C002"
+ },
+ {
+  "id": "V169",
+  "name": "CULCUTTA FOOTWEAR PRSANJITBHAI",
+  "code": "35C003"
+ },
+ {
+  "id": "V170",
+  "name": "CUSTOMER",
+  "code": "35C004"
+ },
+ {
+  "id": "V172",
+  "name": "CHAMUNDA FOOTWEAR",
+  "code": "35C016"
+ },
+ {
+  "id": "V173",
+  "name": "CHAMUNDA FOOTWEAR(SACHIN)",
+  "code": "35C023"
+ },
+ {
+  "id": "V174",
+  "name": "COMFORT SHOES 9427834618",
+  "code": "35C027"
+ },
+ {
+  "id": "V175",
+  "name": "CASH & CARRY FOOTWEAR(9925618813)",
+  "code": "35C029"
+ },
+ {
+  "id": "V177",
+  "name": "CHAUDHARI FOOTWEAR(7550617301)",
+  "code": "35C031"
+ },
+ {
+  "id": "V178",
+  "name": "CLASSIC FOOTWEAR(8200924787)",
+  "code": "35C032"
+ },
+ {
+  "id": "V179",
+  "name": "CHAKHDI FOOTWEAR(8082660434)",
+  "code": "35C033"
+ },
+ {
+  "id": "V180",
+  "name": "CHIRAG FOOTWEAR",
+  "code": "35C034"
+ },
+ {
+  "id": "V181",
+  "name": "CHOICE FOOTWEAR(LASKANA)",
+  "code": "35C035"
+ },
+ {
+  "id": "V182",
+  "name": "CHIRAG FOOTWEAR(KARANJ)",
+  "code": "35C036"
+ },
+ {
+  "id": "V183",
+  "name": "C.P COLLACTION (9351964294)PIPODRA",
+  "code": "35C039"
+ },
+ {
+  "id": "V184",
+  "name": "CLASSIC SHOES(9265512102)ANKLESHWAR",
+  "code": "35C040"
+ },
+ {
+  "id": "V867",
+  "name": "CLASSIC PANOLI",
+  "code": "35C041"
+ },
+ {
+  "id": "V868",
+  "name": "CHOUDHARY SHOES(8279237850)RAMIPARK",
+  "code": "35C043"
+ },
+ {
+  "id": "V185",
+  "name": "NEW CASH & CARRY FOOTWEAR(991306788",
+  "code": "35C044"
+ },
+ {
+  "id": "V869",
+  "name": "CLASSIC FOOTWEAR(8118806358)PANDOL",
+  "code": "35C046"
+ },
+ {
+  "id": "V186",
+  "name": "CULCUTTA BOOT HOUSE ADAJAN",
+  "code": "35C210"
+ },
+ {
+  "id": "V187",
+  "name": "DEVKRUPA FOOTWEAR UMBHEL",
+  "code": "35D001"
+ },
+ {
+  "id": "V188",
+  "name": "DEVNARAYAN FOOTWEAR VARELI",
+  "code": "35D002"
+ },
+ {
+  "id": "V189",
+  "name": "DOST FOOTWEAR KIM",
+  "code": "35D003"
+ },
+ {
+  "id": "V190",
+  "name": "DHARM NANDAN FOOTWEAR DIAMONDNAGAR",
+  "code": "35D007"
+ },
+ {
+  "id": "V191",
+  "name": "DELHI MAHASALE",
+  "code": "35D009"
+ },
+ {
+  "id": "V192",
+  "name": "DIVYAM SHOPEE (9712022702)",
+  "code": "35D015"
+ },
+ {
+  "id": "V193",
+  "name": "DEVNARAYAN NILAM HOTEL KADODARA",
+  "code": "35D017"
+ },
+ {
+  "id": "V194",
+  "name": "DEVNARAYAN DHARMESH TATHITEYA",
+  "code": "35D019"
+ },
+ {
+  "id": "V195",
+  "name": "DEVNARAYAN FOOTWEAR(KIM)",
+  "code": "35D022"
+ },
+ {
+  "id": "V196",
+  "name": "DEVI KRUPA FOOTWEAR(DINDOLI)",
+  "code": "35D023"
+ },
+ {
+  "id": "V197",
+  "name": "DEVNARYAN(ROSHAN) FOOTWEAR(KIM)",
+  "code": "35D024"
+ },
+ {
+  "id": "V198",
+  "name": "DEVNARAYAN FOOTWEAR(SAYAN)",
+  "code": "35D025"
+ },
+ {
+  "id": "V199",
+  "name": "DIVYA FOOTWEAR(ADAJAN)",
+  "code": "35D026"
+ },
+ {
+  "id": "V200",
+  "name": "DEVJI SHOE PALACE(SACHIN)",
+  "code": "35D027"
+ },
+ {
+  "id": "V201",
+  "name": "DIAMOND FOOTWEAR(RANDER)",
+  "code": "35D028"
+ },
+ {
+  "id": "V202",
+  "name": "DEVNARAYAN SILVER FOOTWEAR(PIPODRA)",
+  "code": "35D029"
+ },
+ {
+  "id": "V203",
+  "name": "SHREE D N MULTI SHOP",
+  "code": "35D030"
+ },
+ {
+  "id": "V204",
+  "name": "DUVARKADISH FOOTWEAR(DINDOLI)",
+  "code": "35D031"
+ },
+ {
+  "id": "V205",
+  "name": "DURGA MOBILE PIPODARA 6359684816",
+  "code": "35D033"
+ },
+ {
+  "id": "V207",
+  "name": "D.N.B.FOOTWEAR(JOLVA)",
+  "code": "35D035"
+ },
+ {
+  "id": "V208",
+  "name": "DEVDHANI SILVER",
+  "code": "35D036"
+ },
+ {
+  "id": "V209",
+  "name": "DINESH FOOTWEAR",
+  "code": "35D040"
+ },
+ {
+  "id": "V210",
+  "name": "DEVNARAYAN(KELASH BHAI)",
+  "code": "35D042"
+ },
+ {
+  "id": "V211",
+  "name": "DEVNARAYAN FOOTWEAR(8780664703)AASPA",
+  "code": "35D043"
+ },
+ {
+  "id": "V212",
+  "name": "DIVYA SHOPEE FASHION PVT LTD(UDHNA)",
+  "code": "35D044"
+ },
+ {
+  "id": "V213",
+  "name": "DARSH (SKAY ) (917322",
+  "code": "35D046"
+ },
+ {
+  "id": "V214",
+  "name": "DEV LAXMI SHOEPALECE",
+  "code": "35D049"
+ },
+ {
+  "id": "V215",
+  "name": "DUVARIKADHIS FOOTWEAR 9265625672",
+  "code": "35D050"
+ },
+ {
+  "id": "V216",
+  "name": "DEVNARAYAN CHANDAN",
+  "code": "35D055"
+ },
+ {
+  "id": "V851",
+  "name": "DHARTI FOOTWEAR(VARELI)",
+  "code": "35D056"
+ },
+ {
+  "id": "V217",
+  "name": "DEV DARBAR SHUBHAM PIPODARA",
+  "code": "35D057"
+ },
+ {
+  "id": "V218",
+  "name": "DIVYA FOOTWEAR(KARGIL CHOWK)",
+  "code": "35D058"
+ },
+ {
+  "id": "V219",
+  "name": "DIVYA SHOPEE VARACHHA",
+  "code": "35D059"
+ },
+ {
+  "id": "V870",
+  "name": "DEVANGI FOOTWEAR",
+  "code": "35D061"
+ },
+ {
+  "id": "V871",
+  "name": "DHANLAXMI FOOTWEAR(7665786121)",
+  "code": "35D062"
+ },
+ {
+  "id": "V220",
+  "name": "DARSHAN FOOTWEAR(9824140376)BHARUCH",
+  "code": "35D063"
+ },
+ {
+  "id": "V221",
+  "name": "EMPIRE FOOTWEAR (9426360547)",
+  "code": "35E001"
+ },
+ {
+  "id": "V222",
+  "name": "EKTA FOOTWEAR (SELWASS)",
+  "code": "35E003"
+ },
+ {
+  "id": "V223",
+  "name": "EGAL FOOTWEAR(9664307663)SACHIN SUDA",
+  "code": "35E006"
+ },
+ {
+  "id": "V224",
+  "name": "FASHION FOOTWEAR UNN",
+  "code": "35F003"
+ },
+ {
+  "id": "V225",
+  "name": "FENCY FOOTWEAR",
+  "code": "35F004"
+ },
+ {
+  "id": "V226",
+  "name": "FAMILY FOOTWEAR (9998668951)",
+  "code": "35F006"
+ },
+ {
+  "id": "V227",
+  "name": "FOOT PRINT (9998956201)",
+  "code": "35F008"
+ },
+ {
+  "id": "V228",
+  "name": "FASHION FAIR VESU",
+  "code": "35F013"
+ },
+ {
+  "id": "V229",
+  "name": "FIZA FOOTWEAR(9586765630)",
+  "code": "35F014"
+ },
+ {
+  "id": "V230",
+  "name": "FINU FOOTWEAR(VAPI)",
+  "code": "35F015"
+ },
+ {
+  "id": "V231",
+  "name": "FASHION SHOES(7976441124)RAJASTHAN",
+  "code": "35F019"
+ },
+ {
+  "id": "V232",
+  "name": "FASHION FOOTWEAR NANINAROLI MANGROL",
+  "code": "35F020"
+ },
+ {
+  "id": "V872",
+  "name": "GAURI FOOTWEAR PARVAT GAM",
+  "code": "35G001"
+ },
+ {
+  "id": "V233",
+  "name": "GAYTRI FOOTWEAR ASHVANIKUMAR",
+  "code": "35G002"
+ },
+ {
+  "id": "V234",
+  "name": "GURUKRUPA FOOTWEAR VADOD",
+  "code": "35G005"
+ },
+ {
+  "id": "V850",
+  "name": "GUNJAN FOOTWEAR VAPI",
+  "code": "35G006"
+ },
+ {
+  "id": "V235",
+  "name": "GAYATRI FOOTWEAR CHIKHLI",
+  "code": "35G007"
+ },
+ {
+  "id": "V236",
+  "name": "GHANSHYAM FOOTWEAR(MAROLI)",
+  "code": "35G012"
+ },
+ {
+  "id": "V237",
+  "name": "GREEN CHANNEL FOOTWEAR",
+  "code": "35G014"
+ },
+ {
+  "id": "V238",
+  "name": "GURUKRUPA KHODIYAR NAGAR",
+  "code": "35G015"
+ },
+ {
+  "id": "V239",
+  "name": "GOOD LUCK FOOTWEAR(7019143815)",
+  "code": "35G016"
+ },
+ {
+  "id": "V240",
+  "name": "GORAJI FOOTWEAR RAMJI UDHNAYARD",
+  "code": "35G017"
+ },
+ {
+  "id": "V241",
+  "name": "GORAJI FOOTWEAR BHATAR KALURAM",
+  "code": "35G020"
+ },
+ {
+  "id": "V242",
+  "name": "GANESH FOOTWEAR(AMBA TALAVADI)",
+  "code": "35G023"
+ },
+ {
+  "id": "V243",
+  "name": "GURUKRUPA FOOTWEAR(SINGARPOOR)",
+  "code": "35G024"
+ },
+ {
+  "id": "V244",
+  "name": "GANESH FOOTWEAR SUDA (9653893387)",
+  "code": "35G025"
+ },
+ {
+  "id": "V245",
+  "name": "GABAR FOOTWEAR(SACHIN)",
+  "code": "35G027"
+ },
+ {
+  "id": "V246",
+  "name": "GABAR (SAMIMBHAI) FOOTWEAR KADODRA",
+  "code": "35G028"
+ },
+ {
+  "id": "V247",
+  "name": "GUJARAT FOOTWEAR",
+  "code": "35G030"
+ },
+ {
+  "id": "V248",
+  "name": "GOODLUCK FOOTWEAR KOSAMBA",
+  "code": "35G031"
+ },
+ {
+  "id": "V249",
+  "name": "GANESH FOOTWEAR (MAHA DEV)",
+  "code": "35G032"
+ },
+ {
+  "id": "V250",
+  "name": "GAYATRI FOOTWER",
+  "code": "35G033"
+ },
+ {
+  "id": "V251",
+  "name": "GURUKRUPA FOOTWEAR",
+  "code": "35G034"
+ },
+ {
+  "id": "V252",
+  "name": "GOPAL FOOTWEAR(9662289608)MAROLI",
+  "code": "35G036"
+ },
+ {
+  "id": "V253",
+  "name": "GURUKRUPA TAPI BAG(VARACHHA)",
+  "code": "35G038"
+ },
+ {
+  "id": "V254",
+  "name": "GANESH GENERAL STORE DIAMNOND NAGAR",
+  "code": "35G039"
+ },
+ {
+  "id": "V255",
+  "name": "GUJARAT (UDHNA)",
+  "code": "35G041"
+ },
+ {
+  "id": "V256",
+  "name": "GANGA FOOTWEAR(9725727021)",
+  "code": "35G047"
+ },
+ {
+  "id": "V257",
+  "name": "GURUKARAPA FOOTWEAR8866476370",
+  "code": "35G048"
+ },
+ {
+  "id": "V258",
+  "name": "GABAR FOOTWEAR KADODARA",
+  "code": "35G049"
+ },
+ {
+  "id": "V259",
+  "name": "GURUKRUPA FOOTWEAR(9727385172)",
+  "code": "35G054"
+ },
+ {
+  "id": "V260",
+  "name": "GUJARAT SHOES(9428629083)",
+  "code": "35G058"
+ },
+ {
+  "id": "V261",
+  "name": "GABAR FOOTWEAR(MOSINBHAI)8320433875",
+  "code": "35G061"
+ },
+ {
+  "id": "V262",
+  "name": "GANPATI FOOTWEAR(PANDESRA)",
+  "code": "35G062"
+ },
+ {
+  "id": "V263",
+  "name": "HARI OM FOOTWEAR GODADRA",
+  "code": "35H001"
+ },
+ {
+  "id": "V264",
+  "name": "HIGH HEELS DAMAN(9898239323)",
+  "code": "35H002"
+ },
+ {
+  "id": "V265",
+  "name": "HOLLYWOOD VAPI",
+  "code": "35H003"
+ },
+ {
+  "id": "V266",
+  "name": "HANUMAN FOOTWEAR BAMROLI",
+  "code": "35H004"
+ },
+ {
+  "id": "V267",
+  "name": "HANUMAN FOOTWEAR AMROLI",
+  "code": "35H008"
+ },
+ {
+  "id": "V873",
+  "name": "HIYA FOOTWEAR(9737230926)",
+  "code": "35H021"
+ },
+ {
+  "id": "V268",
+  "name": "HANUMAN FOOTWEAR 8347939334",
+  "code": "35H023"
+ },
+ {
+  "id": "V269",
+  "name": "HARI OM UMBHEL 6358220304",
+  "code": "35H027"
+ },
+ {
+  "id": "V270",
+  "name": "HAVELI FOOTWEAR(9423918231)",
+  "code": "35H028"
+ },
+ {
+  "id": "V271",
+  "name": "HIGH ZONE SHOES VAPI 9948247509",
+  "code": "35H029"
+ },
+ {
+  "id": "V273",
+  "name": "HARI HAR FOOTWEAR",
+  "code": "35H031"
+ },
+ {
+  "id": "V274",
+  "name": "HAPPY SHOES 8155871057",
+  "code": "35H032"
+ },
+ {
+  "id": "V275",
+  "name": "HOTEL JANPATH FOOTWEAR(KIM)",
+  "code": "35H034"
+ },
+ {
+  "id": "V276",
+  "name": "HEMANT FOOTWEAR",
+  "code": "35H036"
+ },
+ {
+  "id": "V277",
+  "name": "HOUSE OF SOLES(VAPI)",
+  "code": "35H037"
+ },
+ {
+  "id": "V278",
+  "name": "HIGH TRAIN(9166610642)VESU",
+  "code": "35H038"
+ },
+ {
+  "id": "V279",
+  "name": "HARI OM FOOTWEAR VADOD 9601279412",
+  "code": "35H040"
+ },
+ {
+  "id": "V280",
+  "name": "HANUMAN FOOTWEAR SACHIN",
+  "code": "35H041"
+ },
+ {
+  "id": "V281",
+  "name": "INDIAN FOOTWEAR9909593526",
+  "code": "35I001"
+ },
+ {
+  "id": "V282",
+  "name": "IMPORTED HOUSE (9979986792)",
+  "code": "35I002"
+ },
+ {
+  "id": "V283",
+  "name": "JANTA FOOTWEAR KADODRA",
+  "code": "35J004"
+ },
+ {
+  "id": "V284",
+  "name": "JAY BHERUNATH FOOTWEAR VARELI",
+  "code": "35J005"
+ },
+ {
+  "id": "V285",
+  "name": "JANTA BOOT HOUSE",
+  "code": "35J007"
+ },
+ {
+  "id": "V286",
+  "name": "J.B.N FOOTWEAR(PIPODRA KANYASHI)",
+  "code": "35J008"
+ },
+ {
+  "id": "V287",
+  "name": "JAY BHERUNATH FOOTWEAR JOLVA",
+  "code": "35J010"
+ },
+ {
+  "id": "V288",
+  "name": "JAY MATADI SACHION",
+  "code": "35J013"
+ },
+ {
+  "id": "V289",
+  "name": "JAY BAYOSHA SACHION",
+  "code": "35J014"
+ },
+ {
+  "id": "V290",
+  "name": "J.J FOOTWEAR",
+  "code": "35J015"
+ },
+ {
+  "id": "V291",
+  "name": "JAY AMBE FOOTWEAR TATHITEYA",
+  "code": "35J017"
+ },
+ {
+  "id": "V292",
+  "name": "JALARAM FOOTWEAR DHARMNAGAR",
+  "code": "35J018"
+ },
+ {
+  "id": "V293",
+  "name": "JAY JALARAM FOOTWEAR BARODA PRISTEJ",
+  "code": "35J019"
+ },
+ {
+  "id": "V294",
+  "name": "J J SHOE COLLECTION",
+  "code": "35J022"
+ },
+ {
+  "id": "V295",
+  "name": "JAY AMBE FOOTWEAR(6386742946)BOMBAY",
+  "code": "35J024"
+ },
+ {
+  "id": "V296",
+  "name": "JAINAM FOOTWEAR",
+  "code": "35J029"
+ },
+ {
+  "id": "V297",
+  "name": "J.K. FOOTWEAR(NAVSARI)",
+  "code": "35J030"
+ },
+ {
+  "id": "V299",
+  "name": "JALARAM MARUTI CHOK",
+  "code": "35J033"
+ },
+ {
+  "id": "V300",
+  "name": "JAGDAMBA FOOTWEAR(PALSANA)",
+  "code": "35J036"
+ },
+ {
+  "id": "V301",
+  "name": "JAY BHERUNATH NARAYANBHAI(PANDESARA)",
+  "code": "35J038"
+ },
+ {
+  "id": "V302",
+  "name": "JAY JALARAM FOOTWEAR",
+  "code": "35J046"
+ },
+ {
+  "id": "V303",
+  "name": "J.M FOOTWEAR(6353838334)",
+  "code": "35J048"
+ },
+ {
+  "id": "V304",
+  "name": "JAY AMBE FOOTWEAR",
+  "code": "35J049"
+ },
+ {
+  "id": "V305",
+  "name": "JALARAM FOOTWEAR",
+  "code": "35J050"
+ },
+ {
+  "id": "V306",
+  "name": "J.K FOOTWEAR(BHESTAN)",
+  "code": "35J051"
+ },
+ {
+  "id": "V307",
+  "name": "J.J. FOOTWEAR (VED ROAD)",
+  "code": "35J052"
+ },
+ {
+  "id": "V308",
+  "name": "JYOTI BHESTAN(9909321781)",
+  "code": "35J054"
+ },
+ {
+  "id": "V309",
+  "name": "JAY SHOE7984771204",
+  "code": "35J055"
+ },
+ {
+  "id": "V310",
+  "name": "JAY AMBE(SUNIL) FOOTWEAR(SACHIN)",
+  "code": "35J056"
+ },
+ {
+  "id": "V311",
+  "name": "JADAVJI KANJI PARMAR(BHAGAL)",
+  "code": "35J060"
+ },
+ {
+  "id": "V312",
+  "name": "JAGDAMBA FOOTWEAR(8867558657)KADODRA",
+  "code": "35J061"
+ },
+ {
+  "id": "V313",
+  "name": "JAY AMBE FOOTWEAR(8401099774)GADHKHO",
+  "code": "35J063"
+ },
+ {
+  "id": "V314",
+  "name": "JAY BHERUNATH FOOTWEAR(RODILALA)7014",
+  "code": "35J065"
+ },
+ {
+  "id": "V315",
+  "name": "JIYA FOOTWEAR 9919029883",
+  "code": "35J067"
+ },
+ {
+  "id": "V316",
+  "name": "JALARAM VIMAL KAKA",
+  "code": "35J068"
+ },
+ {
+  "id": "V317",
+  "name": "JEMANT RADAJI FOOTWEAR(8200621942)",
+  "code": "35J069"
+ },
+ {
+  "id": "V318",
+  "name": "JAY RAMDEV(PREMBHAI)6353008331",
+  "code": "35J070"
+ },
+ {
+  "id": "V319",
+  "name": "J.D FOOTWEAR GANGADHARA",
+  "code": "35J071"
+ },
+ {
+  "id": "V320",
+  "name": "JAY ARBUDRA FOOTWEAR(GODADRA)",
+  "code": "35J072"
+ },
+ {
+  "id": "V321",
+  "name": "JALARAM FOOTWEAR(NAVSARI)",
+  "code": "35J073"
+ },
+ {
+  "id": "V322",
+  "name": "JAIMIN FOOTWEAR(9824103553)CHIKHLI",
+  "code": "35J074"
+ },
+ {
+  "id": "V323",
+  "name": "JOGNIYA FOOTWEAR 8200314156",
+  "code": "35J075"
+ },
+ {
+  "id": "V324",
+  "name": "KADAM FOOTWEAR(7016964526)KALOL",
+  "code": "35K004"
+ },
+ {
+  "id": "V325",
+  "name": "K.G.N FOOTWEAR BILLIMORA",
+  "code": "35K005"
+ },
+ {
+  "id": "V326",
+  "name": "KANPUR FOOTWEAR VAPI",
+  "code": "35K006"
+ },
+ {
+  "id": "V327",
+  "name": "KAMAL FASHION & FOOTWEAR",
+  "code": "35K007"
+ },
+ {
+  "id": "V328",
+  "name": "KAMAL SACHIN",
+  "code": "35K012"
+ },
+ {
+  "id": "V330",
+  "name": "KRISHNA FOOTWEAR KIM",
+  "code": "35K016"
+ },
+ {
+  "id": "V331",
+  "name": "KAILASH FOOTWEAR(CHIKUWADI)PANSESARA",
+  "code": "35K017"
+ },
+ {
+  "id": "V332",
+  "name": "KHAJANA SHOES(SONGADH)",
+  "code": "35K021"
+ },
+ {
+  "id": "V334",
+  "name": "KRISHNA FOOTWEAR MORA",
+  "code": "35K025"
+ },
+ {
+  "id": "V335",
+  "name": "K.K FOOTWEAR",
+  "code": "35K028"
+ },
+ {
+  "id": "V336",
+  "name": "KRISHNA FOOTWEAR(SACHIN)",
+  "code": "35K035"
+ },
+ {
+  "id": "V338",
+  "name": "KASHISH FOOTWEAR",
+  "code": "35K038"
+ },
+ {
+  "id": "V339",
+  "name": "KAMAL(SHIVLAL) FOOTWEAR(PALSANA)",
+  "code": "35K039"
+ },
+ {
+  "id": "V340",
+  "name": "K.S FOOTWEAR(MODREN TOWN)",
+  "code": "35K040"
+ },
+ {
+  "id": "V341",
+  "name": "KARISHMA FOOTWEAR(PANDESRA)",
+  "code": "35K041"
+ },
+ {
+  "id": "V342",
+  "name": "KAJAL FOOTWEAR(RANDER)",
+  "code": "35K042"
+ },
+ {
+  "id": "V343",
+  "name": "KHETLA JI FOOTWEAR",
+  "code": "35K045"
+ },
+ {
+  "id": "V344",
+  "name": "KIDS WALK FOOTWEAR",
+  "code": "35K046"
+ },
+ {
+  "id": "V345",
+  "name": "KULDEVI (NANA VARACHA)",
+  "code": "35K047"
+ },
+ {
+  "id": "V346",
+  "name": "KESAR ENTERPRISE",
+  "code": "35K051"
+ },
+ {
+  "id": "V347",
+  "name": "KHUSHI FOOTWEAR(RANDER)",
+  "code": "35K053"
+ },
+ {
+  "id": "V348",
+  "name": "KRISHNA BABU BHAI",
+  "code": "35K054"
+ },
+ {
+  "id": "V349",
+  "name": "KIRTI FOOOTWEAR(UMBHEL)",
+  "code": "35K056"
+ },
+ {
+  "id": "V350",
+  "name": "KISHAN FOOTWEAR",
+  "code": "35K057"
+ },
+ {
+  "id": "V351",
+  "name": "KOMAL ENTERPRISE",
+  "code": "35K060"
+ },
+ {
+  "id": "V352",
+  "name": "KARAN FOOTWEAR",
+  "code": "35K063"
+ },
+ {
+  "id": "V369",
+  "name": "KHEELJI FOOTWEAR(SAYAN)",
+  "code": "35K064"
+ },
+ {
+  "id": "V353",
+  "name": "KHUSBU FOOTWEAR",
+  "code": "35K065"
+ },
+ {
+  "id": "V354",
+  "name": "KULDEVI FOOTWEAR9726531428",
+  "code": "35K069"
+ },
+ {
+  "id": "V355",
+  "name": "KRISHNA LEDIS 9712466389",
+  "code": "35K070"
+ },
+ {
+  "id": "V356",
+  "name": "KRISHNA FOOTWEAR(BHAGVANBHAI)9998196",
+  "code": "35K072"
+ },
+ {
+  "id": "V357",
+  "name": "KAMAL FOOTWEAR 2",
+  "code": "35K075"
+ },
+ {
+  "id": "V359",
+  "name": "KRISHNA FOOTWEAR 9867658182",
+  "code": "35K079"
+ },
+ {
+  "id": "V360",
+  "name": "KRISHNA SHOE PALACE (HIRABAG)",
+  "code": "35K080"
+ },
+ {
+  "id": "V361",
+  "name": "KASUMBOO FOOTWEAR",
+  "code": "35K081"
+ },
+ {
+  "id": "V362",
+  "name": "KANYA FOOTWEARI(9079852329)",
+  "code": "35K082"
+ },
+ {
+  "id": "V874",
+  "name": "KANAIYA FOOTWEAR 6378544470 VARELI",
+  "code": "35K083"
+ },
+ {
+  "id": "V875",
+  "name": "KING FOOTWEAR VARELI",
+  "code": "35K084"
+ },
+ {
+  "id": "V363",
+  "name": "SHREE KHAND UDHYOG STAFF CO.OP.LIMIT",
+  "code": "35K085"
+ },
+ {
+  "id": "V364",
+  "name": "KANHAIYA FOOTWEAR(7096304114)ANKLESH",
+  "code": "35K087"
+ },
+ {
+  "id": "V365",
+  "name": "KULDEVI FOOTWEAR(7984234311)",
+  "code": "35K089"
+ },
+ {
+  "id": "V366",
+  "name": "KRISHNA FOOTWEAR(9558071894)KAMREJ",
+  "code": "35K090"
+ },
+ {
+  "id": "V367",
+  "name": "KRISHNA FOOTWEAR(7041150842)ANKLESHW",
+  "code": "35K091"
+ },
+ {
+  "id": "V876",
+  "name": "KRISHNA KRUPA FOOTWEAR",
+  "code": "35K092"
+ },
+ {
+  "id": "V877",
+  "name": "KATHIYAWADI FOOTWEAR(9409489027)BHAG",
+  "code": "35K093"
+ },
+ {
+  "id": "V368",
+  "name": "KHAJANA SHOES(VYARA)",
+  "code": "35K095"
+ },
+ {
+  "id": "V370",
+  "name": "KRISHNA FOOTWEAR(9106812992)DINDOLI",
+  "code": "35K097"
+ },
+ {
+  "id": "V371",
+  "name": "KAMAL STATIONERY & FOOTWEAR(99049241",
+  "code": "35K098"
+ },
+ {
+  "id": "V372",
+  "name": "K.K FOOTWEAR(8347556012)",
+  "code": "35K099"
+ },
+ {
+  "id": "V333",
+  "name": "KAMAL(BHAGWANBHAI) FOOTWEAR(PALSANA)",
+  "code": "35K100"
+ },
+ {
+  "id": "V373",
+  "name": "LOVELY SACHION",
+  "code": "35L007"
+ },
+ {
+  "id": "V374",
+  "name": "LUCKY FOOTWEAR (9723720909)",
+  "code": "35L012"
+ },
+ {
+  "id": "V375",
+  "name": "LADIES CORNER",
+  "code": "35L015"
+ },
+ {
+  "id": "V376",
+  "name": "LAXMINARAYAN FOOTWEAR(SACHIN)",
+  "code": "35L017"
+ },
+ {
+  "id": "V377",
+  "name": "LAXMI STORE(SACHIN)",
+  "code": "35L018"
+ },
+ {
+  "id": "V378",
+  "name": "LILI SHOES KASIMBHAI(NANPURA)",
+  "code": "35L019"
+ },
+ {
+  "id": "V380",
+  "name": "LIBERTY FOOTWEAR(KOSAMBA)",
+  "code": "35L021"
+ },
+ {
+  "id": "V381",
+  "name": "LILI AFRIM (KOSAD)",
+  "code": "35L023"
+ },
+ {
+  "id": "V382",
+  "name": "LAXMI FOOTWEAR 8123764700",
+  "code": "35L025"
+ },
+ {
+  "id": "V383",
+  "name": "LEBS COLLEACTION(8238303037)",
+  "code": "35L026"
+ },
+ {
+  "id": "V385",
+  "name": "LUCKY FOOTWEAR(9726130050)",
+  "code": "35L029"
+ },
+ {
+  "id": "V386",
+  "name": "LUCKY COLLECTION",
+  "code": "35L030"
+ },
+ {
+  "id": "V387",
+  "name": "LAXMI NARAYAN FOOTWEAR(7487830133)",
+  "code": "35L031"
+ },
+ {
+  "id": "V388",
+  "name": "LAXMI FOOTWEAR(KARANJ)",
+  "code": "35L032"
+ },
+ {
+  "id": "V389",
+  "name": "LOOT SALE SACHIN",
+  "code": "35L033"
+ },
+ {
+  "id": "V390",
+  "name": "MANISH FOOTWEAR DADRA",
+  "code": "35M004"
+ },
+ {
+  "id": "V391",
+  "name": "MAYA FOOTWEAR (9727642281)",
+  "code": "35M011"
+ },
+ {
+  "id": "V392",
+  "name": "MAYUR FOOTWEAR",
+  "code": "35M013"
+ },
+ {
+  "id": "V393",
+  "name": "MATESHVARI FOOTWEAR LADU",
+  "code": "35M014"
+ },
+ {
+  "id": "V394",
+  "name": "MATESHVARI FOOTWEAR KAILASH CHOKDI",
+  "code": "35M015"
+ },
+ {
+  "id": "V395",
+  "name": "MAYA BAG FOOTWEAR SACHIN",
+  "code": "35M017"
+ },
+ {
+  "id": "V396",
+  "name": "MATRU FOOTWEAR VAPI .",
+  "code": "35M021"
+ },
+ {
+  "id": "V397",
+  "name": "METRO FOOT WEAR RAKHOLI",
+  "code": "35M022"
+ },
+ {
+  "id": "V399",
+  "name": "MAHADEV FOOTWEAR(NARPATH)KIM",
+  "code": "35M025"
+ },
+ {
+  "id": "V400",
+  "name": "MANSI FOOTWEAR(9313727077)MANSAROVAR",
+  "code": "35M026"
+ },
+ {
+  "id": "V401",
+  "name": "MARUTI FOOTWEAR VARELI",
+  "code": "35M027"
+ },
+ {
+  "id": "V402",
+  "name": "MATESHVARI RAMSAY PANDESRA",
+  "code": "35M031"
+ },
+ {
+  "id": "V403",
+  "name": "MAHALAXMI FOOTWEAR",
+  "code": "35M034"
+ },
+ {
+  "id": "V404",
+  "name": "MAHAVIR FOOTWEAR MORA",
+  "code": "35M036"
+ },
+ {
+  "id": "V405",
+  "name": "MODERN FOOTWEAR(9825516284)(BARDOLI)",
+  "code": "35M038"
+ },
+ {
+  "id": "V406",
+  "name": "MUCH MORE STYLE",
+  "code": "35M042"
+ },
+ {
+  "id": "V407",
+  "name": "M SQUARE FOOTWEAR(NAVSARI)",
+  "code": "35M047"
+ },
+ {
+  "id": "V408",
+  "name": "MAHALAXMI FOOTWEAR(OLPAD)",
+  "code": "35M050"
+ },
+ {
+  "id": "V409",
+  "name": "MEDAM FOOTWEAR (9428875689)",
+  "code": "35M051"
+ },
+ {
+  "id": "V410",
+  "name": "MAHALAXMI FOOTWEAR(8094443025)",
+  "code": "35M053"
+ },
+ {
+  "id": "V411",
+  "name": "MANHAR STORES",
+  "code": "35M055"
+ },
+ {
+  "id": "V412",
+  "name": "MURLI FOOTWEAR",
+  "code": "35M058"
+ },
+ {
+  "id": "V413",
+  "name": "MAHIR FOOTWEAR KENAL ROAD",
+  "code": "35M062"
+ },
+ {
+  "id": "V414",
+  "name": "MAJISA FOOTWEAR SAYAN",
+  "code": "35M064"
+ },
+ {
+  "id": "V415",
+  "name": "MAMATA FOOTWEAR SIMADA",
+  "code": "35M067"
+ },
+ {
+  "id": "V417",
+  "name": "MARIYA FOOTWEAR(UNN)",
+  "code": "35M070"
+ },
+ {
+  "id": "V419",
+  "name": "MATESHVARI FOOTWEAR (9067354678)",
+  "code": "35M076"
+ },
+ {
+  "id": "V420",
+  "name": "M.G FOOTWEAR(YARD)",
+  "code": "35M077"
+ },
+ {
+  "id": "V421",
+  "name": "MILAN FOOTWEAR(KIM)",
+  "code": "35M078"
+ },
+ {
+  "id": "V422",
+  "name": "M.B FOOTWEAR(UMBHEL)",
+  "code": "35M079"
+ },
+ {
+  "id": "V423",
+  "name": "MOON STAR FOOTWEAR",
+  "code": "35M080"
+ },
+ {
+  "id": "V424",
+  "name": "MATAJI FOOTWEAR (PANDOL)",
+  "code": "35M081"
+ },
+ {
+  "id": "V425",
+  "name": "MAMA DEV",
+  "code": "35M082"
+ },
+ {
+  "id": "V426",
+  "name": "MAHALAXMI FOOTWEAR(DIAMOND NAGAR)",
+  "code": "35M084"
+ },
+ {
+  "id": "V427",
+  "name": "M.R FOOTWEAR(SIMADA)",
+  "code": "35M085"
+ },
+ {
+  "id": "V428",
+  "name": "MAHAVIR FASHION (9374709915)DINDOLI",
+  "code": "35M086"
+ },
+ {
+  "id": "V429",
+  "name": "MAHALAXMI (LAXMAN)FOOTWEAR PIPODRA",
+  "code": "35M087"
+ },
+ {
+  "id": "V430",
+  "name": "MAHADEV FOOTWEAR (9898792828)",
+  "code": "35M089"
+ },
+ {
+  "id": "V431",
+  "name": "MEVAD FOOTWEAR",
+  "code": "35M092"
+ },
+ {
+  "id": "V432",
+  "name": "MAMAJI ANJANISTATE",
+  "code": "35M093"
+ },
+ {
+  "id": "V433",
+  "name": "MAMTA FOOTWEAR (RANDER)",
+  "code": "35M094"
+ },
+ {
+  "id": "V434",
+  "name": "MAHALAXMI(NARPATH) PIPODARA",
+  "code": "35M096"
+ },
+ {
+  "id": "V435",
+  "name": "MURLIDHAR FOOTWEAR(MORA)",
+  "code": "35M098"
+ },
+ {
+  "id": "V436",
+  "name": "MATESHWARI FOOTWEAR(VADOD)",
+  "code": "35M099"
+ },
+ {
+  "id": "V437",
+  "name": "MAKVANA FOOTWEAR(ADAJAN)",
+  "code": "35M100"
+ },
+ {
+  "id": "V438",
+  "name": "MATESHWARI FOOTWEAR(VARELI)",
+  "code": "35M101"
+ },
+ {
+  "id": "V439",
+  "name": "MUSTKIN FOOTWEAR(KIM)",
+  "code": "35M103"
+ },
+ {
+  "id": "V440",
+  "name": "MISTER SHOES UDHANA(9724688811)",
+  "code": "35M104"
+ },
+ {
+  "id": "V441",
+  "name": "MATESHVARI FASHION(SAYAN)",
+  "code": "35M110"
+ },
+ {
+  "id": "V442",
+  "name": "MORYA FOOOTWEAR(SACHIN)",
+  "code": "35M113"
+ },
+ {
+  "id": "V443",
+  "name": "MAHADEV SAYAN 7877388591",
+  "code": "35M115"
+ },
+ {
+  "id": "V444",
+  "name": "MAHADEV FOOTWAER(9901080010)",
+  "code": "35M117"
+ },
+ {
+  "id": "V445",
+  "name": "MARUTI FOOTWEAR (9104402105)",
+  "code": "35M119"
+ },
+ {
+  "id": "V446",
+  "name": "M.D MART GODADARA",
+  "code": "35M120"
+ },
+ {
+  "id": "V447",
+  "name": "APESVAR FOOTWEAR(ARJUN)9725154759",
+  "code": "35M121"
+ },
+ {
+  "id": "V448",
+  "name": "MAJISA FOOTWEAR(BANSARIPARK)97237235",
+  "code": "35M123"
+ },
+ {
+  "id": "V449",
+  "name": "MATAJI FOOTWEAR OM 9662282242",
+  "code": "35M124"
+ },
+ {
+  "id": "V450",
+  "name": "MAA COLLECTION(7567272797)",
+  "code": "35M125"
+ },
+ {
+  "id": "V451",
+  "name": "MY CHOICE COLLECTION",
+  "code": "35M126"
+ },
+ {
+  "id": "V452",
+  "name": "MAHADEV FOOTWEAR(8980994544)",
+  "code": "35M127"
+ },
+ {
+  "id": "V453",
+  "name": "MATESHWARI LUGGAGE & FOOTWEAR (95106",
+  "code": "35M129"
+ },
+ {
+  "id": "V454",
+  "name": "MAHAKAL FOOTWEAR (SD)",
+  "code": "35M130"
+ },
+ {
+  "id": "V455",
+  "name": "MAA CHANDRIKA FOOTWEAR(SACHIN)",
+  "code": "35M132"
+ },
+ {
+  "id": "V456",
+  "name": "MAHALAXMI(BAJRANGSTATE PIPODRA)",
+  "code": "35M133"
+ },
+ {
+  "id": "V457",
+  "name": "MASTER SHOES(9351077980)MAROLI",
+  "code": "35M134"
+ },
+ {
+  "id": "V458",
+  "name": "MAHADEV FOOTWEAR UBHEL 9712829749",
+  "code": "35M135"
+ },
+ {
+  "id": "V459",
+  "name": "M.B FOOTWEAR(8733869094)SILVER PIPOD",
+  "code": "35M136"
+ },
+ {
+  "id": "V460",
+  "name": "MATAJI FOOTWEAR(SAROLI)",
+  "code": "35M137"
+ },
+ {
+  "id": "V461",
+  "name": "MASTER CHOICE9724688811",
+  "code": "35M140"
+ },
+ {
+  "id": "V462",
+  "name": "MERITO SHOES(7984074076)PARLE POINT",
+  "code": "35M141"
+ },
+ {
+  "id": "V463",
+  "name": "MILLENNIUM SHOES(9327187663)",
+  "code": "35M143"
+ },
+ {
+  "id": "V464",
+  "name": "MAMA FOOTWEAR(BARDOLI)",
+  "code": "35M144"
+ },
+ {
+  "id": "V465",
+  "name": "M K FAMILY FOOTWEAR 9727015075",
+  "code": "35M145"
+ },
+ {
+  "id": "V466",
+  "name": "MADHAV FOOTWEAR(LAXMANNAGAR)",
+  "code": "35M146"
+ },
+ {
+  "id": "V467",
+  "name": "M.K FOOTWEAR(MOTA VARACHHA)",
+  "code": "35M147"
+ },
+ {
+  "id": "V468",
+  "name": "MANTRA FOOTWEAR 8347575953 VARASA",
+  "code": "35M148"
+ },
+ {
+  "id": "V469",
+  "name": "MARUTI TRADING CO. 9712192123",
+  "code": "35M150"
+ },
+ {
+  "id": "V470",
+  "name": "MAA HINGLAJ FOOTWEAR(9427145083)",
+  "code": "35M151"
+ },
+ {
+  "id": "V472",
+  "name": "MAHAVIR FOOTWEAR(SHREEJI)KIM",
+  "code": "35M153"
+ },
+ {
+  "id": "V473",
+  "name": "MAA SHARDA FOOTWEAR(7874268193)SAYA",
+  "code": "35M157"
+ },
+ {
+  "id": "V878",
+  "name": "M.D FOR FOOTWEAR(6354447237)PALSANA",
+  "code": "35M158"
+ },
+ {
+  "id": "V475",
+  "name": "MAHADEV FOOTWEAR(9725952645)PANOLI",
+  "code": "35M159"
+ },
+ {
+  "id": "V476",
+  "name": "MATESHWARI KANYASHI FOOTWEAR(7728949",
+  "code": "35M160"
+ },
+ {
+  "id": "V477",
+  "name": "MAHAKAL FOOTWEAR",
+  "code": "35M163"
+ },
+ {
+  "id": "V478",
+  "name": "MY CHOICE PALASANA VESMA(KAMAL)",
+  "code": "35M165"
+ },
+ {
+  "id": "V479",
+  "name": "MATESHWARI HARIYAL(9653752317)KARANJ",
+  "code": "35M166"
+ },
+ {
+  "id": "V480",
+  "name": "M.B FOOTWEAR(9082102738)YARD",
+  "code": "35M169"
+ },
+ {
+  "id": "V879",
+  "name": "MATESAVRI FOOTWEAR(7041010542)",
+  "code": "35M170"
+ },
+ {
+  "id": "V880",
+  "name": "MARUTI FOOTWEAR JAHANGIRPURA7226955",
+  "code": "35M171"
+ },
+ {
+  "id": "V881",
+  "name": "MAHADEV KARANJ",
+  "code": "35M172"
+ },
+ {
+  "id": "V474",
+  "name": "M.D FOR FOOTWEAR(6354447237)DINDOLI",
+  "code": "35M173"
+ },
+ {
+  "id": "V481",
+  "name": "NAVRANG FOOTWEAR (SACHIN)",
+  "code": "35N007"
+ },
+ {
+  "id": "V482",
+  "name": "NAKODA FOOTWEAR (DIAMONDNAGAR)",
+  "code": "35N011"
+ },
+ {
+  "id": "V483",
+  "name": "NEW AGRA FOOTWEAR (2)",
+  "code": "35N025"
+ },
+ {
+  "id": "V484",
+  "name": "NEW LOOK SHOES",
+  "code": "35N026"
+ },
+ {
+  "id": "V485",
+  "name": "NEW SHIVAM FOOTWEAR PALSANA",
+  "code": "35N028"
+ },
+ {
+  "id": "V486",
+  "name": "NEW S.P. FOOTWEAR(NAVSARI)",
+  "code": "35N029"
+ },
+ {
+  "id": "V487",
+  "name": "NUTAN FOOTWEAR(9428382292)",
+  "code": "35N032"
+ },
+ {
+  "id": "V488",
+  "name": "NEW MARUTI FOOTWEAR",
+  "code": "35N035"
+ },
+ {
+  "id": "V489",
+  "name": "NEW ROYAL LADIES",
+  "code": "35N040"
+ },
+ {
+  "id": "V490",
+  "name": "NAFISH FOOTWEAR(VAPI)",
+  "code": "35N045"
+ },
+ {
+  "id": "V491",
+  "name": "NAYRA FOOTWEAR(DINDOLI)",
+  "code": "35N046"
+ },
+ {
+  "id": "V492",
+  "name": "NEW J.K FOOTWEAR(BHESTAN)",
+  "code": "35N047"
+ },
+ {
+  "id": "V493",
+  "name": "NEW PATEL FOOTWEAR(VADOD)",
+  "code": "35N048"
+ },
+ {
+  "id": "V494",
+  "name": "NEW RANABAI FOOTWEAR(SACHIN)",
+  "code": "35N049"
+ },
+ {
+  "id": "V495",
+  "name": "NAMAN FOOTWEAR (DINDOLI)",
+  "code": "35N050"
+ },
+ {
+  "id": "V496",
+  "name": "NEW SANTKRUPA FOOTWEAR(NANAVARACHHA)",
+  "code": "35N051"
+ },
+ {
+  "id": "V497",
+  "name": "NEW MAMADEV FOOTWEAR",
+  "code": "35N052"
+ },
+ {
+  "id": "V498",
+  "name": "NEW ARIHANT FOOTWEAR(PANDESRA)",
+  "code": "35N053"
+ },
+ {
+  "id": "V499",
+  "name": "NEW GUJARAT FOOTWEAR(UNN)",
+  "code": "35N055"
+ },
+ {
+  "id": "V500",
+  "name": "NEW RAMDEV FOOTWAER",
+  "code": "35N056"
+ },
+ {
+  "id": "V501",
+  "name": "NEW LONDON(UNN)",
+  "code": "35N057"
+ },
+ {
+  "id": "V502",
+  "name": "SIMRAN FOOTWEAR (NF)",
+  "code": "35N061"
+ },
+ {
+  "id": "V503",
+  "name": "NEW MASTER SHOES (VESU)",
+  "code": "35N062"
+ },
+ {
+  "id": "V504",
+  "name": "NEW MAMADEV FOOTWEAR(ANJANISTATE)",
+  "code": "35N063"
+ },
+ {
+  "id": "V505",
+  "name": "NASARUBHAI CHAUTA (CHAUTA)",
+  "code": "35N064"
+ },
+ {
+  "id": "V506",
+  "name": "NEW A ONE FOOTWEAR(KIM)",
+  "code": "35N065"
+ },
+ {
+  "id": "V507",
+  "name": "NILKANTH FOOTWEAR (7990939695)",
+  "code": "35N067"
+ },
+ {
+  "id": "V508",
+  "name": "NEW DHARMRAJ FOOTWEAR(PANDESRA)",
+  "code": "35N068"
+ },
+ {
+  "id": "V882",
+  "name": "NEHA FOOTWEAR PIPODRA",
+  "code": "35N069"
+ },
+ {
+  "id": "V510",
+  "name": "NICE FOOTWEAR(VARIYALI BAJAR)",
+  "code": "35N070"
+ },
+ {
+  "id": "V511",
+  "name": "NIDHI FOOTWEAR(KUBERNAGAR)",
+  "code": "35N071"
+ },
+ {
+  "id": "V512",
+  "name": "NEW SWAGAT FOOTWEAR(MALARAM)(953",
+  "code": "35N072"
+ },
+ {
+  "id": "V513",
+  "name": "NAKODA FOOTWEAR(9106753453)SAYAN",
+  "code": "35N073"
+ },
+ {
+  "id": "V515",
+  "name": "NEW DIVYA SHOPEE",
+  "code": "35N075"
+ },
+ {
+  "id": "V516",
+  "name": "NAGNECHI EMPORIAM LANDMARK",
+  "code": "35N077"
+ },
+ {
+  "id": "V517",
+  "name": "NEW NAVGURGA FOOTWEAR",
+  "code": "35N078"
+ },
+ {
+  "id": "V518",
+  "name": "NEW SANGAM FOOTWEAR(9408650684)VALSA",
+  "code": "35N080"
+ },
+ {
+  "id": "V519",
+  "name": "NEW ACHAL FOOTWEAR(9662376783)PIPODR",
+  "code": "35N081"
+ },
+ {
+  "id": "V520",
+  "name": "N V SHOES VARACHA 9924756996",
+  "code": "35N082"
+ },
+ {
+  "id": "V522",
+  "name": "NATIONAL FOOTWEAR(8954932941)",
+  "code": "35N085"
+ },
+ {
+  "id": "V523",
+  "name": "NOBLE FOOTWEAR(9909037372)",
+  "code": "35N086"
+ },
+ {
+  "id": "V524",
+  "name": "NATIONAL FOOTWEAR(9824610156)ANKLESH",
+  "code": "35N088"
+ },
+ {
+  "id": "V883",
+  "name": "NAKODA STATIONERY (UDHNA)",
+  "code": "35N090"
+ },
+ {
+  "id": "V525",
+  "name": "NEW JEANS POINT(SILVASSA)9427715568",
+  "code": "35N091"
+ },
+ {
+  "id": "V526",
+  "name": "NEW METRO FOOTWEAR(RAKHOLI)",
+  "code": "35N093"
+ },
+ {
+  "id": "V527",
+  "name": "NEW RAJ FOOTWEAR",
+  "code": "35N094"
+ },
+ {
+  "id": "V528",
+  "name": "NAYRA FOOTWEAR(MOTA VARACHHA)",
+  "code": "35N095"
+ },
+ {
+  "id": "V529",
+  "name": "NEW SHREEDEV FOOTWEAR(9772341052)UMB",
+  "code": "35N096"
+ },
+ {
+  "id": "V530",
+  "name": "NANDANI FOOTWEAR(8153015243)NASARI",
+  "code": "35N097"
+ },
+ {
+  "id": "V531",
+  "name": "NEW RADHE KRISHNA FOOTWEAR(KUBERNAGR",
+  "code": "35N098"
+ },
+ {
+  "id": "V884",
+  "name": "NEW DHARTI VARELI",
+  "code": "35N099"
+ },
+ {
+  "id": "V853",
+  "name": "NAGNESHI FOOTWEAR(8780922642)",
+  "code": "35N100"
+ },
+ {
+  "id": "V532",
+  "name": "OM SAI FOOTWEAR DUNGRA",
+  "code": "35O001"
+ },
+ {
+  "id": "V533",
+  "name": "OM SHOES BHATAR",
+  "code": "35O002"
+ },
+ {
+  "id": "V534",
+  "name": "OPTION PLUS (VAPI)",
+  "code": "35O004"
+ },
+ {
+  "id": "V535",
+  "name": "OPTION FOOTWEAR",
+  "code": "35O006"
+ },
+ {
+  "id": "V536",
+  "name": "OM SAI FOOTWEAR",
+  "code": "35O009"
+ },
+ {
+  "id": "V537",
+  "name": "OM PRAMUKH FOOTWEAR(VARACHHA)",
+  "code": "35O011"
+ },
+ {
+  "id": "V538",
+  "name": "OM FOOTWEAR (SD)",
+  "code": "35O012"
+ },
+ {
+  "id": "V539",
+  "name": "OM FOOTWEAR(9727200927)",
+  "code": "35O013"
+ },
+ {
+  "id": "V540",
+  "name": "PRAKASH FOOTWEAR",
+  "code": "35P001"
+ },
+ {
+  "id": "V541",
+  "name": "PARMAR FOOT WEAR (PALANPUR)",
+  "code": "35P004"
+ },
+ {
+  "id": "V542",
+  "name": "P.PAPSON FOOTWEAR(CHOWK BAZAR)",
+  "code": "35P012"
+ },
+ {
+  "id": "V543",
+  "name": "PADARA SHOE (SAYAN)",
+  "code": "35P013"
+ },
+ {
+  "id": "V544",
+  "name": "PAHELI FOOTWEAR9913658660",
+  "code": "35P016"
+ },
+ {
+  "id": "V545",
+  "name": "PAYAL FOOTWEAR(VALSAD)",
+  "code": "35P021"
+ },
+ {
+  "id": "V546",
+  "name": "PRIYANKA MAGDALA VR MALL",
+  "code": "35P022"
+ },
+ {
+  "id": "V547",
+  "name": "PAVAN FOOTWEAR",
+  "code": "35P024"
+ },
+ {
+  "id": "V548",
+  "name": "PANKAJ SACHION",
+  "code": "35P025"
+ },
+ {
+  "id": "V549",
+  "name": "PARIVAR FOOTWEAR 9825390025(VARA)",
+  "code": "35P027"
+ },
+ {
+  "id": "V550",
+  "name": "PAGRKHA SELES",
+  "code": "35P028"
+ },
+ {
+  "id": "V885",
+  "name": "POOJA FOOTWEAR (BHATPOR)",
+  "code": "35P029"
+ },
+ {
+  "id": "V551",
+  "name": "PAGRKHA FOOTWEAR KATARGAM",
+  "code": "35P030"
+ },
+ {
+  "id": "V552",
+  "name": "PRAYOSHA FOOTWEAR(NAVSARI)",
+  "code": "35P033"
+ },
+ {
+  "id": "V553",
+  "name": "PRITAM FOOTWEAR(NAVSARI)",
+  "code": "35P034"
+ },
+ {
+  "id": "V554",
+  "name": "P.K.FOOTWEAR(NAVSARI)",
+  "code": "35P035"
+ },
+ {
+  "id": "V555",
+  "name": "PARAGON SHOW ROOM VYARA",
+  "code": "35P036"
+ },
+ {
+  "id": "V556",
+  "name": "PRAYOSHA FOOTWEAR",
+  "code": "35P039"
+ },
+ {
+  "id": "V557",
+  "name": "PRECISION METAL PRODUCTS PVT LTD",
+  "code": "35P042"
+ },
+ {
+  "id": "V558",
+  "name": "PREM TRADING",
+  "code": "35P045"
+ },
+ {
+  "id": "V559",
+  "name": "PAVAN(MANOJBHAI)KAILAS CHOKDI",
+  "code": "35P050"
+ },
+ {
+  "id": "V560",
+  "name": "PAGARKHA FOOTWEAR(9714079178)",
+  "code": "35P051"
+ },
+ {
+  "id": "V561",
+  "name": "PRINCESS (ADAJAN)",
+  "code": "35P053"
+ },
+ {
+  "id": "V562",
+  "name": "PARIVAR FOOTWEAR (KUBERNAGAR)",
+  "code": "35P056"
+ },
+ {
+  "id": "V563",
+  "name": "PATEL SHOES (9909093674)",
+  "code": "35P057"
+ },
+ {
+  "id": "V564",
+  "name": "SHOE HUT VESU9897304221",
+  "code": "35P059"
+ },
+ {
+  "id": "V566",
+  "name": "PRAVIN FOOTWEAR(VADOD)",
+  "code": "35P061"
+ },
+ {
+  "id": "V567",
+  "name": "PRAMUKH FOOTWEAR(RANDER)",
+  "code": "35P062"
+ },
+ {
+  "id": "V568",
+  "name": "PAYAL FOOTWEAR(9173339208)BHARUCH",
+  "code": "35P063"
+ },
+ {
+  "id": "V569",
+  "name": "PRAGATI FOOTWEAR(PANDESRA)",
+  "code": "35P064"
+ },
+ {
+  "id": "V571",
+  "name": "PATEL FOOTWEAR(9723779804)VARIYALI B",
+  "code": "35P066"
+ },
+ {
+  "id": "V572",
+  "name": "PARAS FOOTWEAR(9898395969)NAVSARI",
+  "code": "35P067"
+ },
+ {
+  "id": "V573",
+  "name": "PRAKASH BHAI",
+  "code": "35P068"
+ },
+ {
+  "id": "V575",
+  "name": "PAVAN FOOTWEAR(8905561248)PANOLI",
+  "code": "35P070"
+ },
+ {
+  "id": "V576",
+  "name": "PADAMNATH FOOTWEAR 85307995739",
+  "code": "35P071"
+ },
+ {
+  "id": "V577",
+  "name": "PARTH ENTERPRISE",
+  "code": "35P072"
+ },
+ {
+  "id": "V578",
+  "name": "PRIMIUN FOOTWEAR(6352792394)MOTA VAR",
+  "code": "35P073"
+ },
+ {
+  "id": "V579",
+  "name": "PRAMUKH SHOES (KATARGAM)",
+  "code": "35P074"
+ },
+ {
+  "id": "V580",
+  "name": "PAVAN FOOTWEAR(PALSANA)9950556624",
+  "code": "35P075"
+ },
+ {
+  "id": "V581",
+  "name": "PABU JI FOOTWEAR 8094848263 KARANJ",
+  "code": "35P079"
+ },
+ {
+  "id": "V582",
+  "name": "PUNA FOOTWEAR(9421041034)DHADGAM NAN",
+  "code": "35P080"
+ },
+ {
+  "id": "V583",
+  "name": "PAVAN FOOTWEAR (95715487799)PIPODAR",
+  "code": "35P081"
+ },
+ {
+  "id": "V584",
+  "name": "PUJA FOOTWEAR VALOD 9898199476",
+  "code": "35P082"
+ },
+ {
+  "id": "V585",
+  "name": "PUJA FOOTWEAR(9428875689)VYARA",
+  "code": "35P083"
+ },
+ {
+  "id": "V586",
+  "name": "PAGRAKHA FOOTWEAR(9033556704)",
+  "code": "35P084"
+ },
+ {
+  "id": "V587",
+  "name": "PLAYER SHOES MOTAVARACHHA 966488548",
+  "code": "35P085"
+ },
+ {
+  "id": "V588",
+  "name": "RAMESH FOOTWEAR (MATAVADI)",
+  "code": "35R003"
+ },
+ {
+  "id": "V589",
+  "name": "RAMDEV FOOTWEAR",
+  "code": "35R004"
+ },
+ {
+  "id": "V590",
+  "name": "R K PRAKASH FOOTWEAR(BAMROLI)",
+  "code": "35R008"
+ },
+ {
+  "id": "V591",
+  "name": "RAJESHVAR DADRA",
+  "code": "35R010"
+ },
+ {
+  "id": "V592",
+  "name": "RAJBHAVAN SHOE PALACE",
+  "code": "35R012"
+ },
+ {
+  "id": "V593",
+  "name": "ROKLAN SELVAS",
+  "code": "35R013"
+ },
+ {
+  "id": "V594",
+  "name": "RAKESH FOOTWEAR (BAMROLI)",
+  "code": "35R015"
+ },
+ {
+  "id": "V595",
+  "name": "RADAJI FOOTWEAR (TATITHAIYA)",
+  "code": "35R016"
+ },
+ {
+  "id": "V596",
+  "name": "SHRI RAJESHWAR NOVELTY",
+  "code": "35R019"
+ },
+ {
+  "id": "V597",
+  "name": "RAMDEV(RAMBHAI)8107317632",
+  "code": "35R021"
+ },
+ {
+  "id": "V598",
+  "name": "ROYAL JENSA NAVSHARI BAJAR",
+  "code": "35R023"
+ },
+ {
+  "id": "V599",
+  "name": "RUDRAKSH FOOTWEAR",
+  "code": "35R026"
+ },
+ {
+  "id": "V600",
+  "name": "RANGEELA FOOTWEAR(MODEN TOWN)",
+  "code": "35R028"
+ },
+ {
+  "id": "V601",
+  "name": "RAJESHWAR FOOTWEAR(RAKHOLI)(P)",
+  "code": "35R043"
+ },
+ {
+  "id": "V602",
+  "name": "RATAN FOOTWEAR(8000649081)VAPI",
+  "code": "35R045"
+ },
+ {
+  "id": "V886",
+  "name": "RAJSTHAN SHOE PALACE",
+  "code": "35R047"
+ },
+ {
+  "id": "V603",
+  "name": "RAJVI FOOTWEAR",
+  "code": "35R050"
+ },
+ {
+  "id": "V604",
+  "name": "RAMDEV FOOTWEAR LAXMANNAGAR",
+  "code": "35R052"
+ },
+ {
+  "id": "V605",
+  "name": "RAJWADI FOOTWEAR KATARGAM",
+  "code": "35R053"
+ },
+ {
+  "id": "V606",
+  "name": "REMBO FOOTWEAR(CHOWK BAJAR)",
+  "code": "35R054"
+ },
+ {
+  "id": "V607",
+  "name": "RESTYLE FOOTWEAR(ANKLESHWAR)",
+  "code": "35R055"
+ },
+ {
+  "id": "V608",
+  "name": "RAJKUMAR FOOTWEAR (MAHAVIR)",
+  "code": "35R056"
+ },
+ {
+  "id": "V609",
+  "name": "ROYAL FOOTWEAR TIKAMNAGAR",
+  "code": "35R058"
+ },
+ {
+  "id": "V610",
+  "name": "RATAN FOOTWEAR(8000649081)UDVADA",
+  "code": "35R059"
+ },
+ {
+  "id": "V611",
+  "name": "SHREE RAMDEV FOOTWEAR HASMUKHBHAI",
+  "code": "35R061"
+ },
+ {
+  "id": "V612",
+  "name": "RAVI FOOTWEAR(PANDESRA ASHOKBHAI)",
+  "code": "35R062"
+ },
+ {
+  "id": "V613",
+  "name": "RELAXO FOOTWEAR LTD",
+  "code": "35R063"
+ },
+ {
+  "id": "V614",
+  "name": "RIDER FOOTWEAR(BHARUCH)",
+  "code": "35R064"
+ },
+ {
+  "id": "V615",
+  "name": "RADHE KRISHNA FOOTWEAR(ANANJISTATE)",
+  "code": "35R065"
+ },
+ {
+  "id": "V616",
+  "name": "RAJ FOOTWEAR(BHATAR)",
+  "code": "35R066"
+ },
+ {
+  "id": "V617",
+  "name": "RAJ FOOTWEAR (SACHIN)",
+  "code": "35R067"
+ },
+ {
+  "id": "V620",
+  "name": "R.K FOOTWEAR(KIM)",
+  "code": "35R070"
+ },
+ {
+  "id": "V621",
+  "name": "RAJKAMAL FAMILYSHOP",
+  "code": "35R071"
+ },
+ {
+  "id": "V622",
+  "name": "ROYAL JOGANIYA(LASKANA)",
+  "code": "35R075"
+ },
+ {
+  "id": "V623",
+  "name": "RAJASTHAN SHOE PALACE(PANDESARA)",
+  "code": "35R076"
+ },
+ {
+  "id": "V624",
+  "name": "REAL FASHION (RENUKA BHAVAN)",
+  "code": "35R078"
+ },
+ {
+  "id": "V625",
+  "name": "RADHE FOOTWEAR(KATARGAM)",
+  "code": "35R082"
+ },
+ {
+  "id": "V626",
+  "name": "RAMDEV FOOTWEAR ANJANI",
+  "code": "35R085"
+ },
+ {
+  "id": "V627",
+  "name": "RUPALI FOOTWEAR PUNAGAM",
+  "code": "35R086"
+ },
+ {
+  "id": "V628",
+  "name": "RANI CHOICE FOOTWEAR (82388332533)",
+  "code": "35R088"
+ },
+ {
+  "id": "V629",
+  "name": "ROYAL FOOTWEAR LASKANA",
+  "code": "35R091"
+ },
+ {
+  "id": "V630",
+  "name": "RANJEET FOOTWEAR JOLVA",
+  "code": "35R093"
+ },
+ {
+  "id": "V631",
+  "name": "RAJ FOOTWEAR (6375882860)PANDESARA",
+  "code": "35R094"
+ },
+ {
+  "id": "V632",
+  "name": "RIDHI FOOTWEAR 9824987087",
+  "code": "35R100"
+ },
+ {
+  "id": "V633",
+  "name": "RAMDEV FOOTWEAR(9700001704)",
+  "code": "35R101"
+ },
+ {
+  "id": "V634",
+  "name": "RAMDEV FOOWEAR & MOL 9662858522",
+  "code": "35R102"
+ },
+ {
+  "id": "V635",
+  "name": "RADHEKARISANA FOOTWEAR",
+  "code": "35R103"
+ },
+ {
+  "id": "V636",
+  "name": "RANGEELA FASHION (9619249775)",
+  "code": "35R104"
+ },
+ {
+  "id": "V637",
+  "name": "RAMDEV PRAKASHBHAI 6380262657",
+  "code": "35R106"
+ },
+ {
+  "id": "V638",
+  "name": "RAJ ENTERPRISES(VALSAD)",
+  "code": "35R107"
+ },
+ {
+  "id": "V639",
+  "name": "RAJ ENTERPRISES",
+  "code": "35R108"
+ },
+ {
+  "id": "V854",
+  "name": "RAMA DHANI KRISHNA NAGAR KADODRA",
+  "code": "35R109"
+ },
+ {
+  "id": "V887",
+  "name": "RAMDEV FOOTWEAR(7990689711)PASODARA",
+  "code": "35R110"
+ },
+ {
+  "id": "V640",
+  "name": "RATHOD FAMILIY FOOTWEAR(8128228769)",
+  "code": "35R111"
+ },
+ {
+  "id": "V641",
+  "name": "RADHEKRISHNA FOOTWEAR(KUBERNAGAR-962",
+  "code": "35R112"
+ },
+ {
+  "id": "V642",
+  "name": "ROSLEN SHOES(9998200062)ADAJAN",
+  "code": "35R114"
+ },
+ {
+  "id": "V888",
+  "name": "RICH RADHA FOOTWEAR",
+  "code": "35R115"
+ },
+ {
+  "id": "V643",
+  "name": "RAJ FOOTWEAR(7990871628)NAVASARI",
+  "code": "35R119"
+ },
+ {
+  "id": "V644",
+  "name": "SUPER FOOTWARE SALVAS",
+  "code": "35S001"
+ },
+ {
+  "id": "V645",
+  "name": "SAVRIYA FOOTWEAR RATAN BHATAR",
+  "code": "35S003"
+ },
+ {
+  "id": "V646",
+  "name": "SHIV SHAKTI DAMAN (9879331476)",
+  "code": "35S009"
+ },
+ {
+  "id": "V647",
+  "name": "SAVARIYA FOOTWEAR LASKHANA",
+  "code": "35S012"
+ },
+ {
+  "id": "V648",
+  "name": "SHOE POINT SELVAS",
+  "code": "35S013"
+ },
+ {
+  "id": "V649",
+  "name": "SHOE WORLD RAMNAGAR",
+  "code": "35S014"
+ },
+ {
+  "id": "V650",
+  "name": "SHREEJI FOOTWEAR VED ROAD",
+  "code": "35S015"
+ },
+ {
+  "id": "V651",
+  "name": "SHANTINATH FOOTWEAR (GODADRA)",
+  "code": "35S016"
+ },
+ {
+  "id": "V652",
+  "name": "SATYAM LAXMANNAGAR",
+  "code": "35S017"
+ },
+ {
+  "id": "V653",
+  "name": "SHREE NATH BHATAR",
+  "code": "35S021"
+ },
+ {
+  "id": "V654",
+  "name": "SHREEJI FOOTWEAR NARAYAN NAGAR",
+  "code": "35S022"
+ },
+ {
+  "id": "V655",
+  "name": "SAMSER SACHION",
+  "code": "35S024"
+ },
+ {
+  "id": "V656",
+  "name": "SHOE PALACE SELVAS",
+  "code": "35S025"
+ },
+ {
+  "id": "V657",
+  "name": "SHIDHI VINAYAK FOOTWEAR (ECHAPUR)",
+  "code": "35S027"
+ },
+ {
+  "id": "V658",
+  "name": "SHREE RAM FOOTWEAR(PUNAGAM)",
+  "code": "35S028"
+ },
+ {
+  "id": "V660",
+  "name": "SUPER VAPI",
+  "code": "35S031"
+ },
+ {
+  "id": "V661",
+  "name": "S.B.N NURIMIDEA (KADODRA)",
+  "code": "35S033"
+ },
+ {
+  "id": "V662",
+  "name": "SOLANKI FOOTWEAR (PALANPUR)",
+  "code": "35S038"
+ },
+ {
+  "id": "V663",
+  "name": "SAGAR SHOES(9925707042)",
+  "code": "35S046"
+ },
+ {
+  "id": "V664",
+  "name": "SAVRIYA (MANGILAL) TENAMENT BHATAR",
+  "code": "35S047"
+ },
+ {
+  "id": "V665",
+  "name": "SHAYONA MART (SD)",
+  "code": "35S051"
+ },
+ {
+  "id": "V666",
+  "name": "SHIV SAKTI MORA",
+  "code": "35S053"
+ },
+ {
+  "id": "V667",
+  "name": "SHREEJI FOOTWEAR (SONIPARK)",
+  "code": "35S055"
+ },
+ {
+  "id": "V668",
+  "name": "SAI SHOES(9913339063)",
+  "code": "35S070"
+ },
+ {
+  "id": "V670",
+  "name": "SHOE PALACE (VAPI)",
+  "code": "35S075"
+ },
+ {
+  "id": "V671",
+  "name": "SP FOOTWEAR",
+  "code": "35S077"
+ },
+ {
+  "id": "V672",
+  "name": "SAREN SELES ZAPABAJAR",
+  "code": "35S078"
+ },
+ {
+  "id": "V673",
+  "name": "S.S.ENTERPRISES",
+  "code": "35S080"
+ },
+ {
+  "id": "V674",
+  "name": "SHREE RAM STORE(M.G.ROAD VALSAD)",
+  "code": "35S081"
+ },
+ {
+  "id": "V675",
+  "name": "SUDHAMATA FOOTWEAR NAVAGAM",
+  "code": "35S082"
+ },
+ {
+  "id": "V676",
+  "name": "SHREEJI ASSOCIATES(BILLIMORA)",
+  "code": "35S085"
+ },
+ {
+  "id": "V677",
+  "name": "SHOE SHOPPEE(BARDOLI)",
+  "code": "35S086"
+ },
+ {
+  "id": "V679",
+  "name": "SHOE HOUSE (AMROLI)",
+  "code": "35S092"
+ },
+ {
+  "id": "V680",
+  "name": "SHREE NATH MOTA VARACHA",
+  "code": "35S094"
+ },
+ {
+  "id": "V681",
+  "name": "SHREE RAM FOOTWEAR",
+  "code": "35S098"
+ },
+ {
+  "id": "V682",
+  "name": "SHIVAM FOOTWEAR NAVSARI",
+  "code": "35S104"
+ },
+ {
+  "id": "V683",
+  "name": "STAR FOOTWEAR(9374280388)",
+  "code": "35S105"
+ },
+ {
+  "id": "V684",
+  "name": "SAGAR FOOTWEAR(8732922699)ANKLESHWAR",
+  "code": "35S106"
+ },
+ {
+  "id": "V685",
+  "name": "SHIVAM MEHNDI FOOTWEAR",
+  "code": "35S110"
+ },
+ {
+  "id": "V686",
+  "name": "SAI FOOTWEAR(9725922123)",
+  "code": "35S111"
+ },
+ {
+  "id": "V687",
+  "name": "SHIVAM FOOTWEAR(9898341071)",
+  "code": "35S112"
+ },
+ {
+  "id": "V688",
+  "name": "SATYAM FOOTWEAR(9028339699)",
+  "code": "35S115"
+ },
+ {
+  "id": "V689",
+  "name": "SANABIL FOOTWEAR(9998877468)",
+  "code": "35S120"
+ },
+ {
+  "id": "V690",
+  "name": "SHOES TRAIN FOOTWEAR(7226020634)",
+  "code": "35S122"
+ },
+ {
+  "id": "V691",
+  "name": "SANA FOOTWEAR(7600806208)VAPI",
+  "code": "35S123"
+ },
+ {
+  "id": "V692",
+  "name": "SONANI INDUSTRIES PRIVATE LIMITED",
+  "code": "35S125"
+ },
+ {
+  "id": "V693",
+  "name": "SACHIN ROAD CARRIERS/SACHIN FOOTW",
+  "code": "35S126"
+ },
+ {
+  "id": "V694",
+  "name": "SHREEJI FOOTWEAR(PIPODRA)",
+  "code": "35S128"
+ },
+ {
+  "id": "V695",
+  "name": "SATADHAR",
+  "code": "35S130"
+ },
+ {
+  "id": "V696",
+  "name": "SHREE GANESH SILVAR",
+  "code": "35S131"
+ },
+ {
+  "id": "V697",
+  "name": "SHREENATH FOOTWEAR (9429511714)",
+  "code": "35S132"
+ },
+ {
+  "id": "V698",
+  "name": "SANT KRUPA FEMELI",
+  "code": "35S133"
+ },
+ {
+  "id": "V699",
+  "name": "SHREE DEV",
+  "code": "35S137"
+ },
+ {
+  "id": "V700",
+  "name": "SAMKARI SILVER-7219058217",
+  "code": "35S139"
+ },
+ {
+  "id": "V701",
+  "name": "SHREEJI FOOTWEAR NAVAPUR (KIM)",
+  "code": "35S140"
+ },
+ {
+  "id": "V702",
+  "name": "SHREE SHIV FOOTWEAR COZWAYROAD",
+  "code": "35S142"
+ },
+ {
+  "id": "V703",
+  "name": "SANGEETA FOOTWEAR (PANDESARA)",
+  "code": "35S145"
+ },
+ {
+  "id": "V704",
+  "name": "SHIV SHAKTI (ICHHAPUR)",
+  "code": "35S146"
+ },
+ {
+  "id": "V705",
+  "name": "SHREE NATH FOOTWEAR(JOLVA)",
+  "code": "35S150"
+ },
+ {
+  "id": "V706",
+  "name": "SEEL FOOTWEAR (ABHINANDAN)",
+  "code": "35S151"
+ },
+ {
+  "id": "V707",
+  "name": "SHYAM NOVELTY(SAROLI)",
+  "code": "35S152"
+ },
+ {
+  "id": "V708",
+  "name": "SHREE VALLABH FOOTWEAR(KATARGAM)",
+  "code": "35S154"
+ },
+ {
+  "id": "V709",
+  "name": "SHIVAM FOOTWEAR(KAMREJ)",
+  "code": "35S157"
+ },
+ {
+  "id": "V710",
+  "name": "SHREE GURUKRUPA(PARESHBHAI) AMROLI",
+  "code": "35S158"
+ },
+ {
+  "id": "V711",
+  "name": "SHREE RAMDEV FOOTWEAR(LASKANA)",
+  "code": "35S159"
+ },
+ {
+  "id": "V712",
+  "name": "SHIVAM FOOTWEAR(LAXMAN NAGAR)",
+  "code": "35S160"
+ },
+ {
+  "id": "V713",
+  "name": "SKAY LAB FOOTWEAR(A.K ROAD)",
+  "code": "35S161"
+ },
+ {
+  "id": "V889",
+  "name": "SHIDHIVINAYAK FOOTWEAR 9950005249",
+  "code": "35S164"
+ },
+ {
+  "id": "V715",
+  "name": "S.K.FOOTWEAR(MAROLI)",
+  "code": "35S166"
+ },
+ {
+  "id": "V716",
+  "name": "SHOYAB FOOTWEAR(KIM)",
+  "code": "35S168"
+ },
+ {
+  "id": "V717",
+  "name": "SHREE SHYAM FOOTWEAR(KADODARA)",
+  "code": "35S169"
+ },
+ {
+  "id": "V718",
+  "name": "SANJU FOOTWEAR AAI MATA ROAD",
+  "code": "35S171"
+ },
+ {
+  "id": "V890",
+  "name": "SHREE DEV (GANGADHARA)",
+  "code": "35S172"
+ },
+ {
+  "id": "V719",
+  "name": "SAI PRASAD FOOTWEAR(UMRA GAM)",
+  "code": "35S174"
+ },
+ {
+  "id": "V720",
+  "name": "SHREE DEV(UMBHEL)",
+  "code": "35S176"
+ },
+ {
+  "id": "V721",
+  "name": "SHREE MATAJI FOOTWEAR&READYMET",
+  "code": "35S177"
+ },
+ {
+  "id": "V722",
+  "name": "SHIVAM FOOTWEAR(8955692881)UMBHEL",
+  "code": "35S179"
+ },
+ {
+  "id": "V723",
+  "name": "SHOES HUB NILAM HOTEL KADODARA",
+  "code": "35S180"
+ },
+ {
+  "id": "V724",
+  "name": "SWAGAT (95104478463)",
+  "code": "35S185"
+ },
+ {
+  "id": "V725",
+  "name": "SHOE POINT KAMREJ",
+  "code": "35S189"
+ },
+ {
+  "id": "V726",
+  "name": "SHREE DEV FOOTWEAR",
+  "code": "35S192"
+ },
+ {
+  "id": "V727",
+  "name": "SUDARSHAN FOOT WEAR (CHUTAPUL)",
+  "code": "35S193"
+ },
+ {
+  "id": "V728",
+  "name": "SHIVAM FOOTWEAR YOGICHOK",
+  "code": "35S194"
+ },
+ {
+  "id": "V729",
+  "name": "SARITA FOOT WEAR (CHAUTAPUL)",
+  "code": "35S196"
+ },
+ {
+  "id": "V730",
+  "name": "S.K FOOTWEAR",
+  "code": "35S197"
+ },
+ {
+  "id": "V731",
+  "name": "SHREEHARI FOOTWEAR (MATAWAI)",
+  "code": "35S199"
+ },
+ {
+  "id": "V732",
+  "name": "SHREENATHAJI FOOTWEAR (PUNAGAM)",
+  "code": "35S200"
+ },
+ {
+  "id": "V733",
+  "name": "S.D FOOTWEAR(SAYAN)",
+  "code": "35S202"
+ },
+ {
+  "id": "V734",
+  "name": "SWAGAT FOOTWEAR(9987258990)",
+  "code": "35S204"
+ },
+ {
+  "id": "V736",
+  "name": "SUPER FOOTWEAR (GODADRA)",
+  "code": "35S208"
+ },
+ {
+  "id": "V737",
+  "name": "SHREE GURUKRUPA FOOTWEAR((9909652256",
+  "code": "35S213"
+ },
+ {
+  "id": "V738",
+  "name": "SONU FOOTWEAR (UNN)",
+  "code": "35S214"
+ },
+ {
+  "id": "V739",
+  "name": "SHREE NATH FOOTWAER9537527762",
+  "code": "35S215"
+ },
+ {
+  "id": "V740",
+  "name": "SANGAM FOOTWEAR(SACHIN)",
+  "code": "35S217"
+ },
+ {
+  "id": "V741",
+  "name": "SP FOOTWEAR RANDER",
+  "code": "35S218"
+ },
+ {
+  "id": "V742",
+  "name": "SWAGAT FOOTWEAR 8511681170",
+  "code": "35S223"
+ },
+ {
+  "id": "V743",
+  "name": "NEW SHOE PALACE (VAPI)",
+  "code": "35S227"
+ },
+ {
+  "id": "V744",
+  "name": "SONU FOOTWEAR(9305817108",
+  "code": "35S230"
+ },
+ {
+  "id": "V745",
+  "name": "SHREE RAMDEV FOOTWEAR",
+  "code": "35S231"
+ },
+ {
+  "id": "V746",
+  "name": "SHREE K.Y FOOTWEAR(7487818348)",
+  "code": "35S233"
+ },
+ {
+  "id": "V747",
+  "name": "SHIV SHAKTI FOOTWEAR 8733994271",
+  "code": "35S237"
+ },
+ {
+  "id": "V748",
+  "name": "SURESH FOOTWEAR(NAVAGAM)",
+  "code": "35S239"
+ },
+ {
+  "id": "V749",
+  "name": "S.S FOOTWEAR (MOTA VARACHAA)",
+  "code": "35S240"
+ },
+ {
+  "id": "V891",
+  "name": "(SHREE DEV SAYAN)DHUNIWALA FOOTWEAR",
+  "code": "35S242"
+ },
+ {
+  "id": "V751",
+  "name": "SHREE SIRISHI MATA PIPODRA",
+  "code": "35S244"
+ },
+ {
+  "id": "V752",
+  "name": "SHREE HARI FOOTWEAR(MADI)",
+  "code": "35S247"
+ },
+ {
+  "id": "V753",
+  "name": "SUFIYAN FOOTWEAR NANANVARACHA 997901",
+  "code": "35S248"
+ },
+ {
+  "id": "V754",
+  "name": "SHYAM FOOTWEAR(GODADRA)",
+  "code": "35S250"
+ },
+ {
+  "id": "V755",
+  "name": "STARGUARD",
+  "code": "35S251"
+ },
+ {
+  "id": "V756",
+  "name": "SHAKTI FOOTWEAR (8160525346)",
+  "code": "35S252"
+ },
+ {
+  "id": "V757",
+  "name": "SAVARIYA [VEDANT] ANJANI9624797341",
+  "code": "35S253"
+ },
+ {
+  "id": "V758",
+  "name": "SHIVAM FOOTWEAR PREMBHAI 7878681099",
+  "code": "35S254"
+ },
+ {
+  "id": "V759",
+  "name": "STYEL FOOTWEA(9825264194)BHAGA TALAV",
+  "code": "35S255"
+ },
+ {
+  "id": "V760",
+  "name": "RADHE SHYAM SHOE PALACE(989813",
+  "code": "35S256"
+ },
+ {
+  "id": "V761",
+  "name": "SHOE WORLD FOOTWEAR (9426774447)",
+  "code": "35S257"
+ },
+ {
+  "id": "V762",
+  "name": "SHREE DEV MEGA PLAZA PALSANA",
+  "code": "35S258"
+ },
+ {
+  "id": "V763",
+  "name": "STYLE SHOES(9892906528)ANKLESHWAR GI",
+  "code": "35S259"
+ },
+ {
+  "id": "V764",
+  "name": "SHREE KRISHNA FOOTWEAR(9925897091)",
+  "code": "35S262"
+ },
+ {
+  "id": "V765",
+  "name": "SAMRAT GARMENTS",
+  "code": "35S263"
+ },
+ {
+  "id": "V766",
+  "name": "S.D FOOTWEAR(9016932611) HALDARU",
+  "code": "35S264"
+ },
+ {
+  "id": "V767",
+  "name": "SHIVANSH FOOTWEAR 9782365552",
+  "code": "35S265"
+ },
+ {
+  "id": "V768",
+  "name": "SHIV FOOTWEAR9216005526",
+  "code": "35S266"
+ },
+ {
+  "id": "V769",
+  "name": "SHOE HOUSE (9427157505)ANKLESHWAR",
+  "code": "35S268"
+ },
+ {
+  "id": "V770",
+  "name": "SAVARIYA FOOTWEAR(7016552702)KAMREJ",
+  "code": "35S269"
+ },
+ {
+  "id": "V771",
+  "name": "SEMKARI (KANITHASHI)9057066935 PIPOD",
+  "code": "35S271"
+ },
+ {
+  "id": "V772",
+  "name": "SHIV FOOTWEAR(ANKLESHWAR)",
+  "code": "35S272"
+ },
+ {
+  "id": "V773",
+  "name": "SHIV SHAKTI FOOTWEAR(7567927350)SACH",
+  "code": "35S273"
+ },
+ {
+  "id": "V774",
+  "name": "SHEETAL(JAGDISHBHAI)FOOTWEAR",
+  "code": "35S274"
+ },
+ {
+  "id": "V775",
+  "name": "SAVARIYA(MADANBHAI)FOOTWEAR (PALSANA",
+  "code": "35S275"
+ },
+ {
+  "id": "V776",
+  "name": "SHIVAM GARMENT PALSANA",
+  "code": "35S276"
+ },
+ {
+  "id": "V777",
+  "name": "SHIVAM FOOTWEAR(9428442601)ANKLESHW",
+  "code": "35S277"
+ },
+ {
+  "id": "V778",
+  "name": "SHOE CENTER(9427171086)GALEMANDI MAH",
+  "code": "35S278"
+ },
+ {
+  "id": "V779",
+  "name": "SHREE DEV FOOTWEAR(SEVANIGAM-9982873",
+  "code": "35S279"
+ },
+ {
+  "id": "V780",
+  "name": "SHREE GANESH FOOTWEAR(9521617824)",
+  "code": "35S280"
+ },
+ {
+  "id": "V781",
+  "name": "KANAIYA(905408108)FOOTWEAR(SHREEDEV",
+  "code": "35S281"
+ },
+ {
+  "id": "V782",
+  "name": "STAR DHAMAKA SELVAS",
+  "code": "35S282"
+ },
+ {
+  "id": "V783",
+  "name": "SONU FOOTWEAR 9724763412",
+  "code": "35S283"
+ },
+ {
+  "id": "V784",
+  "name": "SHREE DEV FASHION & FOOTWEAR VAJ GAO",
+  "code": "35S284"
+ },
+ {
+  "id": "V785",
+  "name": "S B SILVER PIPODARA 9653757765",
+  "code": "35S285"
+ },
+ {
+  "id": "V786",
+  "name": "SHANTINATH FOOTWEAR",
+  "code": "35S287"
+ },
+ {
+  "id": "V787",
+  "name": "SAGAR FOOTWEAR(9974291217)BHARUCH",
+  "code": "35S288"
+ },
+ {
+  "id": "V788",
+  "name": "SHREE DEV(BANASARI PIPODARA)",
+  "code": "35S289"
+ },
+ {
+  "id": "V789",
+  "name": "SHREE NATH FOOTWEAR(9974678085)",
+  "code": "35S290"
+ },
+ {
+  "id": "V790",
+  "name": "SHOE HOUSH VARASA8866950858",
+  "code": "35S291"
+ },
+ {
+  "id": "V791",
+  "name": "SRISHTI FOOTWEAR(SACHIN GIDC)",
+  "code": "35S292"
+ },
+ {
+  "id": "V792",
+  "name": "SHREE RANABAI FOOTWEAR(8154866509)",
+  "code": "35S293"
+ },
+ {
+  "id": "V793",
+  "name": "SHIVAM FOOTWEAR(9925666297)BAJIPURA",
+  "code": "35S294"
+ },
+ {
+  "id": "V794",
+  "name": "SHOES PALACE YOGI CHOK",
+  "code": "35S295"
+ },
+ {
+  "id": "V795",
+  "name": "SHREE RAM CYCLE",
+  "code": "35S296"
+ },
+ {
+  "id": "V796",
+  "name": "SHOE HUB (BHATAR-9913924785)",
+  "code": "35S297"
+ },
+ {
+  "id": "V797",
+  "name": "SHOE BIZZ(9913924785)BHATAR ROAD",
+  "code": "35S298"
+ },
+ {
+  "id": "V798",
+  "name": "SIMRAN PULS FOOTWEAR(9033740879)",
+  "code": "35S299"
+ },
+ {
+  "id": "V799",
+  "name": "SHRDA FOOTWEAR SACHIN SUDA",
+  "code": "35S300"
+ },
+ {
+  "id": "V800",
+  "name": "S B LADUBHAI PIPODARA 6351788337",
+  "code": "35S301"
+ },
+ {
+  "id": "V892",
+  "name": "SANVI FOOTWEAR(RATHOD)",
+  "code": "35S302"
+ },
+ {
+  "id": "V893",
+  "name": "SP FOOTWEAR RANDHER",
+  "code": "35S303"
+ },
+ {
+  "id": "V894",
+  "name": "SHREE CHAMUNDA RENUKABHAVAN",
+  "code": "35S304"
+ },
+ {
+  "id": "V895",
+  "name": "SHREE VASUDEVKRUPA FOOTWEAR(9909652",
+  "code": "35S305"
+ },
+ {
+  "id": "V896",
+  "name": "SILICON SHOES UDHNA",
+  "code": "35S306"
+ },
+ {
+  "id": "V897",
+  "name": "SAFFRON KICKZ FOOTWEAR(ANKLESHWAR)",
+  "code": "35S307"
+ },
+ {
+  "id": "V898",
+  "name": "SHREE SAINATH DINDOLI",
+  "code": "35S308"
+ },
+ {
+  "id": "V855",
+  "name": "STOP N SHOP(9426775735)GODADRA",
+  "code": "35S309"
+ },
+ {
+  "id": "V899",
+  "name": "SHOE CENTER(9727171086)GALEMANDI MAH",
+  "code": "35S310"
+ },
+ {
+  "id": "V801",
+  "name": "THAKKAR FOOTWEAR(9429278391)",
+  "code": "35T002"
+ },
+ {
+  "id": "V802",
+  "name": "THE SHOE'S BOX (DAMAN)",
+  "code": "35T004"
+ },
+ {
+  "id": "V803",
+  "name": "TULSI FOOTWEAR(7096079439)",
+  "code": "35T006"
+ },
+ {
+  "id": "V804",
+  "name": "TAKASHYAM FOOTWEAR",
+  "code": "35T007"
+ },
+ {
+  "id": "V805",
+  "name": "TALHA FOOTWEAR(UNN)",
+  "code": "35T009"
+ },
+ {
+  "id": "V806",
+  "name": "THE SEVAN FOOTWEAR",
+  "code": "35T010"
+ },
+ {
+  "id": "V807",
+  "name": "TOWER FOOTWEAR ZAPABAJAR",
+  "code": "35T011"
+ },
+ {
+  "id": "V808",
+  "name": "TAPI FRUIT PROCESSING. LTD",
+  "code": "35T012"
+ },
+ {
+  "id": "V809",
+  "name": "TAVKAL FOOTWEAR(SAYAN)",
+  "code": "35T014"
+ },
+ {
+  "id": "V810",
+  "name": "TIGER ENTERPRISE (UDHANA)",
+  "code": "35T015"
+ },
+ {
+  "id": "V811",
+  "name": "TAVKAL FOOTWEAR (7874131303)",
+  "code": "35T016"
+ },
+ {
+  "id": "V812",
+  "name": "TOP 10 FOOTWEAR (KARANJ)",
+  "code": "35T017"
+ },
+ {
+  "id": "V900",
+  "name": "TULSI FOOTWEAR(9328381812)",
+  "code": "35T019"
+ },
+ {
+  "id": "V813",
+  "name": "TRISHLA FOOTWEAR(9601074530)AMALSAD",
+  "code": "35T021"
+ },
+ {
+  "id": "V814",
+  "name": "UNIQUE SHOES",
+  "code": "35U001"
+ },
+ {
+  "id": "V815",
+  "name": "UMIYAJI SHOE PALACE(9898893753)",
+  "code": "35U003"
+ },
+ {
+  "id": "V816",
+  "name": "UPANA SHOES (961048047)",
+  "code": "35U004"
+ },
+ {
+  "id": "V817",
+  "name": "UMIYAJI FOOTWEAR(9574381897)JAKATNAK",
+  "code": "35U006"
+ },
+ {
+  "id": "V818",
+  "name": "UNIQUE SHOES(LADIES) BILIMORA",
+  "code": "35U007"
+ },
+ {
+  "id": "V819",
+  "name": "VIJAY FOOTWEAR (KAPODRA)",
+  "code": "35V001"
+ },
+ {
+  "id": "V820",
+  "name": "VISHVA FOOTWEAR (LAKSHANA)",
+  "code": "35V003"
+ },
+ {
+  "id": "V821",
+  "name": "VINAYAK FOOTWEAR DAMAN",
+  "code": "35V004"
+ },
+ {
+  "id": "V822",
+  "name": "VIJAY FOOTWEAR",
+  "code": "35V005"
+ },
+ {
+  "id": "V901",
+  "name": "VARSA FOOTWEAR KUBERNAGR",
+  "code": "35V011"
+ },
+ {
+  "id": "V823",
+  "name": "V.K FOOTWEAR (PANDESARA)",
+  "code": "35V012"
+ },
+ {
+  "id": "V824",
+  "name": "VINAY FOOTWEAR(9909591360)",
+  "code": "35V014"
+ },
+ {
+  "id": "V825",
+  "name": "VISHAL FOOTWEAR",
+  "code": "35V015"
+ },
+ {
+  "id": "V826",
+  "name": "VASTI FOOTWEAR(9737766058)",
+  "code": "35V016"
+ },
+ {
+  "id": "V827",
+  "name": "VEDAM HOSPITAL",
+  "code": "35V017"
+ },
+ {
+  "id": "V828",
+  "name": "VISHAL FOOTWEAR(KAPODRA)",
+  "code": "35V019"
+ },
+ {
+  "id": "V829",
+  "name": "VISHAL FOOTWEAR(DHARMNAGAR)VARACHHA",
+  "code": "35V022"
+ },
+ {
+  "id": "V830",
+  "name": "VIRTEJA FOOTWEAR(SILVER PIPODARA)",
+  "code": "35V024"
+ },
+ {
+  "id": "V831",
+  "name": "NAKODA VINAS CHIKUVADI",
+  "code": "35V025"
+ },
+ {
+  "id": "V832",
+  "name": "VEER TEJAJI FOOTWEAR(SAROLI)",
+  "code": "35V028"
+ },
+ {
+  "id": "V833",
+  "name": "VINOD FOOTWEAR (PANDESARA)",
+  "code": "35V029"
+ },
+ {
+  "id": "V834",
+  "name": "V.K SHOES(7665518312)CHALTHAN",
+  "code": "35V031"
+ },
+ {
+  "id": "V835",
+  "name": "VANI FOOTWEAR(9925378884) YOGI CHOWK",
+  "code": "35V032"
+ },
+ {
+  "id": "V836",
+  "name": "VANSHIKA FOOTWEAR(7016695553)",
+  "code": "35V034"
+ },
+ {
+  "id": "V837",
+  "name": "VISHAL FOOTWEAR(PARVAT PATIYA)",
+  "code": "35V035"
+ },
+ {
+  "id": "V838",
+  "name": "WELCOME FOOTWEAR(8849726354)",
+  "code": "35W004"
+ },
+ {
+  "id": "V839",
+  "name": "WALK WAY FOOTWEAR(8000951372)",
+  "code": "35W005"
+ },
+ {
+  "id": "V840",
+  "name": "WONDER WORLD FOOTWEAR",
+  "code": "35W007"
+ },
+ {
+  "id": "V841",
+  "name": "WELCOME SHOES(SONGADH)",
+  "code": "35W008"
+ },
+ {
+  "id": "V902",
+  "name": "SHOE PALACE NILGIRI",
+  "code": "35W011"
+ },
+ {
+  "id": "V843",
+  "name": "YOGESH MOBILE PIPODARA",
+  "code": "35Y003"
+ },
+ {
+  "id": "V844",
+  "name": "YOGIRAJ MATAWADI",
+  "code": "35Y004"
+ },
+ {
+  "id": "V845",
+  "name": "YOGI FOOTWEAR",
+  "code": "35Y007"
+ },
+ {
+  "id": "V846",
+  "name": "YASH SHOE PALACE",
+  "code": "35Y010"
+ },
+ {
+  "id": "V847",
+  "name": "YASH FOOTWEAR(AMAR)(SACHIN SUDA)",
+  "code": "35Y015"
+ },
+ {
+  "id": "V848",
+  "name": "YOGI FOOTWEAR KOHINUR ROD",
+  "code": "35Y017"
+ },
+ {
+  "id": "V849",
+  "name": "ZEEL FASHION & FOOTWEAR (9712257885)",
+  "code": "35Z002"
+ }
+]

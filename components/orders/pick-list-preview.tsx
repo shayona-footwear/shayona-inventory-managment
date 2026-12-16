@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Printer, X } from 'lucide-react'
 import { estimatePickListPages, pickListHtml, type ColourMode, type FormatEstimate, type Orientation, type PageSize, type PickOrder } from '@/lib/orders/pick-list-print'
 import { DialogKeys } from '@/components/dialog-keys'
+import { printFrame } from '@/lib/print-preview'
 
 const FORMATS: ReadonlyArray<{ pageSize: PageSize; orientation: Orientation }> = [
   { pageSize: 'A5', orientation: 'portrait' }, { pageSize: 'A5', orientation: 'landscape' },
@@ -79,8 +80,7 @@ export function PickListPreview({ orders, hindiFor, onClose }: {
   function print() {
     const w = frame.current?.contentWindow
     if (!w || !ready) return
-    w.focus()
-    w.print()
+    printFrame(w)
   }
 
   const pairs = list.reduce((s, o) => s + o.items.reduce((t, i) => t + i.quantityOrdered, 0), 0)

@@ -77,25 +77,34 @@ sends server actions **one at a time** per page, so quick scans queued up.
 
 1. **QR first.** The photo is searched for a QR at several sizes and crops (whole photo at 1600 /
    1000 / 2400 / 700 px, the middle, the four corners; 9 looks at most). Found → counted exactly like a
-   camera scan.
-2. **No QR → the label text, free and on the phone.** tesseract.js (`components/scanner/label-ocr.ts`)
-   reads the text in a Web Worker; the photo never leaves the phone. Its program and English data
-   (~5 MB) come from the jsDelivr CDN the first time and stay in the browser. A sideways photo is turned
-   (0°, 90°, 270°) until an article and a size or MRP are read.
-3. `lib/scanner/label-text.ts` picks article, colour, size, MRP and mfg month from the text. Big printed
-   fields (ART NO, SIZE, MRP) win over the small printed A1… code, which OCR reads worse.
-4. `matchLabelArticles` (one read query, nothing saved) checks the code-shaped words against the
-   master, allowing for OCR mix-ups (O/0, I/L/1, S/5, G/6, B/8, Z/2: `labelSkeleton`, same mapping in
-   SQL). Colour is taken only when its code or exactly one colour name is printed. It is never guessed.
-5. The result **fills "Type a box by hand"** with an amber "check every value" note and "Or is it …"
-   buttons for other matching articles. **Nothing is counted until the person taps Add to count.** It is
-   saved as a hand-counted entry with the note "Read from label photo". Printed text has no unique id,
-   so a photo-read box cannot be stopped from being counted twice; the person checking is what keeps it right.
+   camera scan. On the owner's 12 real label photos the old reader (one look at 1600 px) read **6**;
+   this reads **12**, in 0.1–0.7 s. **This is what makes the button useful.**
+2. **No QR (torn / covered) → the label text, free and on the phone.** tesseract.js
+   (`components/scanner/label-ocr.ts`) runs in a Web Worker; the photo never leaves the phone. Its
+   program and English data (~5 MB) come from the jsDelivr CDN the first time and stay in the browser.
+   It cuts out the white label (the biggest white area), then reads upright, 180°, 90°, 270° and stops
+   at the first turn where label words (SIZE, MRP, MFG …) appear. Most photos are taken upside down.
+3. `lib/scanner/label-text.ts` picks the words; `lib/scanner/label-articles.ts` (one read query, nothing
+   saved) matches them against the master: the code (`BH0369G`), the code without its last letter
+   (`PUC021` → PUC021G) or the big article name (`BHG 369` → BH0369G). It allows for OCR mix-ups
+   (O/0, I/L/1, S/5, G/6, B/8, Z/2: `labelSkeleton`, same mapping in SQL).
+4. `lib/scanner/label-form.ts` decides what fills **"Type a box by hand"**. A blank beats a wrong value:
+   article only when the master has it; colour only from a printed code or exactly one printed colour
+   name (labels print names: "BLACK RED", the longest name wins); MRP only when it is one of the
+   article's known MRPs (`article_mrps`: OCR read 144.50 as 44.50); size only right after "SIZE".
+5. Amber "check every value" note, "Or is it …" buttons for other matches. **Nothing is counted until the
+   person taps Add to count**; saved as hand-counted with the note "Read from label photo". Printed text
+   has no unique id, so a photo-read box cannot be stopped from being counted twice.
 
-| Action | Requests | Database | Expected |
+Measured on the owner's 12 photos (WhatsApp copies, PC browser) with the QR ignored: text reading
+filled article 5/12, colour 2/12, mfg 3/12, size 0/12, MRP 0/12 (the dev master lacked those MRPs)
+and **0 wrong values**. The big size digit is the weak point of free OCR. Phones are ~2–4× slower than
+the PC (2–9 s there).
+
+| Action | Requests | Database | Expected (phone) |
 |---|---|---|---|
-| Photo with a QR | same as a scan | same as a scan | QR search < 1–2 s on a phone |
-| Photo without a QR | 1 (`matchLabelArticles`) | 1 read on `articles` (~3k rows, no index needed) | first time: +5 MB download; then ~2–8 s reading on a phone |
+| Photo with a QR | same as a scan | same as a scan | QR search < 1–2 s |
+| Photo without a QR | 1 (`matchLabelArticles`) | 1 read on `articles` (+ `article_mrps` per match, ≤ 12) | first time +5 MB download; then ~5–20 s |
 
 Note (dev): a long-running `next dev` can keep an old copy of `lib/db/schema.ts` after a schema change —
 inserts then silently drop new columns. Restart `npm run dev` after a migration.
@@ -105,5 +114,5 @@ inserts then silently drop new columns. Restart `npm run dev` after a migration.
 `components/scanner-page.tsx` (screen), `components/scanner/{rack-manager,scan-feed,manual-entry-dialog,
 counts-dialog,sheet,stocktake-carton-card,use-qr-scanner}.tsx`, `components/scanner/label-ocr.ts`,
 `app/api/scanner/scan/route.ts`, `app/actions/{scanner,label-match}.ts`,
-`lib/inventory/{scanner-scan,stocktake-sessions,stocktake-carton}.ts`, `lib/scanner/label-text.ts`.
+`lib/inventory/{scanner-scan,stocktake-sessions,stocktake-carton}.ts`, `lib/scanner/{label-text,label-articles,label-form}.ts`.
 Tests: `tests/db/stocktake-sessions.test.ts`, `tests/db/stocktake-carton.test.ts`, `tests/scanner/label-text.test.ts`.

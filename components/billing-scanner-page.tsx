@@ -1,7 +1,6 @@
 'use client'
 
 import { playAlreadyScanned, playNewArticle, playScanOk, playWrongColour, playWrongPair } from '@/lib/scan-sound'
-import jsQR from 'jsqr'
 import {
   useCallback, useEffect, useId, useImperativeHandle, useMemo,
   useRef, useState, forwardRef,
@@ -12,13 +11,14 @@ import { billsTitle, buildInvoiceHtml } from '@/lib/bill-html'
 import { openPrintPreview } from '@/lib/print-preview'
 import { getBillTemplate } from '@/app/actions/bill-template'
 import type { BillTemplate } from '@/lib/bill-template'
-import { SCAN_INTERVAL_MS, SCAN_MAX_DIM } from '@/components/scanner/constants'
+import { SCAN_INTERVAL_MS } from '@/components/scanner/constants'
+import { decodeQrImage, readVideoQr } from '@/components/scanner/use-qr-scanner'
 import { Button } from '@/components/ui/button'
 import { isValidWarehouseQr, parseQr, type ParsedQr } from '@/lib/qr-parser'
 import { PageNav } from '@/components/page-nav'
 import { NewArticleDialog } from '@/components/scanner/new-article-dialog'
 import {
-  discardDirectBillDraft, generateDirectBillFromDraft, getOpenDirectBillDrafts, getOpenOrdersForParty, openAdminBillEditor, openDirectBillDraft, openDirectBillForOrder,
+  discardDirectBillDraft, generateDirectBillFromDraft, getArticleBrands, getOpenDirectBillDrafts, getOpenOrdersForParty, openAdminBillEditor, openDirectBillDraft, openDirectBillForOrder,
   moveDirectBillToOrder, removeFromDirectBill, saveAdminBillEditor, saveDirectBillDraft, scanIntoDirectBill, startDirectBillDraft,
 } from '@/app/actions/billing'
 import type { DraftDetail, DraftHeader, DraftSummary, GeneratedBill, MasterMatch, OrderForDirectBill } from '@/lib/billing/bill-stock'
@@ -32,6 +32,10 @@ import { DialogKeys } from '@/components/dialog-keys'
 import { askConfirm } from '@/components/confirm-dialog'
 import { BillTypeChoice } from '@/components/bill-type-choice'
 import { billStartFor } from '@/lib/orders/bill-as'
+import { WalkInNameInput } from '@/components/billing/walk-in-name-input'
+import { getWalkInCustomers } from '@/app/actions/walk-in-customers'
+import { rememberWalkIn, walkInByPhone, type WalkInCustomer } from '@/lib/billing/walk-in-list'
+import { COMMON_OTHER_BRANDS, RELAXO_BRAND, brandKey, cleanBrand, lineBrand, sideOfBrand, splitsBill, unknownBrandMessage } from '@/lib/billing/bill-split'
 import { BillAsBadge } from '@/components/bill-as-choice'
 import { DEFAULT_BILL_RATES, computeBillTotals, lineDiscKey, receivedProblem, withReceived, ratePaise, ratesBp, toBp, type BillRates, type TaxType } from '@/lib/billing/bill-totals'
 import { MAX_BUNDLES, MAX_CARTONS, cleanBundles, cleanCartons } from '@/lib/billing/bundles'
@@ -76,6 +80,8 @@ interface BillLine {
   notInStock: number
   /** Boxes added by hand, with their size and colour when typed (owner, 28 Nov 2026). qty = boxCodes + these. */
   hand: { size: string; colour: string; qty: number }[]
+  /** Brand the biller chose for the hand boxes (split bills, lib/billing/bill-split.ts); absent = from the article master. */
+  brand?: string
 }
 
 /** Add hand boxes to a line's list: same size and colour → one entry. */
@@ -390,6 +396,21 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const [walkIn, setWalkIn] = useState(false)
   const [walkName, setWalkName] = useState('')
   const [walkPhone, setWalkPhone] = useState('')
+  // Walk-in customers billed before (owner, 15 Dec 2026): loaded once when Walk-in is first used on this
+  // screen (1 query), new walk-in bills added here without asking again.
+  const [walkList, setWalkList] = useState<WalkInCustomer[] | null>(null)
+  const walkListAsked = useRef(false)
+  useEffect(() => {
+    if (!walkIn || walkListAsked.current) return
+    walkListAsked.current = true
+    getWalkInCustomers().then(setWalkList).catch(() => { walkListAsked.current = false })
+  }, [walkIn])
+  /** Phone typed: a known number fills the name when it is still empty. */
+  function changeWalkPhone(v: string) {
+    setWalkPhone(v)
+    const c = !walkName.trim() && walkList ? walkInByPhone(walkList, v) : null
+    if (c) setWalkName(c.name)
+  }
   const [walkPaid, setWalkPaid] = useState<'cash' | 'upi' | ''>('')
   const [walkDisc, setWalkDisc] = useState('0')
   // Round amount the walk-in customer paid (owner, 10 Dec 2026): becomes the bill total; empty = as worked out.
@@ -678,6 +699,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       // Saved order of scans: the line scanned last shows first on screen.
       const ranks: Record<string, number> = {}
       let seq = 0
+      const handDisc: Record<string, number> = {} // other-brand hand lines keep their own % (split bills)
       const put = (art: string, mrp: number, division: string, qty: number, raw: string | null, inStock: boolean) => {
         const key = lineKey(art, mrp)
         ranks[key] = ++seq
@@ -693,7 +715,11 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       for (const m of d.manualLines) {
         put(m.artNumber, m.mrp, '', m.qty, null, true)
         const l = lines.find(x => x.key === lineKey(m.artNumber, m.mrp))
-        if (l) l.hand = addHand(l.hand, m.size ?? '', m.colour ?? '', m.qty)
+        if (l) {
+          l.hand = addHand(l.hand, m.size ?? '', m.colour ?? '', m.qty)
+          if (m.brand) l.brand = m.brand
+          if (m.disc != null) handDisc[lineDiscKey(m.artNumber, m.mrp)] = m.disc
+        }
       }
       setTouched(ranks)
       commitLines(lines)
@@ -704,7 +730,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         chooseVendor(v)
       }
       setLineDiscPct(d.lineDiscPct)
-      setOwnDisc(d.lineDiscounts ?? {})
+      setOwnDisc({ ...(d.lineDiscounts ?? {}), ...handDisc })
     }
   }
 
@@ -726,6 +752,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const lastScanTimeRef     = useRef<number>(0)
   const scanningRef         = useRef(false)
   const scanPausedRef       = useRef(false)
+  const scanBusyRef         = useRef(false)
   const fileInputRef        = useRef<HTMLInputElement>(null)
 
   const [isCameraActive, setIsCameraActive]     = useState(false)
@@ -774,6 +801,9 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const [manualQty, setManualQty] = useState<number | ''>(1)
   const [manualSize, setManualSize] = useState('')
   const [manualColour, setManualColour] = useState('')
+  // Brand of a box added by hand: '' = from the article master; '__new__' = typed below.
+  const [manualBrand, setManualBrand] = useState('')
+  const [newBrand, setNewBrand] = useState('')
 
   // Article search for manual entry
   const [artQuery, setArtQuery] = useState('')
@@ -871,13 +901,13 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     if (directBill && !back) void persistScan(key, raw, art)
   }
 
-  function addManualLine(art: string, mrp: number, division: string, qty: number, size = '', colour = '') {
+  function addManualLine(art: string, mrp: number, division: string, qty: number, size = '', colour = '', brand = '') {
     const key = lineKey(art, mrp)
     const prev = billLinesRef.current
     const existing = prev.find(l => l.key === key)
     commitLines(existing
-      ? prev.map(l => l.key === key ? { ...l, qty: l.qty + qty, hand: addHand(l.hand, size, colour, qty) } : l)
-      : [...prev, { key, artNumber: art, mrp, division, qty, boxCodes: [], notInStock: 0, hand: [{ size, colour, qty }] }])
+      ? prev.map(l => l.key === key ? { ...l, qty: l.qty + qty, hand: addHand(l.hand, size, colour, qty), ...(brand ? { brand } : {}) } : l)
+      : [...prev, { key, artNumber: art, mrp, division, qty, boxCodes: [], notInStock: 0, hand: [{ size, colour, qty }], ...(brand ? { brand } : {}) }])
     touchLine(key)
     const mrpWarn = orderMrpWarning(art, mrp)
     if (mrpWarn) showWarning(`Added ${qty}× ${art} @ ₹${mrp.toFixed(2)} · ${mrpWarn}`)
@@ -961,27 +991,17 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     if (now - lastScanTimeRef.current < SCAN_INTERVAL_MS) { requestAnimationFrame(() => scanLoop(video)); return }
     lastScanTimeRef.current = now
 
-    let sc = scanCanvasRef.current
-    const scale = Math.min(1, SCAN_MAX_DIM / Math.max(video.videoWidth, video.videoHeight))
-    const sw = Math.round(video.videoWidth * scale)
-    const sh = Math.round(video.videoHeight * scale)
-    if (!sc || sc.width !== sw || sc.height !== sh) {
-      sc = document.createElement('canvas'); sc.width = sw; sc.height = sh; scanCanvasRef.current = sc
-    }
-    const sctx = sc.getContext('2d', { willReadFrequently: true })
-    if (!sctx) { requestAnimationFrame(() => scanLoop(video)); return }
-
-    sctx.drawImage(video, 0, 0, sw, sh)
-    try {
-      const imageData = sctx.getImageData(0, 0, sw, sh)
-      const code = jsQR(imageData.data, imageData.width, imageData.height)
-      if (code) {
-        scanPausedRef.current = true; setQrDetected(true)
-        // Stays paused while the New Article form is open.
-        setTimeout(() => { if (!articleDialogRef.current) scanPausedRef.current = false; setQrDetected(false) }, 2000)
-        handleQrDecode(code.data)
-      }
-    } catch { /* ignore */ }
+    // The phone's own QR reader where there is one (fast, full picture), else jsQR (readVideoQr).
+    if (scanBusyRef.current) { requestAnimationFrame(() => scanLoop(video)); return }
+    scanBusyRef.current = true
+    void readVideoQr(video, scanCanvasRef).then(raw => {
+      scanBusyRef.current = false
+      if (!raw || !scanningRef.current || scanPausedRef.current) return
+      scanPausedRef.current = true; setQrDetected(true)
+      // Stays paused while the New Article form is open.
+      setTimeout(() => { if (!articleDialogRef.current) scanPausedRef.current = false; setQrDetected(false) }, 2000)
+      handleQrDecode(raw)
+    }, () => { scanBusyRef.current = false })
     requestAnimationFrame(() => scanLoop(video))
   }
 
@@ -1016,13 +1036,9 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     if (!allowed.includes(file.type)) { showError('Invalid image file type.'); if (fileInputRef.current) fileInputRef.current.value = ''; return }
     setUploadProcessing(true)
     try {
-      const bitmap = await createImageBitmap(file)
-      const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height
-      const ctx = canvas.getContext('2d')!; ctx.drawImage(bitmap, 0, 0); bitmap.close()
-      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-      const code = jsQR(imageData.data, imageData.width, imageData.height)
-      if (!code) { showError('No QR code found in image.'); return }
-      handleQrDecode(code.data)
+      const raw = await decodeQrImage(file)
+      if (!raw) { showError('No QR code found in image.'); return }
+      handleQrDecode(raw)
     } catch { showError('Could not process image.') }
     finally { setUploadProcessing(false); if (fileInputRef.current) fileInputRef.current.value = '' }
   }
@@ -1035,7 +1051,11 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     const mrp = parseFloat(manualMrp) || 0
     const qty = Number(manualQty) || 1
     if (!art) { showError('Article number is required.'); return }
-    addManualLine(art, mrp, '', qty, manualSize.trim().toUpperCase(), manualColour.trim().toUpperCase())
+    const brand = manualBrand === '__new__' ? cleanBrand(newBrand) : manualBrand
+    if (manualBrand === '__new__' && !brand) { showError('Type the brand name.'); return }
+    addManualLine(art, mrp, '', qty, manualSize.trim().toUpperCase(), manualColour.trim().toUpperCase(), brand)
+    setManualBrand('')
+    setNewBrand('')
     setManualQty(1)
     setManualSize('')
     setManualColour('')
@@ -1121,13 +1141,16 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         const header = draftHeader()
         const res = await generateDirectBillFromDraft(id, header, walkIn
           ? { pickerId: pickedBy, helpers: helpersOut, walkIn: { name: walkName.trim(), phone: walkPhone.trim(), paidMode: walkPaid as 'cash' | 'upi', discountPct: walkDiscNum, receivedRupees: walkRecvUse }, bundles: bundlesNum, cartons: cartonsNum }
-          : { pickerId: pickedBy, helpers: helpersOut, taxType, ...(rated.changed ? { rates: rated.rates } : {}), overrideCredit: allowHeld, bundles: bundlesNum, cartons: cartonsNum, matchOrderId: matchOn })
+          : { pickerId: pickedBy, helpers: helpersOut, taxType, ...(rated.changed ? { rates: rated.rates } : {}), ...(saiSide.length ? { saiRates: { ...rated.rates, discountPct: saiDiscNum } } : {}), overrideCredit: allowHeld, bundles: bundlesNum, cartons: cartonsNum, matchOrderId: matchOn })
+        if (walkIn && walkList) setWalkList(rememberWalkIn(walkList, { name: walkName.trim(), phone: walkPhone.trim() }))
         onBillGenerated(walkIn
           ? { ...res, shopkeeperName: walkName.trim(), shopkeeperPhone: walkPhone.trim() || null, shopkeeperAddress: null }
           : { ...res, shopkeeperName: header.shopkeeperName, shopkeeperPhone: header.shopkeeperPhone, shopkeeperAddress: header.shopkeeperAddress })
         if (forOrder) return // the order is billed; the screen closes
         resetLocal()
+        if (res.sai) showSuccess(`Bill ${res.billNo} + Sai bill ${res.sai.billNo} (other brands) made.`)
         if (res.stock.unscanned_dispatch > 0) showWarning(`Bill ${res.orderNumber} saved. ${res.stock.unscanned_dispatch} box(es) went out as Unscanned dispatch.`)
+        setSaiDisc('0')
       } catch (e) {
         showError(`Bill not generated: ${errMsg(e)} It is still saved as a draft.`)
       } finally {
@@ -1155,6 +1178,40 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     openPrintPreview(billsTitle([{ vendor: selectedVendor, order: { orderNumber: '' } }])).show(html)
   }
 
+  // ── Split bills (owner, 11–15 Dec 2026; lib/billing/bill-split.ts) ──
+  // Other brands (OD, ALORA …) never go on a Shayona GST bill: hand-added lines of another brand are
+  // billed on their own Sai bill, made with the Shayona bill in one save. The brand of a hand line: the
+  // biller's choice, else the article master's division, else what the article was billed as last time.
+  const [brandInfo, setBrandInfo] = useState<Record<string, { master: string | null; last: string | null }>>({})
+  const [saiDisc, setSaiDisc] = useState('0')
+  const [brandFor, setBrandFor] = useState<{ key: string; text: string } | null>(null)
+  /** Hand-line articles whose brand is not looked up yet: looked up once each (1 request). */
+  const brandAsk = useMemo(() => [...new Set(billLines.filter(l => !l.boxCodes.length).map(l => brandKey(l.artNumber)))]
+    .filter(k => k && !(k in brandInfo)).sort().join('|'), [billLines, brandInfo])
+  useEffect(() => {
+    if (!brandAsk) return
+    const arts = brandAsk.split('|')
+    getArticleBrands(arts)
+      .then(r => setBrandInfo(prev => ({ ...prev, ...Object.fromEntries(arts.map(a => [a, r[a] ?? { master: null, last: null }])) })))
+      .catch(() => { /* asked again on the next change; generating checks on the server too */ })
+  }, [brandAsk])
+  /** The line's brand: a scanned box is Relaxo; '' = not known (the biller is asked). */
+  function brandOfLine(l: { artNumber: string; boxCodes?: string[]; brand?: string }): string {
+    if (l.boxCodes?.length) return RELAXO_BRAND
+    const k = brandInfo[brandKey(l.artNumber)]
+    return lineBrand({ boxed: false, chosen: l.brand, master: k?.master, last: k?.last })
+  }
+  /** A hand line of another brand: Sai bill, 0 % unless given (their net price is typed). */
+  function isOtherLine(l: { artNumber: string; boxCodes?: string[]; brand?: string }): boolean {
+    return !l.boxCodes?.length && sideOfBrand(brandOfLine(l)) === 'sai'
+  }
+  function setLineBrand(key: string, brand: string) {
+    const b = cleanBrand(brand)
+    if (!b) return
+    commitLines(billLinesRef.current.map(l => l.key === key ? { ...l, brand: b } : l))
+    setBrandFor(null)
+  }
+
   // Per-unit column discount — user-configurable via the Bill tab input
   const [lineDiscPct, setLineDiscPct] = useState<number | ''>(30)
   const LINE_DISC_PCT = lineDiscPct === '' ? 30 : Number(lineDiscPct)
@@ -1174,11 +1231,11 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   function noteDisc(l: { artNumber: string }): number | null {
     return billingNotes ? noteDiscFor(billingNotes.notes, billingNotes.items, l.artNumber) : null
   }
-  /** A row's % when not changed by hand: the order note's, else the bill's. */
-  function baseDisc(l: { artNumber: string }): number {
-    return noteDisc(l) ?? LINE_DISC_PCT
+  /** A row's % when not changed by hand: the order note's, else 0 for another brand, else the bill's. */
+  function baseDisc(l: { artNumber: string; boxCodes?: string[]; brand?: string }): number {
+    return noteDisc(l) ?? (isOtherLine(l) ? 0 : LINE_DISC_PCT)
   }
-  function rowDisc(l: { artNumber: string; mrp: number }): number {
+  function rowDisc(l: { artNumber: string; mrp: number; boxCodes?: string[]; brand?: string }): number {
     const v = ownDisc[lineDiscKey(l.artNumber, l.mrp)]
     return v === undefined || v === '' ? baseDisc(l) : v
   }
@@ -1192,7 +1249,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     })
   }
   /** On leaving the box: empty or the same as the row's base % (note's, else bill's) → the row follows it again. */
-  function settleRowDisc(l: { artNumber: string; mrp: number }) {
+  function settleRowDisc(l: { artNumber: string; mrp: number; boxCodes?: string[]; brand?: string }) {
     const k = lineDiscKey(l.artNumber, l.mrp)
     const base = baseDisc(l)
     setOwnDisc(prev => {
@@ -1210,13 +1267,27 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
       if (v !== LINE_DISC_PCT) out[lineDiscKey(l.artNumber, l.mrp)] = v
     }
     return out
-  }, [billLines, ownDisc, LINE_DISC_PCT, billingNotes])
-  const discountedLines = useMemo(() => billLines.map(l => ({ ...l, disc: rowDisc(l) })), [billLines, ownDisc, LINE_DISC_PCT, billingNotes])
+  }, [billLines, ownDisc, LINE_DISC_PCT, billingNotes, brandInfo])
+  const discountedLines = useMemo(() => billLines.map(l => ({ ...l, disc: rowDisc(l) })), [billLines, ownDisc, LINE_DISC_PCT, billingNotes, brandInfo])
+  // Split only a Shayona GST party bill being made (not Sai, walk-in or an admin edit).
+  const splitOn = directBill && !isEdit && !walkIn && splitsBill({ taxType, walkIn: false })
+  const brandPending = billLines.some(l => !l.boxCodes.length && !l.brand && !(brandKey(l.artNumber) in brandInfo))
+  const unknownBrand = splitOn ? billLines.filter(l => !l.boxCodes.length && brandKey(l.artNumber) in brandInfo && !brandOfLine(l)).map(l => l.artNumber) : []
+  const saiSide = splitOn ? discountedLines.filter(isOtherLine) : []
+  const mainSide = saiSide.length ? discountedLines.filter(l => !isOtherLine(l)) : discountedLines
+  const allSai = saiSide.length > 0 && mainSide.length === 0
+  const saiDiscNum = Math.round(Number(saiDisc) * 100) / 100
+  const saiDiscOk = saiDisc.trim() !== '' && Number.isFinite(saiDiscNum) && saiDiscNum >= 0 && saiDiscNum <= 100
 
   // ── Direct Billing: keep the draft's retailer, discount and hand-typed lines saved ──
   const manualLinesForServer = useMemo(
-    () => billLines.flatMap(l => l.hand.map(h => ({ artNumber: l.artNumber, mrp: l.mrp, qty: h.qty, ...(h.size ? { size: h.size } : {}), ...(h.colour ? { colour: h.colour } : {}) }))).filter(l => l.qty > 0),
-    [billLines],
+    () => billLines.flatMap(l => {
+      // Brand and own % of other-brand rows go with the hand lines (split bills).
+      const other = isOtherLine(l)
+      const brand = l.brand || (other ? brandOfLine(l) : '')
+      return l.hand.map(h => ({ artNumber: l.artNumber, mrp: l.mrp, qty: h.qty, ...(h.size ? { size: h.size } : {}), ...(h.colour ? { colour: h.colour } : {}), ...(brand ? { brand } : {}), ...(other ? { disc: rowDisc(l) } : {}) }))
+    }).filter(l => l.qty > 0),
+    [billLines, brandInfo, ownDisc, LINE_DISC_PCT, billingNotes],
   )
   function draftHeader(): DraftHeader {
     return {
@@ -1303,14 +1374,18 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
   const walkDiscOk = walkDisc.trim() !== '' && Number.isFinite(walkDiscNum) && walkDiscNum >= 0 && walkDiscNum <= 100
   const billTax: TaxType = walkIn ? 'untaxed' : taxType
   const rated = resolveRates(taxType, rateDefaults, rateEdits)
-  const workedTotals = computeBillTotals(discountedLines, LINE_DISC_PCT, billTax, walkIn ? { discountBp: toBp(walkDiscOk ? walkDiscNum : 0) } : ratesBp(rated.rates))
+  // Split bill: this total is the Shayona bill's (or the one Sai bill when every row is another brand).
+  const mainTax: TaxType = allSai ? 'untaxed' : billTax
+  const saiBp = { discountBp: toBp(saiDiscOk ? saiDiscNum : 0) }
+  const workedTotals = computeBillTotals(allSai ? saiSide : mainSide, LINE_DISC_PCT, mainTax, walkIn ? { discountBp: toBp(walkDiscOk ? walkDiscNum : 0) } : allSai ? saiBp : ratesBp(rated.rates))
+  const saiTotals = saiSide.length && !allSai ? computeBillTotals(saiSide, LINE_DISC_PCT, 'untaxed', saiBp) : null
   // Amount received (walk-in): whole rupees; the bill total becomes it when it fits (same check as the server).
   const walkRecvNum = walkIn && walkRecv.trim() !== '' ? Number(walkRecv) : null
   const walkRecvWhy = walkRecvNum == null ? null
     : !Number.isInteger(walkRecvNum) || walkRecvNum <= 0 ? 'Amount received must be whole rupees.'
     : workedTotals.netPaise > 0 ? receivedProblem(workedTotals, walkRecvNum * 100) : null
   const walkRecvUse = walkRecvNum != null && !walkRecvWhy && workedTotals.netPaise > 0 ? walkRecvNum : null
-  const amounts = amountsFromTotals(walkRecvUse != null ? withReceived(workedTotals, walkRecvUse * 100) : workedTotals, billTax, walkIn)
+  const amounts = amountsFromTotals(walkRecvUse != null ? withReceived(workedTotals, walkRecvUse * 100) : workedTotals, mainTax, walkIn)
   const totalRows = billTotalRows(amounts)
 
   const otherDrafts = drafts.filter(d => d.id !== draftId)
@@ -1349,9 +1424,11 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
     : (!selectedVendor ? 'Choose the retailer to generate the bill.'
       : creditApplies && credit?.blocked && !allowHeld ? (credit.canOverride ? 'Credit hold: tick "Allow anyway" to bill this party.' : 'Credit hold: this party must pay first, or ask an admin.')
       : rated.error)
-  const canGenerate = !partyHint && !needsPicker && billLines.length > 0 && !isSaving && pendingScans === 0
+  const brandHint = !splitOn ? '' : unknownBrand.length ? unknownBrandMessage([...new Set(unknownBrand)]) : brandPending ? 'Checking brands…' : saiSide.length && !saiDiscOk ? 'Sai bill discount must be 0 to 100 %.' : ''
+  const canGenerate = !partyHint && !needsPicker && !brandHint && billLines.length > 0 && !isSaving && pendingScans === 0
   const generateHint = partyHint ? partyHint
     : needsPicker ? 'Choose who picked the goods.'
+    : brandHint ? brandHint
     : billLines.length === 0 ? 'Scan boxes to start the bill.'
     : pendingScans > 0 ? 'Saving scans…' : ''
   const TONE = {
@@ -1377,12 +1454,11 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
             <div className="min-w-0 flex-[1_1_240px]">
               {walkIn ? (
                 <div className="grid h-12 grid-cols-[1fr_8rem] gap-2">
-                  <label className="sr-only" htmlFor="walk-name">Customer name</label>
-                  <input id="walk-name" value={walkName} onChange={e => setWalkName(e.target.value)} maxLength={200} autoComplete="off" autoFocus
-                    placeholder="Walk-in customer — name"
-                    className={`h-12 min-w-0 rounded-xl border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring ${walkName.trim() ? 'border-border' : 'border-amber-400'}`} />
+                  <WalkInNameInput value={walkName} onChange={setWalkName} customers={walkList ?? []}
+                    onPick={c => { setWalkName(c.name); if (c.phone) setWalkPhone(c.phone) }}
+                    className={`h-12 w-full min-w-0 rounded-xl border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring ${walkName.trim() ? 'border-border' : 'border-amber-400'}`} />
                   <label className="sr-only" htmlFor="walk-phone">Phone (optional)</label>
-                  <input id="walk-phone" value={walkPhone} onChange={e => setWalkPhone(e.target.value)} maxLength={40} inputMode="tel" autoComplete="off"
+                  <input id="walk-phone" value={walkPhone} onChange={e => changeWalkPhone(e.target.value)} maxLength={40} inputMode="tel" autoComplete="off"
                     placeholder="Phone (optional)"
                     className="h-12 min-w-0 rounded-xl border border-border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring" />
                 </div>
@@ -1711,6 +1787,30 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                             {order && !articleOnOrder(order.items, line.artNumber) && <span className="block whitespace-nowrap text-[11px] font-semibold text-red-700 dark:text-red-400">Not on the order</span>}
                             {line.notInStock > 0 && <span className="block whitespace-nowrap text-[11px] text-amber-700 dark:text-amber-400" title="Not scanned into stock: goes out as Unscanned dispatch">{`${line.notInStock} not in stock`}</span>}
                             {line.hand.length > 0 && <span className="block text-[11px] text-muted-foreground" data-no-translate>{handLabel(line.hand)}</span>}
+                            {splitOn && isOtherLine(line) && (
+                              <span className="mt-0.5 inline-block rounded-full bg-pink-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-pink-700 dark:text-pink-300" data-no-translate>{`Sai bill · ${brandOfLine(line)}`}</span>
+                            )}
+                            {splitOn && unknownBrand.includes(line.artNumber) && (
+                              <div className="mt-1 rounded-lg border border-amber-400 bg-amber-50 p-1.5 dark:border-amber-700 dark:bg-amber-950/30">
+                                <p className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">Which brand? Other brands go on a Sai bill.</p>
+                                <div className="mt-1 flex flex-wrap gap-1">
+                                  {[RELAXO_BRAND, ...COMMON_OTHER_BRANDS].map(b => (
+                                    <button key={b} type="button" onClick={() => setLineBrand(line.key, b)}
+                                      className="h-7 rounded-md border border-border bg-background px-2 text-[11px] font-semibold hover:bg-muted">{b === RELAXO_BRAND ? 'Relaxo' : b}</button>
+                                  ))}
+                                  {brandFor?.key === line.key ? (
+                                    <form onSubmit={e => { e.preventDefault(); setLineBrand(line.key, brandFor.text) }} className="flex gap-1">
+                                      <input autoFocus value={brandFor.text} onChange={e => setBrandFor({ key: line.key, text: e.target.value })} maxLength={40} placeholder="Brand"
+                                        aria-label={`Brand of ${line.artNumber}`} className="h-7 w-24 rounded-md border border-input bg-background px-1.5 text-[11px] uppercase" />
+                                      <button type="submit" className="h-7 rounded-md bg-primary px-2 text-[11px] font-semibold text-primary-foreground">OK</button>
+                                    </form>
+                                  ) : (
+                                    <button type="button" onClick={() => setBrandFor({ key: line.key, text: '' })}
+                                      className="h-7 rounded-md border border-dashed border-border px-2 text-[11px] font-semibold hover:bg-muted">+ New brand</button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </td>
                           <td className="whitespace-nowrap px-2 py-2.5 text-right text-muted-foreground tabular-nums">{line.mrp.toFixed(2)}</td>
                           <td className="px-2 py-2.5 text-center">
@@ -1794,6 +1894,23 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                 </div>
               </div>
             ))}
+            {saiSide.length > 0 && (
+              <div className="mb-3 rounded-xl border border-pink-300 bg-pink-50 p-2.5 dark:border-pink-800 dark:bg-pink-950/30">
+                <p className="text-xs font-semibold text-pink-900 dark:text-pink-200">
+                  {allSai
+                    ? 'Only other brands: made as one Sai bill (no GST).'
+                    : `Other brands → their own Sai bill (no GST) · ${saiSide.reduce((t, l) => t + l.qty, 0)} pair(s). Made with this bill.`}
+                </p>
+                <div className="mt-1.5 flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1 text-xs text-muted-foreground" title="Bill discount on the Sai bill. Other brands are billed at their net price, so it starts at 0.">
+                    Sai bill disc %
+                    <input type="number" min="0" max="100" step="0.5" value={saiDisc} onChange={e => setSaiDisc(e.target.value)}
+                      className={`h-8 w-14 rounded-lg border bg-background px-1 text-center text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring ${saiDiscOk ? 'border-input' : 'border-red-500'}`} />
+                  </label>
+                  {saiTotals && <span className="text-sm font-bold tabular-nums">{formatRs(saiTotals.grandTotalPaise)}</span>}
+                </div>
+              </div>
+            )}
             <div className="space-y-1.5 text-sm tabular-nums">
               {totalRows.map(r => (
                 <div key={r.key} className="flex justify-between text-muted-foreground">
@@ -1803,9 +1920,15 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
               ))}
             </div>
             <div className="mt-3 flex items-baseline justify-between rounded-xl border-2 border-foreground/80 px-3 py-2.5">
-              <span className="text-sm font-bold">Net payable</span>
+              <span className="text-sm font-bold">{saiTotals ? 'Shayona bill' : allSai ? 'Sai bill' : 'Net payable'}</span>
               <span className="font-display text-2xl font-bold tabular-nums">{formatRs(amounts.grandTotalPaise)}</span>
             </div>
+            {saiTotals && (
+              <div className="mt-1.5 flex items-baseline justify-between px-3 text-sm">
+                <span className="font-semibold">Both bills</span>
+                <span className="font-bold tabular-nums">{formatRs(amounts.grandTotalPaise + saiTotals.grandTotalPaise)}</span>
+              </div>
+            )}
             <label className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-border px-3 py-2" title="Printed big on the bill for the tempo driver">
               <span className="text-sm font-semibold">Total bundles <span className="font-normal text-muted-foreground">(optional)</span></span>
               <input type="number" inputMode="numeric" min="1" max={MAX_BUNDLES} step="1" placeholder="—" value={bundles}
@@ -1851,8 +1974,8 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         <div className={`fixed inset-x-0 z-30 border-t border-border bg-background/95 px-3 py-2 backdrop-blur md:bottom-0 lg:hidden ${forOrder || isEdit ? 'bottom-0 pb-[max(0.5rem,env(safe-area-inset-bottom))]' : 'bottom-[calc(4rem+env(safe-area-inset-bottom))]'}`}>
           <div className="mx-auto flex max-w-3xl items-center gap-3">
             <div className="min-w-0 flex-1">
-              <p className="text-[11px] text-muted-foreground">{`Net payable · ${totalQty} box(es)`}</p>
-              <p className="font-display text-lg font-bold tabular-nums text-foreground">{formatRs(amounts.grandTotalPaise)}</p>
+              <p className="text-[11px] text-muted-foreground">{saiTotals ? `2 bills (Shayona + Sai) · ${totalQty} box(es)` : `Net payable · ${totalQty} box(es)`}</p>
+              <p className="font-display text-lg font-bold tabular-nums text-foreground">{formatRs(amounts.grandTotalPaise + (saiTotals?.grandTotalPaise ?? 0))}</p>
               {generateHint && <p className="truncate text-[11px] text-amber-700 dark:text-amber-400">{generateHint}</p>}
             </div>
             {directBill && !forOrder && !isEdit && (
@@ -1871,7 +1994,7 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
         {/* ── Side panel: box without QR, added by hand ── */}
         {handOpen && (
           <SidePanel title="Add a box by hand" onClose={closeHand}>
-            <p className="mb-4 text-sm text-muted-foreground">For a box whose QR is damaged or missing. It is billed as an unscanned box.</p>
+            <p className="mb-4 text-sm text-muted-foreground">For a box whose QR is damaged or missing, or another brand&apos;s item (OD, Alora …). Other brands go on their own Sai bill (no GST) at 0 % discount.</p>
             <form onSubmit={e => { handleManualAdd(e); closeHand() }} className="space-y-3">
               <div className="relative">
                 <label htmlFor="b-art" className="text-sm font-medium">Article</label>
@@ -1906,6 +2029,19 @@ export function BillingScannerPage({ vendors, articles = [], onBillGenerated, pi
                     className="mt-1 h-11 w-full rounded-xl border border-input bg-background px-3 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-ring" />
                 </label>
               </div>
+              <label className="block text-sm font-medium">Brand
+                <select value={manualBrand} onChange={e => setManualBrand(e.target.value)}
+                  className="mt-1 h-11 w-full rounded-xl border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring">
+                  <option value="">From the article master</option>
+                  <option value={RELAXO_BRAND}>Relaxo (Sparx, Flite, Bahamas)</option>
+                  {COMMON_OTHER_BRANDS.map(b => <option key={b} value={b}>{`${b} — Sai bill`}</option>)}
+                  <option value="__new__">+ New brand…</option>
+                </select>
+              </label>
+              {manualBrand === '__new__' && (
+                <input type="text" value={newBrand} onChange={e => setNewBrand(e.target.value)} maxLength={40} autoComplete="off" placeholder="Brand name, e.g. PARAGON" aria-label="New brand"
+                  className="h-11 w-full rounded-xl border border-input bg-background px-3 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-ring" />
+              )}
               <button type="submit" className="h-12 w-full rounded-xl bg-primary text-sm font-bold text-primary-foreground hover:bg-primary/90">Add to bill</button>
             </form>
           </SidePanel>

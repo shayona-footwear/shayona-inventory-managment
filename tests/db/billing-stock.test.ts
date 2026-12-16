@@ -86,7 +86,7 @@ describe('billing takes stock out (integration)', { skip: !harnessEnabled() && '
 
   test('generating takes boxes out: exact box → scanned, else hand-counted → unscanned, else Unscanned dispatch', async () => {
     await assert.rejects(generateDirectBill(h.db, biller, draftId, { shopkeeperName: '' }), /retailer/)
-    const bill = await generateDirectBill(h.db, biller, draftId, { shopkeeperName: 'Test Shop', lineDiscPct: 25, manualLines: [{ artNumber: 'FL-20', mrp: 239.5, qty: 2 }] }, { pickerId: 'u-admin', bundles: 4 })
+    const bill = await generateDirectBill(h.db, biller, draftId, { shopkeeperName: 'Test Shop', lineDiscPct: 25, manualLines: [{ artNumber: 'FL-20', mrp: 239.5, qty: 2, brand: 'Relaxo' }] }, { pickerId: 'u-admin', bundles: 4 })
     orderId = bill.id
     assert.deepEqual(bill.stock, { scanned: 1, carton: 0, unscanned: 1, unscanned_dispatch: 1 })
     assert.deepEqual(bill.lines.map((l) => [l.artNumber, l.mrp, l.qty]).sort(), [['FL-20', 239.5, 2], ['PUGN42G', 339.5, 2], ['SS0703G', 649, 1]])

@@ -178,11 +178,17 @@ export async function reportWhatsApp(db: DbOrTx, r: SendReport): Promise<boolean
   return (res.rowCount ?? 0) > 0
 }
 
-/** The office's Resend on a WhatsApp message: back in the queue with fresh tries. 1 update. */
-export async function requeueWhatsApp(db: DbOrTx, messageId: number): Promise<boolean> {
+/**
+ * The office's Resend on a WhatsApp message: back in the queue with fresh tries. 1 update.
+ * toMobile (owner, 15 Dec 2026): the number typed in the box (filled with the party's, can be changed);
+ * with it a message that had no mobile number can go too. '' = keep the number it had.
+ */
+export async function requeueWhatsApp(db: DbOrTx, messageId: number, toMobile = ''): Promise<boolean> {
   const res = await db.execute(sql`
-    UPDATE receipt_messages SET status = 'queued', attempts = 0, "lastError" = ''
-    WHERE id = ${messageId} AND channel = 'whatsapp' AND status IN ('queued', 'failed')`)
+    UPDATE receipt_messages SET status = 'queued', attempts = 0, "lastError" = '',
+      "toAddress" = CASE WHEN ${toMobile}::text = '' THEN "toAddress" ELSE ${toMobile}::text END
+    WHERE id = ${messageId} AND channel = 'whatsapp'
+      AND (status IN ('queued', 'failed') OR (status = 'no_address' AND ${toMobile}::text <> ''))`)
   return (res.rowCount ?? 0) > 0
 }
 

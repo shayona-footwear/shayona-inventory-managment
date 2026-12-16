@@ -1,4 +1,4 @@
-// Payments: printing a receipt or a party statement, WhatsApp links, dates (client only).
+// Payments: printing a receipt or a party statement, dates (client only). WhatsApp: components/whatsapp-text-dialog.tsx.
 // The print preview (lib/print-preview.ts) opens at once, then the shop details (Master → Bill
 // template, 1 query) are filled in; Print is pressed in the preview (3 Dec 2026; before: a pop-up
 // window that printed itself).
@@ -10,6 +10,7 @@ import { ratePaise } from '@/lib/billing/bill-totals'
 import type { BillTemplate } from '@/lib/bill-template'
 import type { Statement } from '@/lib/payments/queries'
 import type { CreditNotePrint } from '@/lib/payments/credit-notes'
+import { partyTitle } from '@/lib/billing/bill-file-name'
 
 /** Today in India (YYYY-MM-DD). */
 export function istToday(): string {
@@ -20,11 +21,6 @@ export function dayText(iso: string | null | undefined): string {
   if (!iso) return '—'
   return new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
 }
-/** wa.me link to an Indian mobile (10 digits) with the text filled in. */
-export function whatsappLink(phone: string, text: string): string {
-  const digits = phone.replace(/\D/g, '').slice(-10)
-  return `https://wa.me/${digits.length === 10 ? `91${digits}` : ''}?text=${encodeURIComponent(text)}`
-}
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!))
 const KIND: Record<string, string> = {
@@ -32,8 +28,10 @@ const KIND: Record<string, string> = {
   adjustment: 'Adjustment', reversal: 'Reversal', credit_note: 'Credit note',
 }
 
-function page(title: string, t: BillTemplate | null, body: string): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+// docTitle: the page's <title>, which Chrome's Save as PDF uses as the file name: "Om Shoes - Receipt R5"
+// (owner, 15 Dec 2026: named like the bills). title: the heading printed on the page.
+function page(title: string, t: BillTemplate | null, body: string, docTitle = title): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(docTitle)}</title><style>
     body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#111;margin:24px;font-size:13px}
     h1{font-size:18px;margin:0}.shop{display:flex;justify-content:space-between;border-bottom:2px solid #111;padding-bottom:8px;margin-bottom:12px}
     .muted{color:#555}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{padding:5px 6px;border-bottom:1px solid #ddd;text-align:left}
@@ -45,9 +43,9 @@ function page(title: string, t: BillTemplate | null, body: string): string {
   ${body}</body></html>`
 }
 
-async function fill(win: PrintPreviewHandle, title: string, body: string) {
+async function fill(win: PrintPreviewHandle, title: string, body: string, docTitle = title) {
   const t = await getBillTemplate().catch(() => null)
-  win.show(page(title, t, body))
+  win.show(page(title, t, body, docTitle))
 }
 
 export interface ReceiptPrint {
@@ -58,7 +56,8 @@ export interface ReceiptPrint {
 }
 
 export async function printReceipt(r: ReceiptPrint) {
-  const win = openPrintPreview(`Payment receipt ${r.receiptNo}`)
+  const name = partyTitle('Receipt', [{ no: r.receiptNo, party: r.partyName }])
+  const win = openPrintPreview(name)
   const how = r.mode === 'cheque' ? `Cheque no. ${esc(r.chequeNo)}, ${esc(r.chequeBank)}, dated ${esc(dayText(r.chequeDate))}${r.status === 'pending' ? ' (counted when deposited)' : ''}`
     : `${r.mode.toUpperCase()}${r.reference ? ` · ref. ${esc(r.reference)}` : ''}`
   const body = `
@@ -70,11 +69,12 @@ export async function printReceipt(r: ReceiptPrint) {
     ${r.discounts.length ? `<p class="muted">Early-payment discount: ${r.discounts.map((d) => `${esc(d.refNo)} ${esc(formatRs(d.amountPaise))}`).join(', ')}</p>` : ''}
     <p>Balance after this payment: <b>${esc(formatRs(r.party.balancePaise))}</b></p>
     <p style="margin-top:40px" class="r">Signature</p>`
-  await fill(win, `Payment receipt ${r.receiptNo}`, body)
+  await fill(win, `Payment receipt ${r.receiptNo}`, body, name)
 }
 
 export async function printStatement(s: Statement) {
-  const win = openPrintPreview(`Statement — ${s.party.partyName}`)
+  const name = partyTitle('Statement', [{ no: `${s.from} to ${s.to}`, party: s.party.partyName }])
+  const win = openPrintPreview(name)
   const body = `
     <p><b>${esc(s.party.partyName)}</b><br><span class="muted">${esc(s.party.address)}${s.party.gst ? ` · GSTIN ${esc(s.party.gst)}` : ''}</span></p>
     <p>Statement from <b>${esc(dayText(s.from))}</b> to <b>${esc(dayText(s.to))}</b></p>
@@ -87,7 +87,7 @@ export async function printStatement(s: Statement) {
     ${s.unpaid.length ? `<h3 style="margin-top:18px">Unpaid bills</h3><table><thead><tr><th>Bill</th><th>Date</th><th class="r">Days</th><th class="r">Amount</th><th class="r">Unpaid</th></tr></thead><tbody>
       ${s.unpaid.map((u) => `<tr><td>${esc(u.refNo)}</td><td>${esc(dayText(u.entryDate))}</td><td class="r">${u.days}</td><td class="r">${esc(formatRs(u.amountPaise))}</td><td class="r">${esc(formatRs(u.openPaise))}</td></tr>`).join('')}
       </tbody></table>` : ''}`
-  await fill(win, 'Statement of account', body)
+  await fill(win, 'Statement of account', body, name)
 }
 
 /** Short statement text for WhatsApp. */
@@ -103,7 +103,8 @@ export function statementText(s: Statement): string {
 
 /** A GST credit note (or, against a bill without GST, a plain credit note). */
 export async function printCreditNote(p: CreditNotePrint) {
-  const win = openPrintPreview(`Credit note ${p.noteNo}`)
+  const name = partyTitle('Credit note', [{ no: p.noteNo, party: p.party.partyName }])
+  const win = openPrintPreview(name)
   const T = p.totals
   const pct = (bp: number) => `${Number((bp / 100).toFixed(2))}%`
   // Each returned row at the % it was sold at (item-wise discount); older notes: the note's one %.
@@ -131,5 +132,5 @@ export async function printCreditNote(p: CreditNotePrint) {
       <tr><td><b>Total credit</b></td><td class="r"><b>${esc(formatRs(T.totalPaise))}</b></td></tr>
     </tbody></table>
     <p style="margin-top:40px" class="r">Authorised signatory</p>`
-  await fill(win, p.taxType === 'untaxed' ? 'CREDIT NOTE' : 'CREDIT NOTE (GST)', body)
+  await fill(win, p.taxType === 'untaxed' ? 'CREDIT NOTE' : 'CREDIT NOTE (GST)', body, name)
 }

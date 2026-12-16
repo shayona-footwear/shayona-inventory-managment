@@ -2,7 +2,6 @@
 
 import { playAlreadyScanned, playScanOk, playWrongColour, playWrongPair } from '@/lib/scan-sound'
 import { useState, useTransition, useRef, useCallback, useEffect } from 'react'
-import jsQR from 'jsqr'
 import { StatusPill, fmt, PageHeader, StatCard } from '../_components/shared'
 import { getOrderForScan, getOrderWithItems, getBillLines, getBillsForPrint } from '@/app/actions/orders'
 import { billOrder, cancelBill } from '@/app/actions/billing'
@@ -11,6 +10,7 @@ import { parseQr, isValidWarehouseQr, normalizeQr } from '@/lib/qr-parser'
 import { ArticleNoteChip } from '@/components/orders/article-note'
 import { cartonWarning, cleanArticleNotes, formatPct, mrpWarning, noteDiscFor, noteFor, type ArticleNotes } from '@/lib/orders/article-notes'
 import { SCAN_INTERVAL_MS } from '@/components/scanner/constants'
+import { decodeQrImage, readVideoQr } from '@/components/scanner/use-qr-scanner'
 import { articlesMatch } from '@/lib/billing-verification'
 import { billsTitle, printInvoices, type MrpLine, type PageSize, type PrintConfig } from '@/lib/bill-html'
 import { openPrintPreview } from '@/lib/print-preview'
@@ -37,6 +37,7 @@ import { amountsFromLines, formatRs, type BillAmounts } from '@/lib/billing/bill
 import { MAX_BUNDLES, MAX_CARTONS, cleanBundles, cleanCartons } from '@/lib/billing/bundles'
 import { useUrlScreen } from '@/lib/use-url-screen'
 import { BILL_KINDS, BILL_KIND_LABEL, billKindOf, istDay, type BillKind } from '@/lib/billing/bill-kind'
+import type { SaiBill } from '@/lib/billing/split-bill'
 import { AccountsDayDialog } from '@/components/accounts-day-dialog'
 
 // Two tabs (owner, 23 Nov 2026): Bills (orders to bill: every open order since the Picker tab went,
@@ -267,6 +268,7 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
   const lastScanTimeRef     = useRef<number>(0)
   const scanningRef         = useRef(false)
   const scanPausedRef       = useRef(false)
+  const scanBusyRef         = useRef(false)
   const fileInputRef        = useRef<HTMLInputElement>(null)
 
   // Scanner states refs to bypass Next.js/React stale closure issues inside startCamera/scanLoop callbacks
@@ -589,28 +591,16 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     if (now - lastScanTimeRef.current < SCAN_INTERVAL_MS) { requestAnimationFrame(() => scanLoop(video)); return }
     lastScanTimeRef.current = now
 
-    let sc = scanCanvasRef.current
-    // Use 1080px max dimension instead of 480px to retain 4x more detail for small/dense QR barcodes
-    const scale = Math.min(1, 1080 / Math.max(video.videoWidth, video.videoHeight))
-    const sw = Math.round(video.videoWidth * scale)
-    const sh = Math.round(video.videoHeight * scale)
-    if (!sc || sc.width !== sw || sc.height !== sh) {
-      sc = document.createElement('canvas'); sc.width = sw; sc.height = sh
-      scanCanvasRef.current = sc
-    }
-    const sctx = sc.getContext('2d', { willReadFrequently: true })
-    if (!sctx) { requestAnimationFrame(() => scanLoop(video)); return }
-
-    sctx.drawImage(video, 0, 0, sw, sh)
-    try {
-      const imageData = sctx.getImageData(0, 0, sw, sh)
-      const code = jsQR(imageData.data, imageData.width, imageData.height)
-      if (code) {
-        scanPausedRef.current = true; setQrDetected(true)
-        setTimeout(() => { scanPausedRef.current = false; setQrDetected(false) }, 1800)
-        handleQrDecode(code.data)
-      }
-    } catch { /* ignore */ }
+    // The phone's own QR reader where there is one (fast, full picture), else jsQR (readVideoQr).
+    if (scanBusyRef.current) { requestAnimationFrame(() => scanLoop(video)); return }
+    scanBusyRef.current = true
+    void readVideoQr(video, scanCanvasRef).then(raw => {
+      scanBusyRef.current = false
+      if (!raw || !scanningRef.current || scanPausedRef.current) return
+      scanPausedRef.current = true; setQrDetected(true)
+      setTimeout(() => { scanPausedRef.current = false; setQrDetected(false) }, 1800)
+      handleQrDecode(raw)
+    }, () => { scanBusyRef.current = false })
     requestAnimationFrame(() => scanLoop(video))
   }
 
@@ -646,13 +636,9 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     if (!allowed.includes(file.type)) { showMsg('err', 'Invalid image file type.'); if (fileInputRef.current) fileInputRef.current.value = ''; return }
     setUploadProcessing(true)
     try {
-      const bitmap = await createImageBitmap(file)
-      const cv = document.createElement('canvas'); cv.width = bitmap.width; cv.height = bitmap.height
-      const ctx2 = cv.getContext('2d')!; ctx2.drawImage(bitmap, 0, 0); bitmap.close()
-      const imageData = ctx2.getImageData(0, 0, cv.width, cv.height)
-      const code = jsQR(imageData.data, imageData.width, imageData.height)
-      if (!code) { showMsg('err', 'No QR code found in image.'); return }
-      handleQrDecode(code.data)
+      const raw = await decodeQrImage(file)
+      if (!raw) { showMsg('err', 'No QR code found in image.'); return }
+      handleQrDecode(raw)
     } catch { showMsg('err', 'Could not process image.') }
     finally { setUploadProcessing(false); if (fileInputRef.current) fileInputRef.current.value = '' }
   }
@@ -949,6 +935,22 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
     })
   }
 
+  /**
+   * Split bill (lib/billing/bill-split.ts): other brands were billed on their own Sai bill. It is put in
+   * Receipts next to the Shayona bill, ticked for printing too.
+   */
+  function addSaiReceipt(sai: SaiBill | null | undefined, party: { shopkeeperName: string; shopkeeperPhone: string | null; shopkeeperAddress: string | null }) {
+    if (!sai) return
+    const o: BillerOrder = {
+      id: sai.id, orderNumber: sai.orderNumber, billNo: sai.billNo, ...party, status: 'billed', packedAt: null, billedAt: new Date(sai.billedAt),
+      billerId: currentBillerId, salesmanId: null, isEmergency: true, billKind: billKindOf({ taxType: 'untaxed', walkIn: false }), billDate: istDay(new Date(sai.billedAt)),
+    }
+    setOrders(prev => [o, ...prev.filter(x => x.id !== o.id)])
+    setMrpLinesMap(prev => ({ ...prev, [sai.id]: sai.lines }))
+    setPrintItemsMap(prev => ({ ...prev, [sai.id]: [] }))
+    setPrintSelectedIds(prev => new Set([...prev, sai.id]))
+  }
+
   // ── save bill ────────────────────────────────────────────────────────────────
   function handleSaveBill() {
     if (!scanOrder) return
@@ -983,6 +985,8 @@ export function BillerDashboard({ orders: initialOrders, currentBillerId = '', e
         return
       }
       closeScanner()
+      addSaiReceipt(billed.sai, { shopkeeperName: scanOrder.shopkeeperName, shopkeeperPhone: scanOrder.shopkeeperPhone, shopkeeperAddress: scanOrder.shopkeeperAddress })
+      if (billed.sai) showMsg('ok', `Bill ${billed.billNo} + Sai bill ${billed.sai.billNo} (other brands)`)
       setOrders(prev =>
         prev.map(o => o.id === orderId ? { ...o, status: 'billed', billNo: billed.billNo, billerId: currentBillerId, billedAt: new Date(), pickerId: o.pickerId ?? (pickerChoice || null), billKind: billKindOf({ taxType: billed.taxType, walkIn: !!billed.walkIn }), billDate: istDay() } : o)
       )
@@ -1364,6 +1368,7 @@ Why is it cancelled?`)
                     billDate:          istDay(new Date(data.billedAt)),
                   }
                   setOrders(prev => [newOrder, ...prev])
+                  addSaiReceipt(data.sai, { shopkeeperName: data.shopkeeperName, shopkeeperPhone: data.shopkeeperPhone, shopkeeperAddress: data.shopkeeperAddress })
                   setMrpLinesMap(prev => ({ ...prev, [data.id]: data.lines }))
                   // Pre-mark as loaded (no orderItems for Direct Bills) and auto-select for print
                   setPrintItemsMap(prev => ({ ...prev, [data.id]: [] }))
@@ -1959,7 +1964,8 @@ Why is it cancelled?`)
                 // An order opened from Direct Billing may not be in this list yet: it is added.
                 setOrders(prev => prev.some(o => o.id === id) ? prev.map(o => o.id === id ? { ...o, ...billed } : o) : [{ ...directOrder, ...billed }, ...prev])
                 setDirectOrder(null)
-                showMsg('ok', `${res.orderNumber} billed · bill ${res.billNo}`)
+                addSaiReceipt(res.sai, { shopkeeperName: directOrder.shopkeeperName, shopkeeperPhone: directOrder.shopkeeperPhone, shopkeeperAddress: directOrder.shopkeeperAddress })
+                showMsg('ok', `${res.orderNumber} billed · bill ${res.billNo}${res.sai ? ` + Sai bill ${res.sai.billNo} (other brands)` : ''}`)
                 // Ticked in Receipts like a new Direct bill, so Print / WhatsApp / PDF are one tap away.
                 setPrintItemsMap(prev => ({ ...prev, [id]: prev[id] ?? [] }))
                 setPrintSelectedIds(prev => new Set([...prev, id]))

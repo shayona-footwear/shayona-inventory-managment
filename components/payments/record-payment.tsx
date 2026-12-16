@@ -16,7 +16,8 @@ import { toPaise } from '@/lib/billing/bill-totals'
 import { uuid } from '@/lib/outbox'
 import type { PartyForPayment, PayMode, RecordedPayment } from '@/lib/payments/payments'
 import type { PartyChoice } from '@/lib/payments/queries'
-import { printReceipt, whatsappLink, istToday, dayText } from './print'
+import { printReceipt, istToday, dayText } from './print'
+import { WhatsAppTextDialog, partyMobile } from '@/components/whatsapp-text-dialog'
 
 const inputCls = 'mt-1 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring'
 const smallCls = 'h-8 w-24 rounded-lg border bg-background px-2 text-right text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-ring'
@@ -54,6 +55,8 @@ export function RecordPayment({ parties, initialPartyId, onClose, onSaved }: {
   const [disc, setDisc] = useState<Record<number, { on: boolean; text: string }>>({})
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<SavedReceipt | null>(null)
+  // WhatsApp: number filled in, can be changed (owner, 15 Dec 2026).
+  const [waOpen, setWaOpen] = useState(false)
   const [saving, startSave] = useTransition()
   const clientId = useRef(uuid())
   const amountRef = useRef<HTMLInputElement>(null)
@@ -164,7 +167,7 @@ export function RecordPayment({ parties, initialPartyId, onClose, onSaved }: {
             </dl>
             <div className="flex flex-wrap gap-2">
               <button type="button" data-primary onClick={() => void printReceipt(saved)} className="h-11 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground">Print receipt</button>
-              {saved.phone && <a href={whatsappLink(saved.phone, receiptText(saved))} target="_blank" rel="noreferrer" className="flex h-11 items-center rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted">WhatsApp</a>}
+              <button type="button" onClick={() => setWaOpen(true)} className="h-11 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted">WhatsApp</button>
               <button type="button" onClick={another} className="h-11 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted">Record another</button>
             </div>
           </div>
@@ -270,6 +273,7 @@ export function RecordPayment({ parties, initialPartyId, onClose, onSaved }: {
           </form>
         )}
       </section>
+      {saved && waOpen && <WhatsAppTextDialog title={`WhatsApp receipt ${saved.receiptNo}`} party={saved.partyName} mobile={partyMobile(saved.partyName, saved.phone)} text={receiptText(saved)} onClose={() => setWaOpen(false)} />}
     </div>
   )
 }

@@ -2,7 +2,8 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { attachmentHeader, billPdfName, billTitle, fileSafe } from '../../lib/billing/bill-file-name'
+import { attachmentHeader, billPdfName, billTitle, fileSafe, orderTitle, partyTitle } from '../../lib/billing/bill-file-name'
+import { pickListHtml, printTitle } from '../../lib/orders/pick-list-print'
 import { billsTitle } from '../../lib/bill-html'
 
 test('one bill: "Party - Bill no"', () => {
@@ -28,4 +29,18 @@ test('print title (Save as PDF) uses the bill no., else the order no.', () => {
 test('download header: plain ASCII filename for the office WhatsApp, UTF-8 copy for browsers', () => {
   assert.equal(attachmentHeader('Om Shoes - Bill S117.pdf'), `attachment; filename="Om Shoes - Bill S117.pdf"; filename*=UTF-8''Om%20Shoes%20-%20Bill%20S117.pdf`)
   assert.match(attachmentHeader('राम - Bill S1.pdf'), /^attachment; filename="___ - Bill S1\.pdf"; filename\*=UTF-8''%E0/)
+})
+
+test('orders, receipts and statements are named like the bills (owner, 15 Dec 2026)', () => {
+  assert.equal(orderTitle([{ no: 'ORD-12', party: 'Om Shoes' }]), 'Om Shoes - Order ORD-12')
+  assert.equal(orderTitle([{ no: 'ORD-12', party: 'Om Shoes' }, { no: 'ORD-13', party: 'Raj' }]), 'Orders ORD-12, ORD-13 (2 parties)')
+  assert.equal(printTitle([{ orderNumber: 'ORD-1', shopkeeperName: 'Om Shoes' }, { orderNumber: 'ORD-2', shopkeeperName: 'Om Shoes' }]), 'Om Shoes - Orders ORD-1, ORD-2')
+  assert.equal(partyTitle('Receipt', [{ no: 'R5', party: 'Om Shoes' }]), 'Om Shoes - Receipt R5')
+  assert.equal(partyTitle('Credit note', [{ no: 'CN/3', party: 'Om Shoes' }]), 'Om Shoes - Credit note CN-3')
+})
+
+test('the order print page carries the name as its title', () => {
+  const html = pickListHtml([{ orderNumber: 'ORD-12', shopkeeperName: 'Om & Co', orderedAt: '2026-12-15', items: [] }], 'A5', 'portrait', { autoPrint: false })
+  assert.match(html, /<title>Om &amp; Co - Order ORD-12<\/title>/)
+  assert.doesNotMatch(html, /document\.title/)
 })

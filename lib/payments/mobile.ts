@@ -19,13 +19,14 @@ export function indianMobile(...phones: string[]): string {
 /**
  * "Send to another number" on a bill's WhatsApp (owner, 15 Dec 2026): the typed number for one party's
  * bills. Empty = use each bill's own number (mobile null). Used for that send only.
+ * manyParties (owner, 15 Dec 2026): "All to one number" — several parties' bills to the one number.
  */
-export function otherMobileFor(typed: string | null | undefined, partyKeys: string[]): { ok: true; mobile: string | null } | { ok: false; error: string } {
+export function otherMobileFor(typed: string | null | undefined, partyKeys: string[], manyParties = false): { ok: true; mobile: string | null } | { ok: false; error: string } {
   const t = String(typed ?? '').trim()
   if (!t) return { ok: true, mobile: null }
   const mobile = indianMobile(t)
   if (!mobile) return { ok: false, error: 'Enter a 10-digit mobile number (starting 6, 7, 8 or 9).' }
-  if (new Set(partyKeys).size > 1) return { ok: false, error: "Another number works for one party's bills at a time." }
+  if (new Set(partyKeys).size > 1 && !manyParties) return { ok: false, error: "Another number works for one party's bills at a time." }
   return { ok: true, mobile }
 }
 

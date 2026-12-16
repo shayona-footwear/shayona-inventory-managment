@@ -51,3 +51,10 @@ test('several bills become one PDF with every page', async () => {
   const pages = (await Promise.all(pdfs.map(async (p) => (await PDFDocument.load(p)).getPageCount()))).reduce((a, b) => a + b, 0)
   assert.equal(merged.getPageCount(), pages)
 })
+
+test('bills sent to someone else (several parties / one number) name each bill\'s party, no "Dear"', () => {
+  const text = billCaption([bill('S117'), bill('S118', { party: 'Raj Footwear' })], template, true)
+  assert.match(text, /^Bills from SHAYONA FOOTWEAR:\nBill S117, Om Shoes, 14 Dec 2026: 12 pairs, Rs\. [\d,.]+\nBill S118, Raj Footwear, /)
+  assert.doesNotMatch(text, /Dear/)
+  assert.match(billCaption([bill('S117')], template, true), /^Bill from SHAYONA FOOTWEAR:\nBill S117, Om Shoes,/)
+})

@@ -28,7 +28,8 @@ import { BankStatementTab } from './bank-statement-tab'
 import { RecordPayment } from './record-payment'
 import { CollectPayment } from './collect-payment'
 import { CollectionsTab } from './collections-tab'
-import { dayText, istToday, printStatement, statementText, whatsappLink } from './print'
+import { dayText, istToday, printStatement, statementText } from './print'
+import { WhatsAppTextDialog, partyMobile } from '@/components/whatsapp-text-dialog'
 import type { BankAccount } from '@/lib/payments/banks'
 
 const OFFICE_TABS = ['outstanding', 'collections', 'bank', 'payments', 'statement', 'creditnotes', 'returns', 'opening'] as const
@@ -377,6 +378,8 @@ function StatementTab({ parties, party, onParty, version }: { parties: PartyChoi
   const [from, setFrom] = useState(fyStart(today))
   const [to, setTo] = useState(today)
   const [st, setSt] = useState<Statement | null>(null)
+  // WhatsApp: number filled in, can be changed (owner, 15 Dec 2026).
+  const [waOpen, setWaOpen] = useState(false)
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(false)
   useEffect(() => {
@@ -409,8 +412,9 @@ function StatementTab({ parties, party, onParty, version }: { parties: PartyChoi
             <p className="flex-1 text-sm">{'Balance now '}<b className="tabular-nums">{formatRs(st.balanceNowPaise)}</b>
               {st.pendingCheques.length > 0 && <span className="ml-3 text-amber-700 dark:text-amber-300">{`${st.pendingCheques.length} cheque(s) received, not deposited: ${formatRs(st.pendingCheques.reduce((s, c) => s + c.amountPaise, 0))}`}</span>}</p>
             <button type="button" onClick={() => void printStatement(st)} className="h-10 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted">Print</button>
-            {st.party.phone && <a href={whatsappLink(st.party.phone, statementText(st))} target="_blank" rel="noreferrer" className="flex h-10 items-center rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted">WhatsApp</a>}
+            <button type="button" onClick={() => setWaOpen(true)} className="h-10 rounded-xl border border-border px-4 text-sm font-semibold hover:bg-muted">WhatsApp</button>
           </div>
+          {waOpen && <WhatsAppTextDialog title="WhatsApp statement" party={st.party.partyName} mobile={partyMobile(st.party.partyName, st.party.phone)} text={statementText(st)} onClose={() => setWaOpen(false)} />}
           <div className="overflow-x-auto rounded-xl border border-border bg-card">
             <table className="w-full min-w-[720px] text-sm">
               <thead className="border-b border-border bg-muted/30 text-[11px] uppercase tracking-wide text-muted-foreground">

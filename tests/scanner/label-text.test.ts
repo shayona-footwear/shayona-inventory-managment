@@ -111,3 +111,41 @@ test('MRP without paise, and paise split by a space', () => {
   assert.equal(parseLabelText('M R P ₹ 339. 50').mrp, 339.5)
   assert.equal(parseLabelText('MRP F 289.50 incl').mrp, 289.5)
 })
+
+// ── Form fill (lib/scanner/label-form.ts): a blank beats a wrong value ──
+import { labelFormFill } from '../../lib/scanner/label-form'
+
+const BH = { artCode: 'BH0369G', artName: 'BHG-369', exact: true, by: 'code' as const, mrps: [144.5],
+  colours: [{ code: 'BKRD', name: 'Black Red' }, { code: 'OLBK', name: 'Olive Black' }, { code: 'BLCK', name: 'Black' }] }
+
+test('real label (owner photo 1): article from the master, colour by printed name, longest name wins', () => {
+  const text = 'BH0369G SIZE\n10\nBHG 369\nBLACK RED\nMRP ₹ 144.50\n(Incl. of all taxes)\nMonth/Year of Mfg. 10/2026'
+  const fill = labelFormFill(parseLabelText(text), text, [BH, { ...BH, artCode: 'BH0369K', by: 'name', exact: false }])!
+  assert.equal(fill.art, 'BH0369G')
+  assert.equal(fill.colour, 'BKRD') // "BLACK RED", not "BLACK"
+  assert.equal(fill.size, '10') // the number on the line under SIZE
+  assert.equal(fill.mrp, '144.50')
+  assert.equal(`${fill.mfgMonth}/${fill.mfgYear}`, '10/2026')
+  assert.deepEqual(fill.otherArticles, ['BH0369K'])
+})
+
+test('MRP only when the article is known at that price (OCR read 144.50 as 44.50)', () => {
+  const text = 'BH0369G BHG 369 MRP 44.50'
+  assert.equal(labelFormFill(parseLabelText(text), text, [BH])!.mrp, '')
+})
+
+test('no master match and no size → nothing to fill; no internet → says so', () => {
+  const text = 'RELAXO XQ1234Z MRP 99.00'
+  assert.equal(labelFormFill(parseLabelText(text), text, []), null)
+  const t2 = 'XQ1234Z SIZE: 7'
+  const off = labelFormFill(parseLabelText(t2), t2, null)!
+  assert.equal(off.art, '')
+  assert.equal(off.size, '7')
+  assert.match(off.message, /not checked \(no internet\)/)
+})
+
+test('size: only right after SIZE, never a stray digit further on', () => {
+  assert.equal(parseLabelText('SIZE IRISH 1 CREAM/HONEY').size, null)
+  assert.equal(parseLabelText('SIZE 8 26.20 cm').size, '8')
+  assert.equal(parseLabelText('SIZE 26.20 cm').size, null)
+})

@@ -118,7 +118,10 @@ export function parseLabelText(text: string): LabelGuess {
   const col = flat.match(/\bCOL(?:OU?R)?\.?\s*(?:CODE)?\s*[:.-]?\s*([A-Z0-9]{4})\b/)
   if (col) push(guess.colourCandidates, toLetters(col[1]))
   if (coded) push(guess.colourCandidates, coded.colourCandidates[0])
-  const size = flat.match(/\b(?:SIZE|UK)\s*(?:NO)?\.?\s*[:.-]?\s*([0-9OISLZB|]{1,2})\b/)
+  // Only a number right after "SIZE" / "UK". On the owner's 12 real labels (10 Dec 2026) OCR never read
+  // the big size digit right, and a looser rule took stray digits ("SIZE IRISH 1 CREAM" → 1): a blank
+  // size the person types beats a wrong one. "26.20 cm" is never taken (a number followed by "." or ",").
+  const size = flat.match(/\b(?:S?[I1|]ZE|UK)\b\s?(?:NO)?\.?\s?[:.-]?\s?([0-9]{1,2})(?![0-9.,])/)
   guess.size = (size ? sizeOf(size[1]) : null) ?? coded?.size ?? null
   guess.mrp = findMrp(flat) ?? coded?.mrp ?? null
   const mfg = flat.match(/\b(?:MFG|MFD|MANUFACTURED|MANUFACTURE|PKD|PACKED|MONTH)[A-Z .&/]*?[:-]?\s*([A-Z]{3}|[0-9OI]{1,2})\s*[/. -]\s*([0-9OIZS]{2,4})\b/)
@@ -127,6 +130,9 @@ export function parseLabelText(text: string): LabelGuess {
     const m = mi >= 0 ? mi + 1 : month(mfg[1]), y = year4(mfg[2])
     if (m != null && y != null) { guess.mfgMonth = m; guess.mfgYear = y }
   }
+  // "Month/Year of Mfg. 10/2026": the only MM/YYYY on a Relaxo label.
+  const mmyyyy = guess.mfgMonth == null ? flat.match(/(?:^|[^0-9])([01]?[0-9])\s?\/\s?(20[1-3][0-9])(?![0-9])/) : null
+  if (mmyyyy && month(mmyyyy[1]) != null) { guess.mfgMonth = month(mmyyyy[1]); guess.mfgYear = year4(mmyyyy[2]) }
   if (guess.mfgMonth == null && coded?.mfgMonth && coded.mfgYear) { guess.mfgMonth = coded.mfgMonth; guess.mfgYear = coded.mfgYear }
 
   // Any code-shaped word (letters and digits, 5–9 long) may be the article: the server decides.
@@ -148,14 +154,18 @@ export function parseLabelText(text: string): LabelGuess {
   return guess
 }
 
-/** Picks the colour: a 4-letter word on the label that is one of the article's colour codes, or a colour name printed on it. */
+/** Picks the colour: a 4-letter word on the label that is one of the article's colour codes, or exactly one colour name printed on it. */
 export function pickColour(guess: LabelGuess, text: string, colours: Array<{ code: string; name: string }>): string | null {
   for (const c of guess.colourCandidates) {
     const hit = colours.find((x) => x.code === c) ?? colours.find((x) => labelSkeleton(x.code) === labelSkeleton(c))
     if (hit) return hit.code
   }
-  const upper = ` ${(text ?? '').toUpperCase().replace(/[^A-Z]+/g, ' ')} `
-  const named = colours.filter((x) => x.name && upper.includes(` ${x.name.toUpperCase().trim()} `))
+  // Relaxo labels print the colour name only ("BLACK RED", "IRISH CREAM/HONEY").
+  const words = (s: string) => s.toUpperCase().replace(/[^A-Z]+/g, ' ').trim()
+  const upper = ` ${words(text ?? '')} `
+  const named = colours.filter((x) => words(x.name) && upper.includes(` ${words(x.name)} `))
+  // "BLACK RED" also contains "BLACK": the longer printed name wins.
+  const longest = named.filter((x) => !named.some((y) => y !== x && ` ${words(y.name)} `.includes(` ${words(x.name)} `)))
   // Never a guess between colours, and never "the article's only colour" (the box may be a new one).
-  return named.length === 1 ? named[0].code : null
+  return longest.length === 1 ? longest[0].code : null
 }

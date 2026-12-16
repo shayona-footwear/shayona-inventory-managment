@@ -16,6 +16,7 @@ import { flushOutbox } from '@/lib/outbox-send'
 import type { CollectionRow, MessageStatus } from '@/lib/payments/collections'
 import type { DayEntry, DayEntryKind, DaySheet } from '@/lib/payments/day-sheets'
 import { DayEntrySheet } from './day-entry'
+import { MobileBox, useMobileBox } from '@/components/whatsapp-text-dialog'
 import { dayText, istToday } from './print'
 
 const inputCls = 'h-10 rounded-xl border border-border bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring'
@@ -401,10 +402,15 @@ function CollectionItem({ r, office, onDone }: { r: CollectionRow; office: boole
     onDone({ message: { ...r.message, status: res.status, error: res.error, attempts: r.message.attempts + 1 } })
     if (res.status === 'failed') throw new Error(res.error)
   })
+  // Resend WhatsApp: the number box, filled with the number it had, can be changed (owner, 15 Dec 2026).
+  const [waBox, setWaBox] = useState(false)
+  const box = useMobileBox(r.whatsapp?.toAddress ?? '')
   const resendWhatsApp = () => run(async () => {
     if (!r.whatsapp) return
-    const res = await resendWhatsAppAction(r.whatsapp.id)
-    onDone({ whatsapp: { ...r.whatsapp, status: res.status, error: '', attempts: 0 } })
+    if (!box.mobile) throw new Error('Enter a 10-digit mobile number (starting 6, 7, 8 or 9).')
+    const res = await resendWhatsAppAction(r.whatsapp.id, box.mobile)
+    setWaBox(false)
+    onDone({ whatsapp: { ...r.whatsapp, status: res.status, toAddress: res.toAddress || r.whatsapp.toAddress, error: '', attempts: 0 } })
   })
   const arrived = istDayOf(Date.parse(r.createdAt))
 
@@ -457,8 +463,17 @@ function CollectionItem({ r, office, onDone }: { r: CollectionRow; office: boole
               <button type="button" onClick={() => setRefusing(false)} className="h-10 rounded-xl border border-border px-3 text-sm">Cancel</button>
             </>
           )}
-          {r.whatsapp?.status === 'failed' && (
-            <button type="button" onClick={resendWhatsApp} disabled={busy} className="h-9 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50">Resend WhatsApp</button>
+          {(r.whatsapp?.status === 'failed' || r.whatsapp?.status === 'no_address') && !waBox && (
+            <button type="button" onClick={() => setWaBox(true)} disabled={busy} className="h-9 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50">{r.whatsapp.status === 'no_address' ? 'Send WhatsApp' : 'Resend WhatsApp'}</button>
+          )}
+          {waBox && (
+            <div className="w-full max-w-sm space-y-2">
+              <MobileBox box={box} id={`col-wa-${r.paymentId}`} disabled={busy} savedNote="The number it was sent to. Change it to send somewhere else." />
+              <div className="flex gap-2">
+                <button type="button" onClick={resendWhatsApp} disabled={busy || !box.mobile} className="h-10 flex-1 rounded-xl bg-emerald-600 px-3 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Sending…' : 'Send'}</button>
+                <button type="button" onClick={() => setWaBox(false)} className="h-10 rounded-xl border border-border px-3 text-sm">Cancel</button>
+              </div>
+            </div>
           )}
           {r.message && (r.message.status === 'failed' || r.message.status === 'queued') && (
             <button type="button" onClick={resend} disabled={busy} className="h-9 rounded-xl border border-border px-3 text-sm font-semibold hover:bg-muted disabled:opacity-50">Resend</button>

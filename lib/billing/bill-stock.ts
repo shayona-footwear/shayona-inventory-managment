@@ -33,6 +33,8 @@ import { recordReceivedPairs } from './received-pairs'
 import { billingPartyFor } from './sale-bill'
 import type { ArticleNotes } from '@/lib/orders/article-notes'
 import { cleanBundles, cleanCartons } from './bundles'
+import { brandKey, cleanBrand, lineBrand, sideOfBrand, splitsBill, unknownBrandMessage } from './bill-split'
+import { brandsFor, cancelEarlierSaiBills, makeSaiBill, type SaiBill, type SaiBillLine } from './split-bill'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const NORM = (col: unknown) => sql`upper(regexp_replace(btrim(${col}), '\\s+', ' ', 'g'))`
@@ -82,12 +84,17 @@ function cleanHeader(h: Partial<DraftHeader>): DraftHeader {
       // Size and colour of a box added by hand: optional, kept as typed (owner, 28 Nov 2026).
       const size = normalizeArticleValue(String(l.size ?? '')).slice(0, 20)
       const colour = normalizeArticleValue(String(l.colour ?? '')).slice(0, 40)
+      // Brand chosen by the biller and the line's own % (split bills, lib/billing/bill-split.ts).
+      const brand = cleanBrand(l.brand)
+      const d = l.disc == null || (l.disc as unknown) === '' ? NaN : Number(l.disc)
       return {
         artNumber: normalizeArticleValue(String(l.artNumber ?? '')).slice(0, 60),
         mrp: Math.max(0, Math.round(Number(l.mrp) * 100) / 100 || 0),
         qty: Math.max(0, Math.floor(Number(l.qty) || 0)),
         ...(size ? { size } : {}),
         ...(colour ? { colour } : {}),
+        ...(brand ? { brand } : {}),
+        ...(Number.isFinite(d) && d >= 0 && d <= 100 ? { disc: Math.round(d * 100) / 100 } : {}),
       }
     }).filter((l) => l.artNumber && l.qty > 0),
   }
@@ -390,21 +397,76 @@ export type BilledLine = DraftManualLine & { disc: number }
 function buildLines(scans: { articleCode: string | null; mrp: string | null }[], h: Pick<DraftHeader, 'manualLines' | 'lineDiscPct' | 'lineDiscounts'>): BilledLine[] {
   const m = new Map<string, BilledLine>()
   const own = h.lineDiscounts ?? {}
-  const add = (artNumber: string, mrp: number, qty: number) => {
-    const k = `${artNumber}__${mrp.toFixed(2)}`
+  const add = (artNumber: string, mrp: number, qty: number, hand?: DraftManualLine) => {
+    // A hand line of another brand is its own row (its % and brand), never merged with a box row.
+    const other = hand && sideOfBrand(hand.brand) === 'sai' ? cleanBrand(hand.brand) : ''
+    const k = `${artNumber}__${mrp.toFixed(2)}__${other}`
     const cur = m.get(k)
     if (cur) cur.qty += qty
-    else m.set(k, { artNumber, mrp, qty, disc: own[lineDiscKey(artNumber, mrp)] ?? h.lineDiscPct })
+    else m.set(k, { artNumber, mrp, qty, disc: hand?.disc ?? own[lineDiscKey(artNumber, mrp)] ?? h.lineDiscPct, ...(other ? { brand: other } : {}) })
   }
   for (const s of scans) add(s.articleCode ?? '', Number(s.mrp ?? 0), 1)
-  for (const l of h.manualLines) add(l.artNumber, l.mrp, l.qty)
+  for (const l of h.manualLines) add(l.artNumber, l.mrp, l.qty, l)
   return [...m.values()]
 }
 
+/** Bill lines for the bill_lines table (brand only on other-brand rows). */
+function billLineRows(orderId: number, lines: BilledLine[]) {
+  return lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(l.disc), brand: sideOfBrand(l.brand) === 'sai' ? cleanBrand(l.brand) : null }))
+}
+
+interface LinePlan {
+  /** Lines of the bill being made (the Shayona bill, or everything when not split). */
+  main: BilledLine[]
+  /** Other-brand lines for a separate Sai bill (only when the bill is split). */
+  sai: SaiBillLine[]
+  /** Every line is another brand: the whole bill is made as one Sai bill. */
+  allSai: boolean
+}
+
+/**
+ * Split bills (owner, 11–15 Dec 2026; lib/billing/bill-split.ts): a Shayona GST party bill keeps the
+ * scanned boxes and Relaxo hand lines; other-brand hand lines go to a Sai bill. A hand line whose
+ * brand is not known (not chosen, not in the master, never billed before) stops the bill.
+ * 0 queries when not split or no hand lines; else 1.
+ */
+async function planLines(tx: Tx, scans: { articleCode: string | null; mrp: string | null }[], h: DraftHeader, split: boolean): Promise<LinePlan> {
+  if (!split || !h.manualLines.length) return { main: buildLines(scans, h), sai: [], allSai: false }
+  const known = await brandsFor(tx, h.manualLines.filter((l) => !cleanBrand(l.brand)).map((l) => l.artNumber))
+  const relaxo: DraftManualLine[] = []
+  const sai = new Map<string, SaiBillLine>()
+  const unknown = new Set<string>()
+  for (const l of h.manualLines) {
+    const k = known.get(brandKey(l.artNumber))
+    const brand = lineBrand({ boxed: false, chosen: l.brand, master: k?.master, last: k?.last })
+    const side = sideOfBrand(brand)
+    if (side === 'shayona') relaxo.push(l)
+    else if (side === 'sai') {
+      const key = `${l.artNumber}__${l.mrp.toFixed(2)}__${brand}`
+      const cur = sai.get(key)
+      // Other brands: their net price is typed, so 0 % unless the biller gave the row a % (owner, 11 Dec 2026).
+      if (cur) cur.qty += l.qty
+      else sai.set(key, { artNumber: l.artNumber, mrp: l.mrp, qty: l.qty, disc: l.disc ?? 0, brand })
+    } else unknown.add(l.artNumber)
+  }
+  if (unknown.size) throw new Error(unknownBrandMessage([...unknown]))
+  const main = buildLines(scans, { ...h, manualLines: relaxo })
+  return { main, sai: [...sai.values()], allSai: main.length === 0 && sai.size > 0 }
+}
+
+
+/** What the biller chose on a Direct bill. */
+export interface DirectBillOptions {
+  taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; helpers?: unknown; rates?: BillRates; credit?: { allowed: boolean; requested: boolean }; bundles?: number | null; cartons?: number | null
+  /** The Sai bill's own bill discount (split bill or all other brands); absent = Sai default (0 %). */
+  saiRates?: BillRates
+}
 
 export interface GeneratedBill {
   id: number; orderNumber: string; billNo: string; lines: BilledLine[]; stock: StockOutCounts; billedAt: string
   taxType: TaxType; totals: BillTotalsPaise; retailerId: string | null
+  /** Other brands billed on their own Sai bill (split bill, lib/billing/split-bill.ts); null = not split. */
+  sai: SaiBill | null
 }
 
 /**
@@ -415,7 +477,7 @@ export interface GeneratedBill {
  */
 export async function generateDirectBill(
   db: Db, actor: Actor, draftId: number, header: Partial<DraftHeader>,
-  bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; helpers?: unknown; rates?: BillRates; credit?: { allowed: boolean; requested: boolean }; bundles?: number | null; cartons?: number | null
+  bill: DirectBillOptions & {
     /** Bill on the party's open order (lib/billing/order-match.ts) instead of a new order. */
     matchOrderId?: number } = {},
 ): Promise<GeneratedBill> {
@@ -448,35 +510,42 @@ export async function generateDirectBill(
     const pickerId = await assertPickerChoice(tx, bill.pickerId)
     const scans = await tx.select({ articleCode: billScans.articleCode, mrp: billScans.mrp }).from(billScans)
       .where(and(eq(billScans.draftId, draftId), eq(billScans.status, 'active')))
-    const lines = buildLines(scans, h)
+    // Other brands go on their own Sai bill (split bill, lib/billing/bill-split.ts).
+    const plan = await planLines(tx, scans, h, !walk && splitsBill({ taxType: bill.taxType ?? r!.taxType, walkIn: false }))
+    const lines = plan.allSai ? plan.sai : plan.main
     if (!lines.length) throw new Error('No items on this bill yet.')
+    const taxType: TaxType = walk ? 'untaxed' : plan.allSai ? 'untaxed' : bill.taxType ?? r!.taxType
     // Helpers who picked part of it (owner, 10 Dec 2026): the main picker gets the rest.
     const helpers = cleanHelpers(bill.helpers, pickerId, lines.reduce((t, l) => t + l.qty, 0))
     const number = await nextOrderNumber(tx) // ORD-1, ORD-2 … (lib/orders/order-number.ts)
     const [order] = await tx.insert(orders).values({
       orderNumber: number, shopkeeperName: h.shopkeeperName, shopkeeperPhone: h.shopkeeperPhone, shopkeeperAddress: h.shopkeeperAddress,
       retailerId: r?.id ?? null, billerId: actor.id, pickerId, status: 'billed', isEmergency: true, billedAt: sql`now()`,
-      billAs: billAsOfBill(walk ? 'untaxed' : bill.taxType ?? r!.taxType, !!walk), // the series it was billed in
+      billAs: billAsOfBill(taxType, !!walk), // the series it was billed in
       totalBundles: cleanBundles(bill.bundles), totalCartons: cleanCartons(bill.cartons), // printed big on the bill for the tempo driver
     }).returning({ id: orders.id, billedAt: orders.billedAt })
     await saveHelpers(tx, order.id, helpers, { replace: false })
-    await tx.insert(billLines).values(lines.map((l) => ({ orderId: order.id, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(l.disc) })))
+    await tx.insert(billLines).values(billLineRows(order.id, lines))
     // Official bill number, frozen amounts, ledger entry; HSN on each line — same transaction.
     const frozen = await freezeSaleBill(tx, actor, {
       orderId: order.id, source: 'direct', lines, lineDiscPct: h.lineDiscPct,
-      party: walk ? { walkIn: walk } : { retailerId: r!.id, taxType: bill.taxType ?? r!.taxType },
-      rates: bill.rates,
+      party: walk ? { walkIn: walk } : { retailerId: r!.id, taxType },
+      rates: plan.allSai ? bill.saiRates : bill.rates,
     })
     if (frozen.retailerId) await applyAdvance(tx, actor, frozen.retailerId, frozen.saleBillId) // the party's advance goes to this bill
     await stampBillLineHsn(tx, order.id)
     await tx.execute(sql`UPDATE bill_scans SET "orderId" = ${order.id}, "orderNumber" = ${number} WHERE "draftId" = ${draftId} AND status = 'active'`)
     const stock = await postOrderScans(tx, actor, order.id, number)
+    const sai = plan.allSai || !plan.sai.length ? null : await makeSaiBill(tx, actor, {
+      fromOrderId: order.id, party: { retailerId: r!.id, shopkeeperName: h.shopkeeperName, shopkeeperPhone: h.shopkeeperPhone, shopkeeperAddress: h.shopkeeperAddress },
+      pickerId, source: 'direct', lines: plan.sai, lineDiscPct: h.lineDiscPct, rates: bill.saiRates,
+    })
     await tx.update(directBillDrafts).set({ ...h, lineDiscPct: String(h.lineDiscPct), status: 'billed', orderId: order.id, closedAt: sql`now()`, updatedAt: sql`now()` })
       .where(eq(directBillDrafts.id, draftId))
-    await audit(tx, { actor, action: 'direct_bill.generated', entityType: 'order', entityId: order.id, after: { orderNumber: number, billNo: frozen.billNo, draftId, pickerId, ...(helpers.length ? { helpers } : {}), boxes: scans.length, stock } })
+    await audit(tx, { actor, action: 'direct_bill.generated', entityType: 'order', entityId: order.id, after: { orderNumber: number, billNo: frozen.billNo, draftId, pickerId, ...(helpers.length ? { helpers } : {}), boxes: scans.length, stock, ...(sai ? { saiBillNo: sai.billNo, saiOrderId: sai.id } : {}) } })
     return {
       id: order.id, orderNumber: number, billNo: frozen.billNo, lines, stock, billedAt: new Date(order.billedAt ?? Date.now()).toISOString(),
-      taxType: frozen.taxType, totals: frozen.totals, retailerId: frozen.retailerId,
+      taxType: frozen.taxType, totals: frozen.totals, retailerId: frozen.retailerId, sai,
     }
   })
 }
@@ -489,7 +558,7 @@ export async function generateDirectBill(
  */
 async function billOrderFromDraft(
   tx: Tx, actor: Actor, draftId: number, orderId: number, h: DraftHeader,
-  bill: { taxType?: TaxType; walkIn?: WalkIn; pickerId?: string; helpers?: unknown; rates?: BillRates; credit?: { allowed: boolean; requested: boolean }; bundles?: number | null; cartons?: number | null },
+  bill: DirectBillOptions,
 ): Promise<GeneratedBill> {
   const o = await billingPartyFor(tx, orderId) // locks the order
   if (!o) throw new Error('Order not found.')
@@ -506,21 +575,24 @@ async function billOrderFromDraft(
   const pickerId = await assertPickerChoice(tx, bill.pickerId)
   const scans = await tx.select({ articleCode: billScans.articleCode, mrp: billScans.mrp, raw: billScans.rawInput }).from(billScans)
     .where(and(eq(billScans.draftId, draftId), eq(billScans.status, 'active')))
-  const lines = buildLines(scans, h)
+  const plan = await planLines(tx, scans, h, !walk && splitsBill({ taxType: bill.taxType ?? o.taxType!, walkIn: false }))
+  const lines = plan.allSai ? plan.sai : plan.main
   if (!lines.length) throw new Error('No items on this bill yet.')
+  const taxType: TaxType = walk || plan.allSai ? 'untaxed' : bill.taxType ?? o.taxType!
+  const earlierSai = await cancelEarlierSaiBills(tx, actor, orderId) // a Sai bill from an earlier billing of this order
   const helpers = cleanHelpers(bill.helpers, pickerId, lines.reduce((t, l) => t + l.qty, 0))
   const [row] = await tx.update(orders).set({
     status: 'billed', isEmergency: true, pickerId, billerId: actor.id, retailerId: o.retailerId,
-    billAs: billAsOfBill(walk ? 'untaxed' : bill.taxType ?? o.taxType!, !!walk), // remembered for billing again
+    billAs: billAsOfBill(taxType, !!walk), // remembered for billing again
     packedAt: sql`coalesce(${orders.packedAt}, now())`, billedAt: sql`now()`, updatedAt: sql`now()`,
     totalBundles: cleanBundles(bill.bundles), totalCartons: cleanCartons(bill.cartons),
   }).where(eq(orders.id, orderId)).returning({ billedAt: orders.billedAt })
   await saveHelpers(tx, orderId, helpers, { replace: true }) // an order billed before keeps no old helpers
   await tx.delete(billLines).where(eq(billLines.orderId, orderId))
-  await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, lineDiscPct: String(l.disc) })))
+  await tx.insert(billLines).values(billLineRows(orderId, lines))
   const frozen = await freezeSaleBill(tx, actor, {
     orderId, source: 'direct', lines, lineDiscPct: h.lineDiscPct,
-    party: walk ? { walkIn: walk } : { retailerId: o.retailerId!, taxType: bill.taxType ?? o.taxType! }, rates: bill.rates,
+    party: walk ? { walkIn: walk } : { retailerId: o.retailerId!, taxType }, rates: plan.allSai ? bill.saiRates : bill.rates,
   })
   if (frozen.retailerId) await applyAdvance(tx, actor, frozen.retailerId, frozen.saleBillId)
   await stampBillLineHsn(tx, orderId)
@@ -531,13 +603,17 @@ async function billOrderFromDraft(
   const boxes = scans.flatMap((sc) => { const l = readBoxLabel(sc.raw); return l.ok ? [{ articleCode: l.box.articleCode, sizeLabel: l.box.sizeLabel, colourCode: l.box.colourCode }] : [] })
   const receipt = matchBoxesToOrder(items, boxes)
   await recordReceivedPairs(tx, actor, orderId, items.map((i) => ({ itemId: i.id, qty: receipt.received.get(i.id) ?? 0 })))
+  const sai = plan.allSai || !plan.sai.length ? null : await makeSaiBill(tx, actor, {
+    fromOrderId: orderId, party: { retailerId: o.retailerId!, shopkeeperName: o.shopkeeperName, shopkeeperPhone: h.shopkeeperPhone, shopkeeperAddress: h.shopkeeperAddress },
+    pickerId, source: 'direct', lines: plan.sai, lineDiscPct: h.lineDiscPct, rates: bill.saiRates,
+  })
   await tx.update(directBillDrafts).set({ ...h, shopkeeperName: o.shopkeeperName, lineDiscPct: String(h.lineDiscPct), status: 'billed', closedAt: sql`now()`, updatedAt: sql`now()` })
     .where(eq(directBillDrafts.id, draftId))
   await audit(tx, { actor, action: 'direct_bill.generated', entityType: 'order', entityId: orderId,
-    after: { orderNumber: o.orderNumber, billNo: frozen.billNo, draftId, pickerId, ...(helpers.length ? { helpers } : {}), boxes: scans.length, stock, fromOrder: true, extra: receipt.extra } })
+    after: { orderNumber: o.orderNumber, billNo: frozen.billNo, draftId, pickerId, ...(helpers.length ? { helpers } : {}), boxes: scans.length, stock, fromOrder: true, extra: receipt.extra, ...(sai ? { saiBillNo: sai.billNo, saiOrderId: sai.id } : {}), ...(earlierSai.length ? { earlierSaiCancelled: earlierSai } : {}) } })
   return {
     id: orderId, orderNumber: o.orderNumber, billNo: frozen.billNo, lines, stock, billedAt: new Date(row?.billedAt ?? Date.now()).toISOString(),
-    taxType: frozen.taxType, totals: frozen.totals, retailerId: frozen.retailerId,
+    taxType: frozen.taxType, totals: frozen.totals, retailerId: frozen.retailerId, sai,
   }
 }
 

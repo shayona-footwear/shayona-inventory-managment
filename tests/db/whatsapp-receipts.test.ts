@@ -109,6 +109,22 @@ describe('WhatsApp receipts (integration)', { skip: !harnessEnabled() && 'set TE
     assert.equal((await row(r.whatsapp!.messageId)).status, 'sent')
     assert.deepEqual(await outbox(), [])
     assert.equal(await requeueWhatsApp(h.db, r.whatsapp!.messageId), false, 'a sent message is not sent twice')
+    assert.equal(await requeueWhatsApp(h.db, r.whatsapp!.messageId, '9712345678'), false, 'not even to another number')
+
+    // No mobile number: Resend with a typed number sends it there (owner, 15 Dec 2026); without one it stays.
+    const nid = n.whatsapp!.messageId
+    assert.equal(await requeueWhatsApp(h.db, nid), false)
+    assert.equal((await row(nid)).status, 'no_address')
+    assert.equal(await requeueWhatsApp(h.db, nid, '9712345678'), true)
+    assert.deepEqual((await outbox()).map((m) => [m.id, m.to]), [[nid, '9712345678']])
+    await reportWhatsApp(h.db, { id: nid, result: 'failed', error: 'Not on WhatsApp' })
+    // A failed one keeps its number unless another is typed.
+    assert.equal(await requeueWhatsApp(h.db, nid), true)
+    assert.deepEqual((await outbox()).map((m) => m.to), ['9712345678'])
+    await reportWhatsApp(h.db, { id: nid, result: 'failed', error: 'Not on WhatsApp' })
+    assert.equal(await requeueWhatsApp(h.db, nid, '9825012345'), true)
+    assert.deepEqual((await outbox()).map((m) => m.to), ['9825012345'])
+    await reportWhatsApp(h.db, { id: nid, result: 'sent' })
   })
 
   test('a temporary problem retries, then gives up; Resend puts it back with fresh tries', async () => {

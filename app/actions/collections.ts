@@ -13,7 +13,7 @@ import { requirePermission } from '@/lib/authz'
 import { hasPermission } from '@/lib/permissions'
 import { notHandedOver, recordCollection, sendMessage, type MessageStatus, type RecordedCollection } from '@/lib/payments/collections'
 import { addDayEntry, removeDayEntry } from '@/lib/payments/day-sheets'
-import { requeueWhatsApp, wakeWhatsAppSender } from '@/lib/payments/whatsapp'
+import { indianMobile, requeueWhatsApp, wakeWhatsAppSender } from '@/lib/payments/whatsapp'
 import { assertSavedBy, sendFailure, type SendResult } from '@/lib/outbox-server'
 
 const actorOf = (u: { id: string; name: string }) => ({ id: u.id, name: u.name })
@@ -79,9 +79,13 @@ export async function resendMessageAction(messageId: number): Promise<{ status: 
 }
 
 /** Send a failed WhatsApp message again: back in the office PC's queue, and the PC is woken. */
-export async function resendWhatsAppAction(messageId: number): Promise<{ status: MessageStatus }> {
+export async function resendWhatsAppAction(messageId: number, mobile?: string): Promise<{ status: MessageStatus; toAddress: string }> {
   await requirePermission('payments.record')
-  if (!(await requeueWhatsApp(db, idOf(messageId, 'Message')))) throw new Error('This WhatsApp message was already sent.')
+  // The number in the box (owner, 15 Dec 2026): the party's, or another one typed for this send.
+  const typed = String(mobile ?? '').trim()
+  const to = typed ? indianMobile(typed) : ''
+  if (typed && !to) throw new Error('Enter a 10-digit mobile number (starting 6, 7, 8 or 9).')
+  if (!(await requeueWhatsApp(db, idOf(messageId, 'Message'), to))) throw new Error(to ? 'This WhatsApp message was already sent.' : 'Type the mobile number to send it to.')
   after(() => wakeWhatsAppSender(db))
-  return { status: 'queued' }
+  return { status: 'queued', toAddress: to }
 }

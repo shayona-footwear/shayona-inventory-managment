@@ -31,8 +31,8 @@ import { RackManager } from '@/components/scanner/rack-manager'
 import { ScanFeed, entryFromItem, feedTitle, type FeedEntry } from '@/components/scanner/scan-feed'
 import { ManualEntryDialog, type ManualPrefill, type ManualValues } from '@/components/scanner/manual-entry-dialog'
 import { readLabelPhoto, type LabelRead } from '@/components/scanner/label-ocr'
-import { matchLabelArticles } from '@/app/actions/label-match'
-import { pickColour } from '@/lib/scanner/label-text'
+import { matchLabelArticles, type LabelArticleMatch } from '@/app/actions/label-match'
+import { labelFormFill } from '@/lib/scanner/label-form'
 import { CountsDialog, FinishCount } from '@/components/scanner/counts-dialog'
 import { Sheet, dayTimeIST, fieldCls, primaryBtn, secondaryBtn, timeIST } from '@/components/scanner/sheet'
 
@@ -502,34 +502,15 @@ export function ScannerPage() {
     } finally { setPhotoBusy(false) }
   }
 
-  /** The article only when the master has it (or the full printed box code was read); colour only when printed. */
+  /** Label text → the form's values (rules in lib/scanner/label-form.ts). */
   async function labelPrefill({ guess, text }: LabelRead): Promise<ManualPrefill | null> {
-    let art = '', colour = '', other: string[] = [], checked = false
-    if (guess.articleCandidates.length && navigator.onLine) {
-      const r = await matchLabelArticles(guess.articleCandidates)
-      if (r.ok) {
-        checked = true
-        const [first, ...rest] = r.matches
-        if (first) { art = first.artCode; colour = pickColour(guess, text, first.colours) ?? ''; other = rest.slice(0, 4).map((m) => m.artCode) }
-      }
-    }
-    if (!art && guess.fromCode) art = guess.articleCandidates[0] ?? ''
-    if (!colour && guess.fromCode) colour = guess.colourCandidates[0] ?? ''
-    if (!art && !guess.size && guess.mrp == null) return null
-    const missing = [!art && 'article code', !colour && 'colour', !guess.size && 'size', guess.mrp == null && 'MRP'].filter(Boolean)
-    const notes = [
-      missing.length ? `Not read: ${missing.join(', ')}.` : '',
-      !art && guess.articleCandidates.length ? (checked ? 'No article code on the label matches the master.' : 'Article code not checked (no internet).') : '',
-    ].filter(Boolean).join(' ')
-    return {
-      values: {
-        art, colour, size: guess.size ?? '', mrp: guess.mrp != null ? guess.mrp.toFixed(2) : '',
-        mfgMonth: guess.mfgMonth ? String(guess.mfgMonth) : '', mfgYear: guess.mfgYear ? String(guess.mfgYear) : '',
-        notes: 'Read from label photo',
-      },
-      otherArticles: other,
-      message: notes,
-    }
+    let matches: LabelArticleMatch[] | null = null
+    if (!guess.articleCandidates.length) matches = []
+    else if (navigator.onLine) { const r = await matchLabelArticles(guess.articleCandidates); if (r.ok) matches = r.matches }
+    const fill = labelFormFill(guess, text, matches)
+    if (!fill) return null
+    const { otherArticles, message, ...values } = fill
+    return { values: { ...values, notes: 'Read from label photo' }, otherArticles, message }
   }
 
   // ── Manual entry (a pair whose label cannot be read) ────────────────────

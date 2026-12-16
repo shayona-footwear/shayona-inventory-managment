@@ -133,10 +133,15 @@ export function shopNameFor(b: Pick<BillForFile, 'amounts'>, template: BillTempl
   return templateForBill(template, b.amounts).shopName
 }
 
-/** The WhatsApp text with the bill(s): party, each bill's no., date, pairs and amount, the shop. */
-export function billCaption(bills: BillForFile[], template: BillTemplate): string {
+/**
+ * The WhatsApp text with the bill(s): party, each bill's no., date, pairs and amount, the shop.
+ * forOthers (owner, 15 Dec 2026): the bills go to someone who is not (only) their party — several
+ * parties' bills, or "All to one number": no "Dear party", each bill names its party.
+ */
+export function billCaption(bills: BillForFile[], template: BillTemplate, forOthers = false): string {
   const shop = shopNameFor(bills[0], template)
-  const list = bills.map((b) => `Bill ${b.no}, ${billDate(b.billedAt)}: ${b.amounts.totalQty} pairs, ${inr(rupees(b.amounts.grandTotalPaise))}`).join('\n')
+  const list = bills.map((b) => `Bill ${b.no}${forOthers ? `, ${b.party}` : ''}, ${billDate(b.billedAt)}: ${b.amounts.totalQty} pairs, ${inr(rupees(b.amounts.grandTotalPaise))}`).join('\n')
   const contact = template.phone ? `\nPh ${template.phone}` : ''
+  if (forOthers) return `${bills.length === 1 ? 'Bill' : 'Bills'} from ${shop}:\n${list}\n\nRegards,\n${shop}${contact}`
   return `Dear ${bills[0].party},\n\n${bills.length === 1 ? 'Your bill' : 'Your bills'} from ${shop}:\n${list}\n\nRegards,\n${shop}${contact}`
 }

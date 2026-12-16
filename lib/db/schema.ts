@@ -398,6 +398,8 @@ export const orders = pgTable('orders', {
   isEmergency:       boolean('isEmergency').notNull().default(false),
   /** Billed on a Direct bill instead (migration 0028; lib/billing/order-match.ts): that bill's order row. The order is cancelled. */
   billedOnOrderId:   integer('billedOnOrderId').references((): AnyPgColumn => orders.id),
+  /** Sai bill split off a mixed bill (migration 0044; lib/billing/bill-split.ts): the Shayona bill's order row. Cancelled and dispatched on its own. */
+  splitFromOrderId:  integer('splitFromOrderId').references((): AnyPgColumn => orders.id),
   /** Who placed it (migration 0015): staff, or a retailer in the shop. */
   source:            text('source').$type<'staff' | 'retailer'>().notNull().default('staff'),
   /** Shayona / Sai / Cash (migration 0038; lib/orders/bill-as.ts): the bill it opens as. The biller can change it. */
@@ -437,6 +439,8 @@ export const billLines = pgTable('bill_lines', {
   /** HSN copied from the article when billed (migration 0016). */
   hsn:         text('hsn'),
   lineDiscPct: numeric('lineDiscPct', { precision: 5, scale: 2 }).notNull().default('30'),
+  /** Brand of a hand-added other-brand line (OD, ALORA …; migration 0044); NULL = Relaxo / not given. */
+  brand:       text('brand'),
   createdAt:   timestamp('createdAt').notNull().defaultNow(),
 })
 
@@ -666,7 +670,13 @@ export const cartonAssortments = pgTable('carton_assortments', {
 // --- Billing takes stock out (migration 0006) ---
 
 /** A box added by hand (no QR). Size and colour are optional (owner, 28 Nov 2026); kept on the draft row. */
-export interface DraftManualLine { artNumber: string; mrp: number; qty: number; size?: string; colour?: string }
+export interface DraftManualLine {
+  artNumber: string; mrp: number; qty: number; size?: string; colour?: string
+  /** Brand of the line when chosen by the biller (lib/billing/bill-split.ts); other brands go on the Sai bill. */
+  brand?: string
+  /** This hand line's own discount % (other brands start at 0: their net price is typed). */
+  disc?: number
+}
 
 /** A Direct Bill from its first scan until it is generated or discarded. */
 export const directBillDrafts = pgTable('direct_bill_drafts', {

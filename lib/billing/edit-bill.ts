@@ -94,7 +94,7 @@ export async function editBillByScan(db: Db, actor: Actor, orderId: number, inpu
       status: string; orderNumber: string; saleBillId: string | null; source: 'invoice' | 'direct' | 'backfill'; taxType: TaxType
       retailerId: string | null; customerName: string; customerPhone: string; paidMode: 'cash' | 'upi' | null
       discountPct: string; cgstPct: string; sgstPct: string; igstPct: string; lineDiscPct: string; billDate: string; billNo: string; grandTotalPaise: string; hasDiscount: boolean
-      lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null; disc: string | number | null }[]
+      lines: { artNumber: string; mrp: string | number; qty: number; hsn: string | null; disc: string | number | null; brand: string | null }[]
       boxes: { dedupeKey: string; articleCode: string; mrp: string | number | null }[]
       paid: { id: string | number; amountPaise: string | number }[]
     }>(sql`
@@ -102,7 +102,7 @@ export async function editBillByScan(db: Db, actor: Actor, orderId: number, inpu
         b."discountPct", b."cgstPct", b."sgstPct", b."igstPct", b."lineDiscPct", b."billDate"::text AS "billDate", b."billNo", b."grandTotalPaise",
         EXISTS (SELECT 1 FROM party_ledger_entries e WHERE e."saleBillId" = b.id AND e.kind = 'discount'
                 AND NOT EXISTS (SELECT 1 FROM party_ledger_entries r WHERE r."reversalOfId" = e.id)) AS "hasDiscount",
-        coalesce((SELECT json_agg(json_build_object('artNumber', l."artNumber", 'mrp', l.mrp, 'qty', l.qty, 'hsn', l.hsn, 'disc', l."lineDiscPct") ORDER BY l.id)
+        coalesce((SELECT json_agg(json_build_object('artNumber', l."artNumber", 'mrp', l.mrp, 'qty', l.qty, 'hsn', l.hsn, 'disc', l."lineDiscPct", 'brand', l.brand) ORDER BY l.id)
                   FROM bill_lines l WHERE l."orderId" = o.id), '[]') AS lines,
         coalesce((SELECT json_agg(json_build_object('dedupeKey', s."dedupeKey", 'articleCode', s."articleCode", 'mrp', s.mrp))
                   FROM bill_scans s WHERE s."orderId" = o.id AND s.status = 'active'), '[]') AS boxes,
@@ -162,7 +162,9 @@ export async function editBillByScan(db: Db, actor: Actor, orderId: number, inpu
 
     // Lines (HSN kept; new lines get theirs from the article).
     await tx.delete(billLines).where(eq(billLines.orderId, orderId))
-    await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, hsn: l.hsn ?? null, lineDiscPct: String(l.disc ?? lineDiscPct) })))
+    // Rows keep their brand (other-brand rows of a Sai bill, lib/billing/bill-split.ts).
+    const brandOf = new Map(cur.lines.filter((l) => l.brand).map((l) => [l.artNumber, l.brand]))
+    await tx.insert(billLines).values(lines.map((l) => ({ orderId, artNumber: l.artNumber, mrp: String(l.mrp), qty: l.qty, hsn: l.hsn ?? null, lineDiscPct: String(l.disc ?? lineDiscPct), brand: brandOf.get(l.artNumber) ?? null })))
     await stampBillLineHsn(tx, orderId)
 
     // Amounts: old bill cancelled (ledger entry reversed, money freed), new one frozen with the same number and date.
